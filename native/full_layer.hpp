@@ -545,6 +545,17 @@ inline uint32_t full_swapchain_count(VkDevice device, VkSwapchainKHR swapchain) 
     return count;
 }
 
+// Optional capture-time policy for more portable dynamic offsets. Only
+// change the limits seen by the application. The manifest retains the ICD
+// values, and the returned offset requirements are never relaxed.
+inline void align_buffers(VkPhysicalDeviceLimits &limits) {
+    const char *policy = std::getenv("MTK_FULL_ALIGN_BUFFERS");
+    if (!policy || std::strcmp(policy, "1")) return;
+    limits.minTexelBufferOffsetAlignment = std::max<VkDeviceSize>(256, limits.minTexelBufferOffsetAlignment);
+    limits.minUniformBufferOffsetAlignment = std::max<VkDeviceSize>(256, limits.minUniformBufferOffsetAlignment);
+    limits.minStorageBufferOffsetAlignment = std::max<VkDeviceSize>(256, limits.minStorageBufferOffsetAlignment);
+}
+
 // Each generated wrapper calls this with its own PFN type and arguments,
 // then serializes its parameters and return values with Event.
 template<class Fn, class... Args>
@@ -592,6 +603,10 @@ std::invoke_result_t<Fn, Args...> forward_vk(const char *name, Args... args) {
             if constexpr (std::is_same_v<Fn, PFN_vkDestroyDevice>) full_layer::destroyDevice(owner);
             if constexpr (std::is_same_v<Fn, PFN_vkDestroyInstance>) full_layer::destroyInstance(std::get<0>(a));
             next(args...);
+            if constexpr (std::is_same_v<Fn, PFN_vkGetPhysicalDeviceProperties>)
+                align_buffers(std::get<1>(a)->limits);
+            else if constexpr (std::is_same_v<Fn, PFN_vkGetPhysicalDeviceProperties2>)
+                align_buffers(std::get<1>(a)->properties.limits);
         } else {
             Result r = next(args...);
             if constexpr (std::is_same_v<Fn, PFN_vkAllocateMemory>) {

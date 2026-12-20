@@ -29,6 +29,20 @@ static void VKAPI_CALL subresource(VkDevice, VkImage, const VkImageSubresource *
 }
 
 int main() {
+    VkPhysicalDeviceLimits limits{};
+    limits.minUniformBufferOffsetAlignment = 16;
+    limits.minTexelBufferOffsetAlignment = 256;
+    limits.minStorageBufferOffsetAlignment = 512;
+    unsetenv("MTK_FULL_ALIGN_BUFFERS");
+    align_buffers(limits);
+    assert(limits.minUniformBufferOffsetAlignment == 16);
+    setenv("MTK_FULL_ALIGN_BUFFERS", "1", 1);
+    align_buffers(limits);
+    assert(limits.minUniformBufferOffsetAlignment == 256);
+    assert(limits.minTexelBufferOffsetAlignment == 256);
+    assert(limits.minStorageBufferOffsetAlignment == 512);
+    unsetenv("MTK_FULL_ALIGN_BUFFERS");
+
     auto &s = full_layer::recorder();
     s.file = std::tmpfile();
     assert(s.file);

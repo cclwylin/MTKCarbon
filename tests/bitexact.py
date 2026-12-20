@@ -158,7 +158,10 @@ def process(args, name):
     folder.mkdir(exist_ok=True)
     cache = folder / (args.stage + ".json")
     if cache.exists() and not args.retry:
-        return json.loads(cache.read_text())
+        saved = json.loads(cache.read_text())
+        if args.stage == "record" and saved.get("align_buffers", False) != args.align_buffers:
+            raise ValueError("different buffer alignment policy, use --retry or a fresh output directory")
+        return saved
     work = folder / args.stage
     i = 1
     while work.exists():
@@ -166,6 +169,8 @@ def process(args, name):
         work = folder / f"{args.stage}.{i}"
     work.mkdir()
     row = {"directory": work.name}
+    if args.stage == "record":
+        row["align_buffers"] = args.align_buffers
     try:
         if args.stage == "reference":
             reference(args, name, work, row)
@@ -197,12 +202,16 @@ def main():
     p.add_argument("output", type=Path)
     p.add_argument("--pvr", type=Path, default=os.getenv("PVR"))
     p.add_argument("--jobs", type=int, default=3)
+    p.add_argument("--align-buffers", action="store_true",
+                   help="record with MTKCarbon's optional 256-byte buffer alignment")
     p.add_argument("--timeout", type=int, default=180)
     p.add_argument("--only", nargs="+", choices=NAMES)
     p.add_argument(
         "--retry", action="store_true", help="rerun selected cases, preserving prior attempts"
     )
     args = p.parse_args()
+    if args.align_buffers and args.stage != "record":
+        p.error("--align-buffers only applies to record")
     if args.stage in ("reference", "record") and not args.pvr:
         p.error("set PVR or specify --pvr")
     if args.pvr:
@@ -276,6 +285,7 @@ def cross(args, name, work, row):
                     "record",
                     "--profile",
                     "full",
+                    *(["--align-buffers"] if args.align_buffers else []),
                     "--rgba",
                     live_path,
                     "-o",

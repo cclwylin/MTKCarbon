@@ -69,6 +69,15 @@ class CaptureZipTests(unittest.TestCase):
                     self.assertEqual(records, {3: struct.pack("<I", 3) + b"abc"})
                     self.path.unlink()
 
+    def test_capture_alignment_policy(self):
+        for enabled in (False, True):
+            meta = writer.metadata(compression="zstd", align_buffers=enabled)
+            config = reader.fields(reader.fields(meta[16:])[3])
+            values = reader.fields(config[5])
+            for i in range(1, 11):
+                value = 256 if enabled and i in (2, 3, 4) else (1 << 64) - 1
+                self.assertEqual(values[i], struct.pack("<Q", value))
+
     def test_layer_and_delimiter_metadata(self):
         props = full._layer_properties("VK_LAYER_MTK_full")
         prefix = struct.pack("<4IQ", 0x04020007, 126, 1 << 22, 121, 1)

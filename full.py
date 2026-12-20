@@ -92,7 +92,7 @@ def _data(data, size):
 
 
 def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None,
-          process=None, layers=(), filename=None):
+          process=None, layers=(), filename=None, align_buffers=False):
     with raw.open("rb") as f:
         intro = f.read(16384)
         offset = intro.find(struct.pack("<I", 0x04020000))
@@ -132,7 +132,7 @@ def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None
             queue_wait_frames=queue_wait_frames,
             process=Path(process).name if process else "MTKCarbon",
             system=system if process else None,
-            filename=Path(filename or target).name, compression=compression,
+            filename=Path(filename or target).name, compression=compression, align_buffers=align_buffers,
         )
         block_size = 2 << 20 if total > 512 << 20 else total
         blocks = (total + block_size - 1) // block_size
@@ -161,10 +161,12 @@ def record(
     wait_stride=1,
     compression="zstd",
     filename=None,
+    align_buffers=False,
 ):
     data = path.with_suffix(".data")
     if data.exists():
         raise ValueError("external capture data already exists")
+    env["MTK_FULL_ALIGN_BUFFERS"] = "1" if align_buffers else "0"
     env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTK_full", MTK_FULL_LOG=str(path), MTK_FULL_DATA=str(data))
     if rgba:
         if rgba.exists():
@@ -201,7 +203,8 @@ def record(
     write(
         out, path, queue_wait_frames=live_buffer is not None and size == 57600 and frames > 1,
         compression=compression, data=data if data.exists() else None,
-        process=command[0], filename=filename, layers=env["VK_INSTANCE_LAYERS"].split(":"),
+        align_buffers=align_buffers, process=command[0], filename=filename,
+        layers=env["VK_INSTANCE_LAYERS"].split(":"),
     )
 
 

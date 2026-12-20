@@ -80,6 +80,8 @@ def sample_profile(name):
 def record(args):
     if args.profile == "auto":
         args.profile = sample_profile(Path(command(args)[0]).name)
+    if args.align_buffers and args.profile != "full":
+        raise ValueError("--align-buffers requires the full profile")
     if args.compression and args.profile not in ("full", "renderheadless"):
         raise ValueError("--compression requires the full or renderheadless profile")
     if args.frames != 1 and args.profile not in ("full", "gles"):
@@ -125,6 +127,7 @@ def record(args):
                 args.skip_waits,
                 args.wait_stride,
                 compression=args.compression or "zstd", filename=target.name,
+                align_buffers=args.align_buffers,
             )
             profile = "full"
         elif args.profile == "renderheadless":
@@ -138,6 +141,7 @@ def record(args):
             layers = ("VK_LAYER_MTK_render", "VK_LAYER_MTK_full")
             env.update(MTK_RENDER_LOG=str(check), MTK_FULL_LOG=str(path))
             env.pop("MTK_FULL_DATA", None)
+            env.pop("MTK_FULL_ALIGN_BUFFERS", None)
             if args.rgba:
                 if args.rgba.exists():
                     raise ValueError("RGBA output already exists")
@@ -296,6 +300,10 @@ def main():
     p.add_argument(
         "--compression", choices=("zstd", "deflate"),
         help="full and renderheadless ZIP compression (default: zstd)",
+    )
+    p.add_argument(
+        "--align-buffers", action="store_true",
+        help="full only: raise texel, uniform and storage buffer offset alignment to at least 256 bytes",
     )
     p.add_argument("--live-buffer", type=Path, help="save the selected coherent benchmark output")
     p.add_argument("--frames", type=int, default=1, help="expected frame count (1 to 1000)")
