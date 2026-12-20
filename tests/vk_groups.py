@@ -248,8 +248,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
     selected = [n for n in names if rows[n]["status"] == "eligible"]
     if not selected:
         return list(rows.values())
-    tracking = {memory_tracking(name) for name in selected}
-    mode = tracking.pop() if len(tracking) == 1 else "compare"
+    mode, = {memory_tracking(name) for name in selected}
     if mode != "compare":
         for name in selected:
             rows[name]["pvr_memory_tracking"] = mode
@@ -357,10 +356,15 @@ def family(args, group):
                 if [r["case"] for r in data] != selected:
                     raise ValueError("selection changed, use new directory")
             else:
-                with TemporaryDirectory(dir=dest) as t:
-                    data = probe(args, Path(t), selected)
-                    if args.keep and any(row["status"] == "failed" for row in data):
-                        shutil.copytree(t, dest / ("failure-" + str(start)), symlinks=True)
+                # Keep the original report boundaries when a batch spans modes.
+                data = []
+                for _, names_in_mode in itertools.groupby(selected, memory_tracking):
+                    with TemporaryDirectory(dir=dest) as t:
+                        part = probe(args, Path(t), list(names_in_mode))
+                        if args.keep and any(row["status"] == "failed" for row in part):
+                            failure = dest / ("failure-" + str(start + len(data)))
+                            shutil.copytree(t, failure, symlinks=True)
+                        data.extend(part)
                 pending = report.with_suffix(".tmp")
                 pending.write_text(json.dumps(data, indent=2) + "\n")
                 pending.replace(report)

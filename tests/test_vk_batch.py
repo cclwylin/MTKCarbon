@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import vk_all
-from vk_groups import check_fd_diagnostic, memory_tracking
+from vk_groups import check_fd_diagnostic, family, memory_tracking
 from vk_all_cross import MIB, RETRYABLE, isolated, needs_initialization, probe_allowance, retry_indices
 
 
@@ -222,6 +222,24 @@ class ImageCopyTests(unittest.TestCase):
         self.assertEqual(memory_tracking(case), "page_guard")
         self.assertEqual(memory_tracking(case.replace(".core.", ".copy_memory_indirect.")), "compare")
         self.assertEqual(memory_tracking(case.replace("use_after_copy", "resolve_image")), "compare")
+
+    def test_mixed_tracking_keeps_standalone_checkpoint_order(self):
+        names = ["dEQP-VK.api.copy_and_blit.core." + suffix for suffix in (
+            "resolve_image.a", "use_after_copy.b", "use_after_copy.c", "resolve_image.d",
+        )]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "api.gz").write_bytes(gzip.compress("\n".join(names).encode()))
+            args = SimpleNamespace(out=root, index=root, batch=4, limit=0, cases=None,
+                                   isolate=[], keep=False, retry=False)
+            with patch("vk_groups.probe", side_effect=lambda a, p, ns: [
+                dict(case=n, status="pass") for n in ns
+            ]) as calls:
+                family(args, "api")
+                family(args, "api")
+            self.assertEqual([c.args[2] for c in calls.call_args_list], [names[:1], names[1:3], names[3:]])
+            rows = json.loads((root / "api/0.json").read_text())
+            self.assertEqual([r["case"] for r in rows], names)
 
     def test_large_copy_gets_a_single_bounded_probe(self):
         base = "dEQP-VK.api.copy_and_blit.core.use_after_copy.a1r5g5b5_unorm_pack16."
