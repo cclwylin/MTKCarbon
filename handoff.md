@@ -16,6 +16,11 @@ Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cro
 
 <!-- deqp-report-end -->
 
+### 2026-12-21 07:10 台灣時間的 UBO 陣列修正
+
+- 第 45 批的 `dEQP-GLES31.functional.ubo.2_level_array.shared.float_vertex` 在 07:09:56 快照後觸發暫停。PVRCarbon 2026 R2 在四個單例的 32 筆 `glGetActiveUniformsiv` 中，每筆傳入 3 個索引，只記下第一個結果。MTK 播放器原先要求結果數等於索引數。[修正 1eb17b5](https://github.com/cclwylin/MTKCarbon/commit/1eb17b59c5e0a0e5950b3e1cbf7a47fc1781e55e) 仍查詢全部索引，接受單值或完整陣列，逐位元組核對錄檔中所有結果。空值、其他長度和數值不符仍會報錯。
+- 第 45 批原例重試後兩向均符合原生 46,080 bytes，原生雜湊與暫停前相同。07:12 恢復四個工作，原批次和暫停記號留在 `$WORK/resumed/gles-ubo-array`。四份修正前的單例原廠錄檔已成功回放。[12 例獨立重測](reports/gles31-ubo-array.json.gz)涵蓋 float、vec2、vec3、vec4，各測頂點、片段和兩階段。每方向 552,960 bytes 均與原生相同，MTK 自播也一致。全量工作已逐例核對這 12 例，獨立重測不另計。修正後 `make test` 通過 187 項 Python 測試和兩組 C++ 測試。
+
 ### 2026-12-21 07:00 台灣時間的回歸修正
 
 - **06:34 首次暫停，07:03 恢復。** `dEQP-GLES31.functional.shaders.builtin_functions.common.abs.float_lowp_geometry` 在原生批次通過，交叉測試卻因 Mesa 擴充被隱藏，無法編譯 GLSL ES 3.20。[`c730906`](https://github.com/cclwylin/MTKCarbon/commit/c7309061e81e124f8144399f6b02742c5cf3b8c0) 保留這組測項的原生擴充，支援幾何和細分著色器、patch 頂點數與圖形著色器的 SSBO 讀回。第 41 批首個失敗案例重試後，1,600 bytes 的 RGBA32UI 讀回雙向一致。[48 例獨立驗證](reports/gles31-shader-stages.json.gz)兩個方向各 58,800 bytes，均與原生相同，MTK 自播也全部一致。
