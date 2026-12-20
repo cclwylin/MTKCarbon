@@ -19,8 +19,7 @@ native/*.tmp
 native/play_full.cpp
 !examples/renderheadless.pvrcbn
 
-# Local handoff, downloaded assets and capture outputs
-/handoff.md
+# Local checkpoints, downloaded assets and capture outputs
 /cloud-reference/
 .env
 .env.*

@@ -2,7 +2,7 @@
 
 在 Linux x86-64 錄製 Vulkan 與部分 EGL / OpenGL ES 呼叫，寫入 `.pvrcbn`，並重播支援的原廠錄檔。測試環境使用 Debian 13、Mesa lavapipe / llvmpipe 與 PVRCarbon 2026 R2（0.17，26.2@4801535a0756）。[格式筆記](docs/FORMAT.md) 只描述已驗證的資料結構。不同版本、Android、其他 ABI 和一般應用程式的相容性仍待驗證。
 
-[建置與使用](#建置與使用) · [轉換與裁切](docs/TRIM.md) · [重現步驟](docs/TESTING.md) · [Sascha 90 測試結果](reports/sascha90.csv)
+[建置與使用](#建置與使用) · [轉換與裁切](docs/TRIM.md) · [重現步驟](docs/TESTING.md) · [dEQP 交接與原始碼導覽](handoff.md) · [Sascha 90 測試結果](reports/sascha90.csv)
 
 此儲存庫包含錄製器、播放器、轉檔和裁切工具、測試程式與六份小型範例。原廠工具、完整場景素材和大型錄檔須另行準備。`reports/` 保留部分回歸測試的比對資料，完整 dEQP 驗證仍在進行中。
 
