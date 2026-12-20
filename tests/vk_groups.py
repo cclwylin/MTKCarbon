@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import full
 import full_stream
+from repair_status import FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR
 
 LAYER = "VK_LAYER_MTK_compute_observer"
 OB = ROOT / "tests/deqp_cs"
@@ -35,6 +36,20 @@ REV = "c9056165c920332b4a208142a567b50b7fe3ed51"
 BINARY_DIAGNOSTIC = (
     "PVRCarbon|ERROR: Failed to parse shader: Invalid SPIRV format.. This may affect playback."
 )
+
+
+def check_fd_diagnostic(tag, detail, errors, log):
+    # Do not let the first diagnostic hide another error in either file.
+    if tag not in ("pvrplay", "pvrself"):
+        return
+    expected = FD_PLAY_ERROR if tag == "pvrplay" else FD_SELF_ERROR
+    match = expected.fullmatch(detail)
+    if not match:
+        return
+    followup = f"PVRCarbon|ERROR: Failed to playback call '{match[1]}' (Unimplemented)"
+    if (errors != [detail.split(" exit 1 ", 1)[1], followup]
+            or "File loading has finished (0 errors, 0 warnings)" not in log or "PVRCarbon|Finished" not in log):
+        raise ValueError(f"{tag} incomplete playback log or unexpected diagnostics")
 
 
 def catalogue(path, dest):
@@ -172,7 +187,9 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 ),
                 msg[-160:],
             )
-            raise ValueError(f"{tag} exit {proc.returncode} {detail[:240]}")
+            failure = f"{tag} exit {proc.returncode} {detail[:240]}"
+            check_fd_diagnostic(tag, failure, errors, msg)
+            raise ValueError(failure)
         return msg
 
     def vendor_play(tag, path, check_binary):
@@ -254,7 +271,22 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 calls, external = full_stream.prepare(trace, work)
                 invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, "--offscreen"])
             else:
-                diagnostics = vendor_play("pvrplay", trace, check_binary)
+                try:
+                    diagnostics = vendor_play("pvrplay", trace, check_binary)
+                except ValueError as exc:
+                    # A missing vendor command must never turn into a pass.
+                    # Compare with the vendor's own capture of this same case.
+                    if (len(names) == 1 and selected[0] in FD_CASES
+                            and FD_PLAY_ERROR.fullmatch(str(exc))):
+                        row = rows[selected[0]]
+                        row[direction] = dict(match=False, error=str(exc),
+                                              capture_sha256=sha256(frames[0]).hexdigest())
+                        try:
+                            vendor_play("pvrself", work / "pvr.pvrcbn", False)
+                        except ValueError as control:
+                            row["vendor_self"] = dict(error=str(control), batch_size=1, match=False)
+                        continue
+                    raise
                 if diagnostics:
                     # PVRCarbon 2026 R2 tries to parse Mesa's opaque BINARY_EXT
                     # as SPIR-V. Require the same diagnostic on the vendor's

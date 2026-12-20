@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import vk_all
+from vk_groups import check_fd_diagnostic
 from vk_all_cross import isolated, needs_initialization
 
 
@@ -45,6 +46,21 @@ class BatchTests(unittest.TestCase):
         self.args.deqp = self.work / "deqp-vk"
         with self.assertRaisesRegex(ValueError, "mixed native trace modes"):
             vk_all.probe(self.args, sparse + normal, {})
+
+    def test_external_memory_diagnostics_are_isolated_and_complete(self):
+        base = "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible."
+        self.assertTrue(isolated(base + "dup"))
+        self.assertFalse(isolated(base + "export_multiple_times"))
+        log = "File loading has finished (0 errors, 0 warnings)\nPVRCarbon|Finished"
+        errors = ["PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+                  "PVRCarbon|ERROR: Failed to playback call '57' (Unimplemented)"]
+        for tag in ("pvrplay", "pvrself"):
+            detail = tag + " exit 1 " + errors[0]
+            check_fd_diagnostic(tag, detail, errors, log)
+            for msgs, output in ((errors + ["extra"], log), (errors[:1], log),
+                                 (errors, log.replace("0 errors", "1 errors")), (errors, "")):
+                with self.assertRaises(ValueError):
+                    check_fd_diagnostic(tag, detail, msgs, output)
 
     def test_opaque_fd_import_trace_exceptions_keep_export_controls(self):
         prefix = "dEQP-VK.api.external.memory.opaque_fd."

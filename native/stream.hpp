@@ -6,11 +6,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 #include "addresses.hpp"
@@ -50,7 +52,74 @@ struct Stream {
             }
         }
     }
+    // Recorded POSIX fd numbers are tokens, never descriptors in this process.
+    // Keep one live export until its token is reused or its allocation retires.
+    struct Descriptor {
+        int fd = -1;
+        Descriptor() = default;
+        Descriptor(const Descriptor &) = delete;
+        Descriptor &operator=(const Descriptor &) = delete;
+        ~Descriptor() {
+            if (fd >= 0)
+                close(fd);
+        }
+    };
+    struct Export {
+        VkDevice device;
+        VkDeviceMemory memory;
+        Descriptor descriptor;
+    };
+    std::unordered_map<int, Export> exports;
+    void forgetExports(VkDevice device, VkDeviceMemory memory = VK_NULL_HANDLE) {
+        for (auto it = exports.begin(); it != exports.end();) {
+            if (it->second.device == device && (!memory || it->second.memory == memory))
+                it = exports.erase(it);
+            else
+                ++it;
+        }
+    }
+    int *exportFd(VkDevice device, const VkMemoryGetFdInfoKHR *info, int token) {
+        require(info && info->sType == VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR &&
+                    info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT &&
+                    info->memory && token >= 0, "unsupported memory fd export");
+        exports.erase(token);
+        auto &out = exports[token];
+        out.device = device;
+        out.memory = info->memory;
+        return &out.descriptor.fd;
+    }
+    void importFd(VkDevice device, const VkMemoryAllocateInfo *info, Descriptor &copy) {
+        auto node = static_cast<const VkBaseInStructure *>(info->pNext);
+        for (; node; node = node->pNext) {
+            if (node->sType != VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR)
+                continue;
+            auto in = reinterpret_cast<VkImportMemoryFdInfoKHR *>(const_cast<VkBaseInStructure *>(node));
+            require(copy.fd < 0 && in->fd >= 0 &&
+                        in->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT,
+                    "unsupported memory fd import");
+            const Export *source = nullptr;
+            auto match = exports.find(in->fd);
+            if (match != exports.end()) {
+                source = &match->second;
+            } else {
+                // dup() and SCM_RIGHTS are outside Vulkan and absent from Carbon.
+                // An unknown token is safe only for one unambiguous allocation.
+                for (const auto &entry : exports) {
+                    const auto &candidate = entry.second;
+                    if (candidate.device != device)
+                        continue;
+                    require(!source || source->memory == candidate.memory, "ambiguous memory fd");
+                    source = &candidate;
+                }
+            }
+            require(source && source->device == device, "unresolved memory fd");
+            copy.fd = fcntl(source->descriptor.fd, F_DUPFD_CLOEXEC, 0);
+            require(copy.fd >= 0, "cannot duplicate memory fd");
+            in->fd = copy.fd;
+        }
+    }
     void retire(VkDevice device) {
+        forgetExports(device);
         forgetPrimaries(device);
         for (auto it = owners.begin(); it != owners.end();) {
             if (it->second == device)

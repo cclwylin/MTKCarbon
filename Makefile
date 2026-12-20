@@ -51,6 +51,8 @@ examples/fill: examples/fill.c
 test: all
 	@set -e; test_bin=$$(mktemp); trap 'rm -f "$$test_bin"' EXIT; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/query_writes.cpp -o "$$test_bin"; \
+	    "$$test_bin"; \
+	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/memory_fd.cpp -o "$$test_bin"; \
 	    "$$test_bin"
 	python3 -m unittest discover -s tests -v
 clean:

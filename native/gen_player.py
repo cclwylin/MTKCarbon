@@ -60,6 +60,7 @@ structures = shapes(
     names
     + [
         "vkGetPhysicalDeviceProperties2",
+        "vkGetPhysicalDeviceExternalBufferProperties",
         "vkCreateInstance",
         "vkGetPhysicalDeviceImageFormatProperties2",
         "vkGetBufferMemoryRequirements2",
@@ -143,6 +144,10 @@ def command(n):
         print(f"  auto recorded=s.get<{ret}>();")
     for m in out:
         key, t = m.findtext("name"), m.findtext("type")
+        if n == "vkGetMemoryFdKHR" and key == "pFd":
+            print('  s.require(has_pFd && recorded==VK_SUCCESS, "missing memory fd");')
+            print("  auto pFd=s.exportFd(device,pGetFdInfo,s.get<int>());")
+            continue
         if key == "pData":
             print('  s.require(has_pData && dataSize<=1048576, "shader group size");')
             print("  auto expected=s.bytes(dataSize); auto pData=s.alloc<unsigned char>(dataSize);")
@@ -211,6 +216,7 @@ def command(n):
         print(
             '  s.require(pAllocateInfo && pAllocateInfo->allocationSize<=(1ull<<30), "memory allocation size");'
         )
+        print("  Stream::Descriptor imported; s.importFd(device,pAllocateInfo,imported);")
     if n == "vkCreateDescriptorUpdateTemplate":
         print('  s.require(pDescriptorUpdateTemplate && PushTemplates::supported(pCreateInfo), "unsupported descriptor template");')
     if n == "vkCreateIndirectCommandsLayoutEXT":
@@ -219,6 +225,12 @@ def command(n):
         print("  timeout=std::min<uint64_t>(timeout,120000000000ull);")
     print(f'  auto fn=s.proc<PFN_{n}>("{n}",{params[0].findtext("name")});')
     print(f"  {'auto result=' if ret != 'void' else ''}fn({args});")
+    if n == "vkAllocateMemory":
+        # Vulkan consumes the duplicated fd only on successful import.
+        print("  if(result==VK_SUCCESS) imported.fd=-1;")
+    if n == "vkGetMemoryFdKHR":
+        # A failed export leaves the output undefined. Never close that value.
+        print("  if(result!=VK_SUCCESS) *pFd=-1;")
     if ret == "VkResult":
         print('  s.require(result==recorded && result>=0,"Vulkan result mismatch");')
     if n == "vkCreateSwapchainKHR":
@@ -238,7 +250,9 @@ def command(n):
         print(f"  s.addresses.remember(recorded,result,s.sizes.at(uint64_t(pInfo->{member})));")
     for m in out:
         key, t = m.findtext("name"), m.findtext("type")
-        if key == "ppData":
+        if n == "vkGetMemoryFdKHR" and key == "pFd":
+            print('  s.require(*pFd>=0, "invalid exported memory fd");')
+        elif key == "ppData":
             print("  s.map(mappedToken,memory,offset,size,mapped);")
         elif key == "pData":
             print('  s.require(!memcmp(pData,expected,dataSize),"different opaque shader groups");')
@@ -271,7 +285,7 @@ def command(n):
         "vkCreateBuffer": "s.sizes[uint64_t(*pBuffer)]=pCreateInfo->size;",
         "vkCreateAccelerationStructureKHR": "s.sizes[uint64_t(*pAccelerationStructure)]=pCreateInfo->size;",
         "vkUnmapMemory": "s.unmap(memory);",
-        "vkFreeMemory": "s.unmap(memory);",
+        "vkFreeMemory": "s.unmap(memory); s.forgetExports(device,memory);",
     }
     if n in post:
         print("  " + post[n])
@@ -328,6 +342,12 @@ case 0x0400010f:
     s.skip(8);
     s.require(read_pointer<VkBufferMemoryRequirementsInfo2>(s), "missing buffer info");
     s.require(read_pointer<VkMemoryRequirements2>(s), "missing memory requirements");
+    break;
+case 0x04000115:
+    s.name="vkGetPhysicalDeviceExternalBufferProperties";
+    s.skip(8);
+    s.require(read_pointer<VkPhysicalDeviceExternalBufferInfo>(s), "missing external buffer info");
+    s.require(read_pointer<VkExternalBufferProperties>(s), "missing external buffer properties");
     break;
 case 0x0400011a:
     s.name="vkGetPhysicalDeviceImageFormatProperties2";

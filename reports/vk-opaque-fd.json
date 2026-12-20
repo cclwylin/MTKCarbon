@@ -1,0 +1,527 @@
+{
+  "remark": "Independent probes. Counts are not added to the full dEQP journals.",
+  "cts": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "driver": "Mesa lavapipe 25.0.7",
+  "vendor": "PVRCarbon 2026 R2",
+  "before": {
+    "pvr_to_mtk": "Unsupported opcode 0x04000115",
+    "mtk_capture": "Unsupported pNext 1000072000, 1000072002, 1000074000"
+  },
+  "probes": [
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915",
+        "replay_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10668,
+        "mtk": 9729
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup2",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4",
+        "replay_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10655,
+        "mtk": 9726
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup3",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc",
+        "replay_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10657,
+        "mtk": 9722
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.import_twice",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 4,
+      "native_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0",
+        "replay_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0",
+      "bytes_including_lengths": 4128,
+      "recording_bytes": {
+        "pvr": 11733,
+        "mtk": 10873
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.send_over_socket",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f",
+        "replay_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10651,
+        "mtk": 9744
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.dup",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915",
+        "replay_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "6cb738ff334cc2ee916bba7102fac29f42847dca89019a732d98459a1cd0f915",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10625,
+        "mtk": 9719
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.dup2",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4",
+        "replay_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "1d8e50bb927d43c8f7d188fb5315dcda66b3dfe6c4ab6fbf8408ed8a8c7288b4",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10624,
+        "mtk": 9727
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.dup3",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc",
+        "replay_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "eefea370d053001573625b5ed3a1aee156b89548a9454fe2b42d54f9bf08e2dc",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10631,
+        "mtk": 9699
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.import_twice",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 4,
+      "native_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0",
+        "replay_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "30075a7c5a5bc76cea629973ecb8f1d3132a2697126dc1d4281520397f2dc7b0",
+      "bytes_including_lengths": 4128,
+      "recording_bytes": {
+        "pvr": 11691,
+        "mtk": 10804
+      }
+    },
+    {
+      "case": "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.send_over_socket",
+      "status": "cross_error",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 2,
+      "native_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f",
+        "replay_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f"
+      },
+      "mtk_to_pvr": {
+        "match": false,
+        "error": "pvrplay exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 57): 'Unimplemented'",
+        "capture_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f"
+      },
+      "vendor_self": {
+        "error": "pvrself exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call 60): 'Unimplemented'",
+        "batch_size": 1,
+        "match": false
+      },
+      "mtk_self_sha256": "6f24e2c8ed04409a4f9d016159bce1e535b4e64ed14768a3c5b1366254be763f",
+      "bytes_including_lengths": 2064,
+      "recording_bytes": {
+        "pvr": 10622,
+        "mtk": 9698
+      }
+    }
+  ],
+  "combined_readbacks": 24,
+  "combined_bytes_including_lengths": 24768,
+  "combined_sha256": "6b929e678bd9192dc4b206afd1b870a76cc61fdbac49be39667da40f7851814a",
+  "all_42_status": {
+    "no_readback": 32,
+    "failed": 10
+  },
+  "buffer_controls": [
+    {
+      "case": "dEQP-VK.api.copy_and_blit.copy_commands2.buffer_to_buffer.partial",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+        "replay_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+        "replay_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.copy_commands2.buffer_to_buffer.regions",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+        "replay_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+        "replay_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.copy_commands2.buffer_to_buffer.unaligned_regions",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+        "replay_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+        "replay_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.copy_commands2.buffer_to_buffer.whole",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+        "replay_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+        "replay_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer.partial",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+        "replay_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+        "replay_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer.regions",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+        "replay_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+        "replay_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer.unaligned_regions",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+        "replay_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+        "replay_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer.whole",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+        "replay_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+        "replay_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.dedicated_allocation.buffer_to_buffer.partial",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+        "replay_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084",
+        "replay_sha256": "02384ff9fc4abb52d1e4f7ba5d54d7ff4a3ba2e3fb7883fbb757344135be5084"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.dedicated_allocation.buffer_to_buffer.regions",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+        "replay_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a",
+        "replay_sha256": "8a97f73b8dcb414f248314fe594d98d340cb659a4e556314d580a0675c6c830a"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.dedicated_allocation.buffer_to_buffer.unaligned_regions",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+        "replay_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5",
+        "replay_sha256": "46947762667e81c8c2ff0a9edb988e34d81055688beb3030e13caf3ffdf854a5"
+      }
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.dedicated_allocation.buffer_to_buffer.whole",
+      "status": "pass",
+      "observer": "observer",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+        "replay_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc",
+        "replay_sha256": "45d467c52afbcd22473209f289db27e31b5e81f9656269a2d1cfac1feacd34fc"
+      }
+    }
+  ]
+}

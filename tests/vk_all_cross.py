@@ -29,6 +29,7 @@ from pathlib import Path
 import vk_groups as vk
 from vk_all import COMPUTE, atomic, batch_length, digest, disposition
 from regression_pause import paused, request_pause
+from repair_status import FD_CASES, current_verdict
 
 DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
 RETRYABLE = {"cross_error", "native_error", "missing_capture", "missing_replay", "storage_limit"}
@@ -60,7 +61,8 @@ def isolated(name):
     # An invalid ignored pointer may abort a recorder for the entire batch.
     # X8_D24 image copies and blits can retain batch-dependent X8 values.
     # Run these in fresh processes. Keep all bytes, including the unused X8.
-    if name.startswith("dEQP-VK.api.command_buffers."):
+    # Attribute external-memory playback diagnostics to a single capture.
+    if name in FD_CASES or name.startswith("dEQP-VK.api.command_buffers."):
         return True
     if "x8_d24_unorm_pack32" in name:
         return any(
@@ -224,7 +226,7 @@ def run(args, manifest):
             statuses[group][key] += delta
             if COMPUTE.search(row["case"].lower()):
                 cs[key] += delta
-            if "vendor_self" in row:
+            if "diagnostic" in row.get("vendor_self", {}):
                 vendor_self[key] += delta
             for d in DIRECTIONS:
                 if d in row:
@@ -360,7 +362,8 @@ def run(args, manifest):
                         save(group)
                         if not args.retry_only:
                             for row in result:
-                                if row["status"] not in ("pass", "no_readback"):
+                                if (row["status"] not in ("pass", "no_readback")
+                                        and current_verdict(row) != "vendor_fd_play_unimplemented"):
                                     request_pause(row["case"], row["status"])
                 if time.monotonic() - last_update > 30:
                     save(group)

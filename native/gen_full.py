@@ -22,6 +22,7 @@ VkDeviceGroupDeviceCreateInfo VkDeviceGroupSubmitInfo VkDeviceGroupCommandBuffer
 VkShaderModuleCreateInfo VkRenderingInputAttachmentIndexInfo
 VkPipelineShaderStageRequiredSubgroupSizeCreateInfo
 VkPhysicalDeviceScalarBlockLayoutFeatures VkMemoryDedicatedAllocateInfo
+VkExternalMemoryBufferCreateInfo VkExportMemoryAllocateInfo VkImportMemoryFdInfoKHR
 VkFramebufferAttachmentsCreateInfo VkRenderPassAttachmentBeginInfo
 VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures VkPhysicalDeviceShaderAtomicInt64Features
 VkPhysicalDeviceShaderFloat16Int8Features
@@ -124,6 +125,7 @@ def skip_record(name):
             and name
             not in {
                 "vkGetDeviceQueue",
+                "vkGetMemoryFdKHR",
                 "vkGetSwapchainImagesKHR",
                 "vkGetBufferDeviceAddress",
                 "vkGetBufferDeviceAddressKHR",
@@ -297,7 +299,7 @@ def special(m):
     return ""
 
 
-def write_member(m, prefix="", out=False):
+def write_member(m, prefix="", out=False, owner=None):
     n, t = m.findtext("name"), m.findtext("type")
     v = prefix + n
     if n == "imageMipTailStride":
@@ -340,6 +342,10 @@ def write_member(m, prefix="", out=False):
         return f'if ({v}) {{e.fail("shaderGroupCaptureReplayHandle");}} e.put(uint64_t(0));'
     if n == "ppBuildRangeInfos":
         return "ranges(e,infoCount,pInfos,ppBuildRangeInfos);"
+    if owner == "VkBufferCreateInfo" and n == "pQueueFamilyIndices":
+        # An exclusive buffer ignores this array even with a nonzero count.
+        # Carbon keeps the pointer token but serializes no indices.
+        return "pointer(e,a.pQueueFamilyIndices,a.sharingMode == VK_SHARING_MODE_EXCLUSIVE ? 0 : a.queueFamilyIndexCount);"
     size = length(m, prefix)
     if n == "ppGeometries":
         return f'if ({v}) {{e.fail("ppGeometries");}} e.put(uint64_t(0));'
@@ -365,6 +371,7 @@ queries = {
     "vkGetPhysicalDeviceFeatures",
     "vkGetPhysicalDeviceQueueFamilyProperties",
     "vkGetPhysicalDeviceFormatProperties",
+    "vkGetPhysicalDeviceExternalBufferProperties",
     "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceFeatures2KHR",
     "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceProperties2KHR",
     "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
@@ -402,6 +409,9 @@ def forwards(names):
         if n == "vkGetImageSubresourceLayout":
             print("  if (!pLayout) return;")
             print("  *pLayout = layout;")
+        if n == "vkGetMemoryFdKHR":
+            # A failed export leaves the output descriptor undefined.
+            print("  if (result != VK_SUCCESS) return result;")
         if n in queries:
             leave = "return result;" if ret != "void" else "return;"
             if ret == "VkResult":
@@ -514,7 +524,7 @@ def writer():
     for t in structures:
         print(f"static void pack(Event& e, const {t}& a) {{")
         for m in fields(types[t]):
-            print("  " + write_member(m, "a."))
+            print("  " + write_member(m, "a.", owner=t))
         print("}")
     print("static bool pack_chain(Event& e, const VkBaseInStructure* p) { switch(p->sType) {")
     for t in dict.fromkeys([*extensions, *nodes]):

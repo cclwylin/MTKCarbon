@@ -15,6 +15,11 @@ static VkResult VKAPI_CALL extensions(VkPhysicalDevice, const char *, uint32_t *
     return status;
 }
 
+static VkResult VKAPI_CALL memoryFd(VkDevice, const VkMemoryGetFdInfoKHR *, int *fd) {
+    if (status == VK_SUCCESS) *fd = 14;
+    return status;
+}
+
 static void VKAPI_CALL memory(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *out) {
     out->memoryTypeCount = out->memoryHeapCount = 1;
     out->memoryTypes[0] = {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0};
@@ -102,6 +107,34 @@ int main() {
         requirements(e, 1, device, VkImage{}, {}, sparse);
     }
     assert(std::ftell(s.file) == start + 72 + 60 * 2);
+    full_layer::dispatch().devices[table].commands["vkGetMemoryFdKHR"] =
+        reinterpret_cast<PFN_vkVoidFunction>(memoryFd);
+    VkMemoryGetFdInfoKHR getFd{};
+    getFd.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+    getFd.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    int fd = -1;
+    start = std::ftell(s.file);
+    status = VK_ERROR_OUT_OF_HOST_MEMORY;
+    assert(hook_vkGetMemoryFdKHR(device, &getFd, &fd) == status);
+    assert(fd == -1 && std::ftell(s.file) == start);
+    status = VK_SUCCESS;
+    assert(hook_vkGetMemoryFdKHR(device, &getFd, &fd) == status);
+    assert(fd == 14 && std::ftell(s.file) == start + 60);
+
+    // Exclusive sharing ignores the caller's queue family indices.
+    uint32_t families[] = {0, 1};
+    VkBufferCreateInfo buffer{};
+    buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buffer.pQueueFamilyIndices = families;
+    buffer.queueFamilyIndexCount = 2;
+    start = std::ftell(s.file);
+    for (auto mode : {VK_SHARING_MODE_EXCLUSIVE, VK_SHARING_MODE_CONCURRENT}) {
+        Event e;
+        buffer.sharingMode = mode;
+        pack(e, buffer);
+        start += mode == VK_SHARING_MODE_EXCLUSIVE ? 52 : 60;
+        assert(std::ftell(s.file) == start);
+    }
     std::fclose(s.file);
     s.file = nullptr;
 

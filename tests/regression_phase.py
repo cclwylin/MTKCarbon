@@ -15,8 +15,11 @@ def phase(report, repairs):
     # A large pending queue must never conceal a fresh difference or error.
     vk = report["workers"]["vk_cross"]
     gl = report["workers"]["gles_cross"]
-    driver_errors = sum(c.get("driver_probe_vendor_record_error", 0) for c in repairs["counts"].values())
-    if vk["status"].get("cross_error", 0) != driver_errors:
+    vendor_errors = sum(
+        c.get("driver_probe_vendor_record_error", 0) + c.get("vendor_fd_play_unimplemented", 0)
+        for c in repairs["counts"].values()
+    )
+    if vk["status"].get("cross_error", 0) != vendor_errors:
         return "repair"
     if any(n for s, n in vk["status"].items() if s not in {"pass", "no_readback", "cross_error"}):
         return "repair"

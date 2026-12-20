@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from regression_phase import phase
-from repair_status import current_api, verdict
+from repair_status import current_api, current_verdict, verdict
 from vk_all import disposition
 
 
@@ -65,6 +65,15 @@ class PhaseTests(unittest.TestCase):
         self.assertEqual(phase(self.progress, self.repairs), "repair")
         self.gl["results"]["total"]["pvr_to_mtk_result"] = {"MissingReplayReadback": 3}
         self.assertEqual(phase(self.progress, self.repairs), "deqp")
+
+    def test_verified_fd_playback_failures_remain_cross_errors(self):
+        self.native["pending"] = 500
+        self.repairs["counts"]["cross_error"]["vendor_fd_play_unimplemented"] = 10
+        self.vk["status"]["cross_error"] = 14
+        self.assertEqual(phase(self.progress, self.repairs), "deqp")
+        for count in (13, 15):
+            self.vk["status"]["cross_error"] = count
+            self.assertEqual(phase(self.progress, self.repairs), "repair")
 
     def test_driver_timing_requires_exact_case_identity(self):
         self.gl["results"]["total"]["cross"]["DriverTiming"] = 1
@@ -137,6 +146,51 @@ class CurrentRunTests(unittest.TestCase):
         self.assertEqual(result["counts"]["cross_error"]["driver_probe_vendor_record_error"], 1)
         self.row["mtk_to_pvr"]["capture_sha256"] = "b" * 64
         self.assertFalse(self.check_rows([self.row], cross_error=1)["ready"])
+
+    def fd_row(self, operation="dup", allocation="dedicated"):
+        diagnostic = "exit 1 PVRCarbon|ERROR: Failed to play vkGetMemoryFdKHR (Frame 0 Call {}): 'Unimplemented'"
+        return dict(
+            self.row,
+            case=f"dEQP-VK.api.external.memory.opaque_fd.{allocation}.host_visible.{operation}",
+            readbacks=4 if operation == "import_twice" else 2,
+            pvr_to_mtk=self.row["mtk_to_pvr"].copy(),
+            mtk_to_pvr={"match": False, "error": "pvrplay " + diagnostic.format(57),
+                        "capture_sha256": self.row["native_sha256"]},
+            vendor_self={"match": False, "error": "pvrself " + diagnostic.format(60), "batch_size": 1},
+        )
+
+    def test_fd_playback_limit_requires_the_specific_case_and_all_readbacks(self):
+        rows = [self.fd_row(op, alloc) for alloc in ("dedicated", "suballocated")
+                for op in ("dup", "dup2", "dup3", "import_twice", "send_over_socket")]
+        for i, row in enumerate(rows):
+            row["index"] = i
+        result = self.check_rows(rows + [self.row], cross_error=11)
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["counts"]["cross_error"], {
+            "vendor_fd_play_unimplemented": 10, "driver_probe_vendor_record_error": 1,
+        })
+        for invalid in (self.fd_row("dup4"), self.fd_row("import_multiple_times"),
+                        dict(self.fd_row("import_twice"), readbacks=2),
+                        dict(self.fd_row(), readbacks=4), dict(self.fd_row(), status="pass"),
+                        dict(self.fd_row(), status="mismatch"), dict(self.fd_row(), vendor_self={})):
+            self.assertEqual(current_verdict(invalid), "unresolved")
+
+    def test_fd_failure_requires_identical_captures_and_an_isolated_self_play_error(self):
+        for side, key, value in (
+            ("mtk_to_pvr", "capture_sha256", "b" * 64), ("mtk_to_pvr", "match", True),
+            ("pvr_to_mtk", "replay_sha256", "b" * 64), ("pvr_to_mtk", "capture_sha256", "b" * 64),
+            ("vendor_self", "batch_size", 2), ("vendor_self", "match", True),
+        ):
+            row = self.fd_row()
+            row[side][key] = value
+            self.assertEqual(current_verdict(row), "unresolved")
+        for side in ("mtk_to_pvr", "vendor_self"):
+            for old, new in (("Call ", "Call 0"), ("Frame 0", "Frame 1"), ("exit 1", "exit 0"),
+                             ("vkGetMemoryFdKHR", "vkGetMemoryFdPropertiesKHR"),
+                             ("Unimplemented", "Unimplemented: other"), ("pvr", "other")):
+                row = self.fd_row()
+                row[side]["error"] = row[side]["error"].replace(old, new)
+                self.assertEqual(current_verdict(row), "unresolved")
 
     def test_unverified_pass_does_not_advance(self):
         self.row["status"] = "pass"

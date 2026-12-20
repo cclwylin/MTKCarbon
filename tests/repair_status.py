@@ -18,6 +18,17 @@ DRIVER_CASES = {
     "dEQP-VK.api.command_buffers.bad_inheritance_info_" + suffix
     for suffix in ("invalid_type", "random", "random_cont", "random_data")
 }
+# PVRCarbon 2026 R2 cannot replay vkGetMemoryFdKHR even on its own
+# recording. Require a single-case self-play control for each diagnosis.
+FD_CASES = {
+    f"dEQP-VK.api.external.memory.opaque_fd.{allocation}.host_visible.{operation}"
+    for allocation in ("dedicated", "suballocated")
+    for operation in ("dup", "dup2", "dup3", "import_twice", "send_over_socket")
+}
+# Query counts can differ between the two recorders.
+_FD_DIAGNOSTIC = r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetMemoryFdKHR \(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
+FD_PLAY_ERROR = re.compile("pvrplay " + _FD_DIAGNOSTIC)
+FD_SELF_ERROR = re.compile("pvrself " + _FD_DIAGNOSTIC)
 
 
 def exact(row, direction):
@@ -53,6 +64,23 @@ def current_verdict(row):
         and (error.startswith(("pvr exit -11 ", "pvr exit 0 PVRCarbon|ERROR: Invalid address")))
     ):
         return "driver_probe_vendor_record_error"
+    reverse = row.get("mtk_to_pvr", {})
+    control = row.get("vendor_self", {})
+    if (
+        row["case"] in FD_CASES
+        and row["status"] == "cross_error"
+        and row.get("readbacks") == (4 if row["case"].endswith(".import_twice") else 2)
+        and exact(row, "pvr_to_mtk")
+        and reverse.get("match") is False
+        and reverse.get("capture_sha256") == row["native_sha256"]
+        and FD_PLAY_ERROR.fullmatch(reverse.get("error", ""))
+        and "replay_sha256" not in reverse
+        and control.get("batch_size") == 1
+        and control.get("match") is False
+        and set(control) == {"error", "batch_size", "match"}
+        and FD_SELF_ERROR.fullmatch(control["error"])
+    ):
+        return "vendor_fd_play_unimplemented"
     return "unresolved"
 
 
