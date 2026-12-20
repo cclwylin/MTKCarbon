@@ -1123,12 +1123,14 @@ class Player:
             pname, out, errors = s.get("IQQ")
             require(out and not errors, "active uniform query error")
             expected = s.blob(4, 4 * count)
-            require(len(expected) == len(raw), "active uniform result count")
+            # PVRCarbon 2026 R2 writes only the first GLint even for multiple
+            # indices. GL still needs space for every result, which may differ.
+            require(len(expected) in (4, len(raw)), "active uniform result count")
             actual = (I * count)()
             c.fn("glGetActiveUniformsiv", "uipup")(
                 c.objects[key], count, (U * count).from_buffer_copy(raw), pname, actual
             )
-            require(bytes(actual) == expected, "active uniform layout differs from capture")
+            require(bytes(actual)[:len(expected)] == expected, "active uniform layout differs from capture")
         elif op == 0xB1:
             s.take(12)
             size, name = s.get("QQ")

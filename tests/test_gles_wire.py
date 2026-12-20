@@ -486,9 +486,19 @@ class GLESWireTests(unittest.TestCase):
         player.s = stream(header + result + words(2, 0, 0, 17))
         with self.assertRaisesRegex(ValueError, "layout differs"):
             player.gl(0xB3)
+        # R2 captures just the first offset. The driver still writes both.
+        player.s = stream(header + result + words(1, 0, 0, 0x200003C))
+        player.gl(0xB3)
+        self.assertEqual(player.s.get(), 0x200003C)
+        self.assertEqual(player.ctx.check.call_count, 2)
+        player.s = stream(header + result + words(1, 0, 16))
+        with self.assertRaisesRegex(ValueError, "layout differs"):
+            player.gl(0xB3)
         for data in (
             struct.pack("<IIQQI", 1, 2, 1, 1, 3),
-            header + result + words(1, 0, 0),
+            header + result + words(0, 0),
+            struct.pack("<IIQQIII", 1, 3, 1, 3, 3, 7, 8) + result + words(2, 0, 0, 16),
+            header + result + words(3, 0, 0, 16, 32),
             header + struct.pack("<IQQ", 0x8A3B, 1, 1),
         ):
             player.s = stream(data)
