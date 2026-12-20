@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_MTK_rgba",
+    "type": "GLOBAL",
+    "library_path": "./librgba.so",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "MTK one-frame RGBA8 swapchain readback"
+  }
+}

@@ -1,0 +1,132 @@
+case,status,classification,reason,ranges
+dEQP-VK.compute.pipeline.basic.copy_ssbo_bounds,Pass,ELIGIBLE,Compute succeeded,1
+dEQP-VK.compute.pipeline.basic.indirect_after_base_dispatch,Pass,ELIGIBLE,Compute succeeded,1
+dEQP-VK.compute.pipeline.builtin_var.global_invocation_id,Pass,ELIGIBLE,Comparison succeeded,8
+dEQP-VK.compute.pipeline.builtin_var.global_invocation_id_component,Pass,ELIGIBLE,Comparison succeeded,8
+dEQP-VK.compute.pipeline.builtin_var.local_invocation_id,Pass,ELIGIBLE,Comparison succeeded,9
+dEQP-VK.compute.pipeline.builtin_var.local_invocation_id_component,Pass,ELIGIBLE,Comparison succeeded,9
+dEQP-VK.compute.pipeline.builtin_var.local_invocation_index,Pass,ELIGIBLE,Comparison succeeded,6
+dEQP-VK.compute.pipeline.builtin_var.num_work_groups,Pass,ELIGIBLE,Comparison succeeded,6
+dEQP-VK.compute.pipeline.builtin_var.num_work_groups_component,Pass,ELIGIBLE,Comparison succeeded,6
+dEQP-VK.compute.pipeline.builtin_var.work_group_id,Pass,ELIGIBLE,Comparison succeeded,6
+dEQP-VK.compute.pipeline.builtin_var.work_group_id_component,Pass,ELIGIBLE,Comparison succeeded,6
+dEQP-VK.compute.pipeline.builtin_var.work_group_size,Pass,ELIGIBLE,Comparison succeeded,9
+dEQP-VK.compute.pipeline.builtin_var.work_group_size_component,Pass,ELIGIBLE,Comparison succeeded,9
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.empty_command,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.empty_command_x,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.empty_command_x_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.empty_command_y,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.empty_command_z,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.empty_command_z_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.large_offset,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.large_offset_multiple_invocations,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.large_offset_multiple_invocations_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.multi_dispatch,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.multi_dispatch_reuse_command,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.multi_dispatch_reuse_command_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.multiple_groups,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.multiple_groups_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.multiple_groups_multiple_invocations,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.single_invocation,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.small_offset,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.gen_in_compute.small_offset_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.empty_command,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.empty_command_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.empty_command_x,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.empty_command_y,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.empty_command_y_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.empty_command_z,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.large_offset,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.large_offset_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.large_offset_multiple_invocations,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.multi_dispatch,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.multi_dispatch_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.multi_dispatch_reuse_command,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.multiple_groups,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.multiple_groups_multiple_invocations,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.multiple_groups_multiple_invocations_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.single_invocation,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.single_invocation_device_address,NotSupported,SKIP,VK_KHR_device_address_commands is not supported at vktTestCase.cpp:1404,0
+dEQP-VK.compute.pipeline.indirect_dispatch.upload_buffer.small_offset,Pass,ELIGIBLE,Pass,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_128,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_2x8x8,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_4x4x8,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_4x8x4,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_8x2x8,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_8x4x4,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.shared_memory_blocks.workgroup_size_8x8x2,Pass,NO_READBACK,Pass,0
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.bool,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.bvec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.bvec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.bvec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat2x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat2x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat2x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat3x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat3x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat3x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat4x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat4x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16mat4x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f16vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat2x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat2x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat2x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat3x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat3x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat3x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat4x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat4x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32mat4x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f32vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat2x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat2x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat2x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat3x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat3x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat3x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat4x2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat4x3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64mat4x4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.f64vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.float16_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.float32_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.float64_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i16vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i16vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i16vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i64vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i64vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i64vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i8vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i8vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.i8vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.int16_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.int32_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.int64_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.int8_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.ivec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.ivec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.ivec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u16vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u16vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u16vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u64vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u64vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u64vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u8vec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u8vec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.u8vec4,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uint16_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uint32_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uint64_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uint8_t,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uvec2,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uvec3,Pass,ELIGIBLE,compute succeeded,1
+dEQP-VK.compute.pipeline.zero_initialize_workgroup_memory.types.uvec4,Pass,ELIGIBLE,compute succeeded,1

@@ -1,0 +1,39 @@
+{
+  "revision": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "cases": 79,
+  "passed": 79,
+  "roster_sha256": "64721970a80cd150ff9fca04d43bba7520f9a235db296f1b10fbfc4842478c4a",
+  "ranges": 208,
+  "bytes": 30012,
+  "unique_payloads": 43,
+  "groups": {
+    "basic": 13,
+    "zero_initialize_workgroup_memory": 7,
+    "16bit_storage": 1,
+    "8bit_storage": 1,
+    "ldexp": 36,
+    "signed_op": 21
+  },
+  "live_match": 79,
+  "traces": {
+    "pvr": "41096e4aa37a201e5d051073c58ee44653f49c8dadd3bc1d95094539cb8dab74",
+    "mtk": "8aa58432fe259eda028f86ce609e4574e8721e5fa1fff0211e8ba8c5736dd563"
+  },
+  "streams": {
+    "native": "fe265f0bc01e6bc3049a3b327455ca00732a9c758276ac6829da50ac8a315c9d",
+    "pvr": "fe265f0bc01e6bc3049a3b327455ca00732a9c758276ac6829da50ac8a315c9d",
+    "mtk": "fe265f0bc01e6bc3049a3b327455ca00732a9c758276ac6829da50ac8a315c9d",
+    "mtkplay": "fe265f0bc01e6bc3049a3b327455ca00732a9c758276ac6829da50ac8a315c9d",
+    "pvrplay": "fe265f0bc01e6bc3049a3b327455ca00732a9c758276ac6829da50ac8a315c9d"
+  },
+  "directions": {
+    "pvr_to_mtk": {
+      "matches": 79,
+      "different_bits": 0
+    },
+    "mtk_to_pvr": {
+      "matches": 79,
+      "different_bits": 0
+    }
+  }
+}

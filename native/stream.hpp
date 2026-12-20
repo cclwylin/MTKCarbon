@@ -1,0 +1,433 @@
+// Native replay of trusted headless, single-GPU Carbon recordings.
+// Never use a trace pointer as a host address or as a live Vulkan handle.
+#pragma once
+#include <vulkan/vulkan.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+#include "addresses.hpp"
+#include "push_template.hpp"
+
+struct Stream {
+    using U = uint64_t;
+    using Byte = unsigned char;
+    struct Mapping {
+        VkDeviceMemory memory;
+        Byte *base;
+        U size;
+    };
+    // Both the VkInstance and its physical device dispatch via that instance.
+    std::unordered_map<U, VkInstance> instanceOf;
+    void retire(VkInstance inst) {
+        for (auto it = instanceOf.begin(); it != instanceOf.end();) {
+            if (it->second == inst)
+                it = instanceOf.erase(it);
+            else
+                ++it;
+        }
+    }
+    // Child dispatchables resolve through the VkDevice that created them.
+    // A CTS process can keep the default device alive while using a second
+    // one with a different set of enabled features.
+    std::unordered_map<U, VkDevice> owners;
+    std::unordered_map<VkCommandBuffer, VkCommandPool> primaryBuffers;
+    void forgetPrimaries(VkDevice device, VkCommandPool pool = VK_NULL_HANDLE) {
+        for (auto it = primaryBuffers.begin(); it != primaryBuffers.end();) {
+            auto owner = owners.find(uint64_t(it->first));
+            if (owner != owners.end() && owner->second == device && (!pool || pool == it->second)) {
+                owners.erase(owner);
+                it = primaryBuffers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    void retire(VkDevice device) {
+        forgetPrimaries(device);
+        for (auto it = owners.begin(); it != owners.end();) {
+            if (it->second == device)
+                it = owners.erase(it);
+            else
+                ++it;
+        }
+    }
+    Addresses addresses;
+    PushTemplates pushTemplates;
+    std::unordered_map<VkPipelineLayout, VkPushConstantRange> singlePushRange;
+    void saveRange(VkPipelineLayout layout, const VkPipelineLayoutCreateInfo *info) {
+        singlePushRange.erase(layout);
+        if (info && info->pushConstantRangeCount == 1 && info->pPushConstantRanges) {
+            auto range = info->pPushConstantRanges[0];
+            if (range.stageFlags == VK_SHADER_STAGE_COMPUTE_BIT && range.size == sizeof(uint32_t))
+                singlePushRange.emplace(layout, range);
+        }
+    }
+    // Carbon omits VkIndirectCommandsTokenDataEXT. Only recover it when there
+    // is exactly one possible push range: a single word accessible to compute.
+    void recoverToken(const VkIndirectCommandsLayoutCreateInfoEXT *info) {
+        require(info && !info->flags && !info->pNext && info->shaderStages == VK_SHADER_STAGE_COMPUTE_BIT &&
+                info->indirectStride == sizeof(uint32_t) + sizeof(VkDispatchIndirectCommand) &&
+                info->tokenCount == 2 && info->pTokens, "unsupported indirect layout");
+        auto tokens = const_cast<VkIndirectCommandsLayoutTokenEXT *>(info->pTokens);
+        auto range = singlePushRange.find(info->pipelineLayout);
+        require(range != singlePushRange.end() && !tokens[0].pNext && !tokens[1].pNext &&
+                tokens[0].type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT && !tokens[0].offset &&
+                tokens[1].type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT &&
+                tokens[1].offset == range->second.size, "ambiguous indirect token");
+        if (tokens[0].data.pPushConstant) {
+            const auto &given = tokens[0].data.pPushConstant->updateRange;
+            require(given.stageFlags == range->second.stageFlags && given.offset == range->second.offset &&
+                    given.size == range->second.size, "indirect push range mismatch");
+            return;
+        }
+        auto data = alloc<VkIndirectCommandsPushConstantTokenEXT>();
+        data->updateRange = range->second;
+        tokens[0].data.pPushConstant = data;
+    }
+    // Retire mappings on destruction. Subsequent uploads may recycle a
+    // smaller subrange of an earlier staging allocation (Helios).
+    std::unordered_map<U, U> originalAddress;
+    void forgetAddress(U object) {
+        auto it = originalAddress.find(object);
+        if (it == originalAddress.end())
+            return;
+        addresses.forget(it->second);
+        originalAddress.erase(it);
+    }
+    std::unordered_map<U, U> sizes;
+    std::unordered_map<U, U> live;
+    std::unordered_map<U, Mapping> mapped;
+    std::vector<std::shared_ptr<void>> temporaries;
+    std::ifstream data;
+    std::vector<Byte> code;
+    unsigned depth = 0, presents = 0;
+    size_t position = 0, start = 0, allocated = 0;
+    const char *name = "initialization";
+    uint32_t op = 0;
+
+    static void require(bool ok, const char *why) {
+        if (!ok)
+            throw std::runtime_error(why);
+    }
+    Stream(const char *calls, const char *updates) : data(updates, std::ios::binary) {
+        std::ifstream f(calls, std::ios::binary | std::ios::ate);
+        require(f && data && f.tellg() > 20 && f.tellg() <= (3585LL << 20), "invalid replay stream");
+        code.resize(f.tellg());
+        f.seekg(0);
+        require(bool(f.read(reinterpret_cast<char *>(code.data()), code.size())), "short calls file");
+    }
+    template <class T> T peek(size_t extra = 0) const {
+        require(extra <= code.size() - position && sizeof(T) <= code.size() - position - extra,
+                "unexpected EOF");
+        T value;
+        std::memcpy(&value, code.data() + position + extra, sizeof(value));
+        return value;
+    }
+    template <class T> T get() {
+        T v = peek<T>();
+        position += sizeof(T);
+        return v;
+    }
+    void skip(U n) {
+        require(n <= code.size() - position, "record past EOF");
+        position += n;
+    }
+    void count(U n) { require(get<U>() == n, "unexpected array length"); }
+    template <class T> T *alloc(U n = 1) {
+        constexpr size_t limit = 64 << 20;
+        require(n <= (limit - allocated) / sizeof(T) && temporaries.size() < 100000, "oversized object");
+        allocated += n * sizeof(T);
+        T *p = new T[n]();
+        temporaries.emplace_back(p, std::default_delete<T[]>());
+        return p;
+    }
+    const void *bytes(U n) {
+        // Carbon externalizes large shader binaries both when returned by
+        // vkGetShaderBinaryDataEXT and when supplied to vkCreateShadersEXT.
+        // Each occurrence consumes its own size-prefixed data block.
+        if (peek<U>() == UINT64_MAX) {
+            skip(sizeof(U));
+            uint32_t length = 0;
+            require(data.read(reinterpret_cast<char *>(&length), sizeof length) && n == length,
+                    "invalid external blob length");
+            auto p = alloc<Byte>(n);
+            require(bool(data.read(reinterpret_cast<char *>(p), n)), "short external blob");
+            return p;
+        }
+        count(n);
+        const void *p = code.data() + position;
+        skip(n);
+        skip((-n) & 3);
+        return p;
+    }
+    const void *blob(U n, bool push) {
+        if (!get<U>())
+            return nullptr;
+        auto p = bytes(n);
+        if (!push)
+            return p;
+        auto copy = alloc<Byte>(n);
+        std::memcpy(copy, p, n);
+        addresses.patch(copy, n);
+        return copy;
+    }
+    const char *string() {
+        if (!get<U>())
+            return nullptr;
+        U n = peek<U>();
+        require(n <= (1 << 20), "oversized string");
+        char *p = alloc<char>(n + 1);
+        std::memcpy(p, bytes(n), n);
+        return p;
+    }
+    const char *const *strings(uint32_t n) {
+        if (!get<U>())
+            return nullptr;
+        count(n);
+        auto values = alloc<const char *>(n);
+        for (uint32_t i = 0; i < n; i++)
+            values[i] = string();
+        return values;
+    }
+    std::vector<U> handles(U n) {
+        require(n <= 100000, "excessive handle count");
+        std::vector<U> tokens(n);
+        for (auto &t : tokens)
+            t = get<U>();
+        return tokens;
+    }
+    template <class T> void bind(const std::vector<U> &tokens, const T *results) {
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            require(results && tokens[i] && results[i], "invalid object result");
+            live[tokens[i]] = U(results[i]);
+        }
+    }
+    U lookup(U token) const {
+        if (!token)
+            return 0;
+        auto it = live.find(token);
+        if (it == live.end())
+            throw std::runtime_error("unresolved handle " + std::to_string(token));
+        return it->second;
+    }
+    template <class T, class H> T proc(const char *fn, H handle) {
+        constexpr bool global = std::is_same_v<H, VkInstance> || std::is_same_v<H, VkPhysicalDevice>;
+        VkDevice device{};
+        VkInstance instance{};
+        if constexpr (global)
+            instance = instanceOf.at(U(handle));
+        else
+            device = owners.at(U(handle));
+        require(global ? instance != nullptr : device != nullptr, "invalid Vulkan context");
+        auto p = global ? vkGetInstanceProcAddr(instance, fn) : vkGetDeviceProcAddr(device, fn);
+        require(p != nullptr, "entry point unavailable");
+        return reinterpret_cast<T>(p);
+    }
+
+    void init() {
+        auto inst = get<U>(), physical = get<U>();
+        auto api = get<uint32_t>();
+        create(inst, physical, api);
+    }
+    void create(U inst, U physical, uint32_t api) {
+        VkInstance instance{};
+        const char *extensions[] = {"VK_KHR_surface", "VK_EXT_headless_surface",
+                                    "VK_KHR_get_physical_device_properties2", "VK_EXT_debug_utils"};
+        VkApplicationInfo app{};
+        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+        app.pApplicationName = "MTKCarbon";
+        app.apiVersion = api;
+        VkInstanceCreateInfo create{};
+        create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+        create.pApplicationInfo = &app;
+        create.enabledExtensionCount = sizeof extensions / sizeof extensions[0];
+        create.ppEnabledExtensionNames = extensions;
+        require(vkCreateInstance(&create, nullptr, &instance) == VK_SUCCESS,
+                "cannot create headless instance");
+        VkPhysicalDevice gpu{};
+        uint32_t count = 1;
+        require(vkEnumeratePhysicalDevices(instance, &count, &gpu) == VK_SUCCESS && count == 1,
+                "expected one physical device");
+        instanceOf[U(instance)] = instance;
+        instanceOf[U(gpu)] = instance;
+        live[inst] = U(instance);
+        live[physical] = U(gpu);
+    }
+    void map(U ptr, VkDeviceMemory mem, U offset, U n, void *base) {
+        auto size = sizes.at(U(mem));
+        require(offset <= size && base && ptr, "bad map");
+        if (n == VK_WHOLE_SIZE)
+            n = size - offset;
+        require(n <= size - offset, "map past allocation");
+        mapped[ptr] = {mem, static_cast<Byte *>(base), n};
+    }
+    void unmap(VkDeviceMemory mem) {
+        for (auto i = mapped.begin(); i != mapped.end(); ++i)
+            if (i->second.memory == mem) {
+                mapped.erase(i);
+                break;
+            }
+    }
+    void update() {
+        auto ptr = get<U>(), offset = get<U>(), length = get<U>();
+        auto m = mapped.at(ptr);
+        bool external = length == UINT64_MAX;
+        if (external) {
+            uint32_t n = 0;
+            require(bool(data.read(reinterpret_cast<char *>(&n), 4)), "missing external update");
+            length = n;
+        }
+        require(offset <= m.size && length <= m.size - offset, "update past mapping");
+        Byte *target = m.base + offset;
+        if (external) {
+            // A capture layer may track writes by protecting mapped pages.
+            // read(2) cannot fault these in like a CPU store. Stage the bytes
+            // and copy to the mapping from userspace, as for inline updates.
+            char chunk[16384];
+            for (U pos = 0; pos < length;) {
+                size_t n = std::min<U>(length - pos, sizeof chunk);
+                require(bool(data.read(chunk, n)), "short external data");
+                std::memcpy(target + pos, chunk, n);
+                pos += n;
+            }
+        } else {
+            const auto *from = code.data() + position;
+            skip(length);
+            skip((-length) & 3);
+            std::memcpy(target, from, length);
+        }
+        addresses.patch(target, length);
+    }
+    // Queries produce values for the original application, which no longer
+    // runs. Their results do not produce any Vulkan object used in replay.
+    void other(uint32_t opcode) {
+        using I = uint32_t;
+        auto q = [this](size_t p) { return peek<U>(p - 4); };
+        auto i = [this](size_t p) { return peek<I>(p - 4); };
+        auto end = [this](U size) {
+            require(size >= 4 && size <= 64 << 20, "query size");
+            skip(size - 4);
+        };
+        switch (opcode) {
+        case 0x04020001:
+        case 0x04020002:
+            end(i(56) == 128 ? 132 : 60);
+            break;
+        case 0x04020003:
+            update();
+            break;
+        case 0x0400010e: // vkEnumeratePhysicalDeviceGroups, one group/one GPU
+            require(!i(28) && i(32) == 1, "unexpected physical device group count");
+            if (q(20)) {
+                require(q(36) == 1 && i(44) == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES &&
+                        !q(48) && i(56) == 1 && q(60) == VK_MAX_DEVICE_GROUP_SIZE && lookup(q(68)),
+                        "unsupported physical device group");
+                end(328);
+            } else
+                end(36);
+            break;
+        case 0x04000002: // vkEnumeratePhysicalDevices, repeated after initialization
+            require(!i(28) && i(32) == 1, "unexpected physical device count");
+            if (q(20)) {
+                require(q(36) == 1 && lookup(q(44)), "unknown physical device");
+                end(52);
+            } else
+                end(36);
+            break;
+        case 0x04000005:
+            end(888);
+            break; // vkGetPhysicalDeviceProperties on vkmark
+        case 0x04000006:
+            end(q(20) ? 40 + 24 * q(32) : 32);
+            break;
+        case 0x04000007:
+            end(492);
+            break;
+        case 0x04000008: // vkGetPhysicalDeviceFeatures
+            end(240);
+            break;
+        case 0x04000009:
+            end(36);
+            break;
+        case 0x0400000a:
+            end(76);
+            break;
+        case 0x04000010: // vkEnumerateDeviceExtensionProperties
+            require(!q(12), "layer-specific device extensions not supported");
+            if (q(28)) {
+                require(q(44) <= 4096, "too many enumerated device extensions");
+                end(52 + 268 * q(44));
+            } else
+                end(44);
+            break;
+        case 0x0400001c:
+        case 0x0400001e:
+            end(48);
+            break;
+        case 0x04000020:
+            end(q(28) ? 48 + 48 * q(40) : 40);
+            break;
+        case 0x04000021:
+            end(q(40) ? 60 + 20 * q(52) : 52);
+            break;
+        case 0x0400003f: // vkGetPipelineCacheData, cache contents have no side effects
+            require(q(20) && !i(36), "failed pipeline cache query");
+            if (q(28)) {
+                require(q(40) == q(48) && q(48) <= (64 << 20), "invalid pipeline cache length");
+                end(56 + q(48));
+            } else
+                end(48);
+            break;
+        case 0x04000038:
+            end(88);
+            break;
+        case 0x04000095:
+            end(40);
+            break;
+        case 0x04000096:
+            end(84);
+            break;
+        case 0x04000097:
+            end(q(28) ? 52 + 8 * q(44) : 44);
+            break;
+        case 0x04000098:
+            end(q(28) ? 52 + 4 * q(44) : 44);
+            break;
+        case 0x040000b2: {
+            constexpr U steps[] = {80, 52, 48};
+            require(i(96) < 3, "unsupported AS geometry");
+            end(160 + i(64) * steps[i(96)]);
+            break;
+        }
+        case 0x040002a3: // vkGetGeneratedCommandsMemoryRequirementsEXT (pipeline pNext)
+            require(i(20) == VK_STRUCTURE_TYPE_GENERATED_COMMANDS_MEMORY_REQUIREMENTS_INFO_EXT &&
+                    q(24) && i(32) == VK_STRUCTURE_TYPE_GENERATED_COMMANDS_PIPELINE_INFO_EXT &&
+                    !q(36) && i(84) == VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 && !q(88),
+                    "unsupported generated commands memory query");
+            end(116);
+            break;
+        case 0x04000279: { // vkGetShaderBinaryDataEXT
+            require(q(20) && !i(36), "failed shader binary query");
+            const bool hasData = q(28) != 0;
+            const U length = q(40);
+            end(48);
+            if (hasData)
+                bytes(length);
+            break;
+        }
+        case 0x24000031:
+            end(68 + q(60));
+            break;
+        default:
+            throw std::runtime_error("unsupported or malformed opcode");
+        }
+    }
+};

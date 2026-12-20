@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MTKCarbon · 逐幀檢視</title>
+<style>
+:root{color-scheme:dark;--bg:#0d131c;--card:#141e2c;--line:#303d50;--muted:#a6b6c9;--good:#6aefbc;--bad:#ff917f}
+body{margin:0;background:var(--bg);color:#edf3fe;font:15px/1.55 system-ui,sans-serif}
+*{box-sizing:border-box}
+header{border-bottom:1px solid var(--line);background:#111a27}
+header>div,main{max-width:1210px;padding:18px 4vw;margin:auto}
+header>div,.row,.nav,.labels{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+strong{color:var(--good);font:700 15px ui-monospace,monospace;letter-spacing:.06em}
+h1{font-size:clamp(19px,2vw,27px);letter-spacing:.04em;margin:0}
+h2{font-size:16px;margin:0;font-weight:600}
+.sub,small,p{color:var(--muted);margin:0}
+p{font-size:14px}
+select,button,input{font:inherit;color:inherit;accent-color:var(--good)}
+button,select,input[type=number]{padding:8px 12px;border:1px solid var(--line);border-radius:7px;background:#192538;max-width:100%}
+button,select{cursor:pointer}
+button:hover{border-color:var(--good)}
+button:disabled{opacity:.45}
+input[type=number]{width:85px;text-align:right;font-family:monospace}
+input[type=range]{flex:1;min-width:140px;cursor:pointer}
+nav{margin:18px 0}
+#ruler{height:8px;display:flex;gap:1px;margin-bottom:10px}
+#ruler i{background:#2f6e62;flex:1;cursor:pointer}
+#ruler i.bad{background:var(--bad)}
+#ruler i.current{background:white;transform:scaleY(1.7)}
+#frame{font:700 26px ui-monospace,monospace}
+#metrics{font:14px/1.7 ui-monospace,monospace;color:var(--muted)}
+#hint{margin-top:4px}
+.pair{margin-top:20px}
+.labels{margin-bottom:9px}
+.bad{color:var(--bad)}
+.good{color:var(--good)}
+.pictures{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+figure{background:var(--card);border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:0;min-width:0}
+figure div{aspect-ratio:16/9;background:#08101a}
+img{display:block;image-rendering:pixelated;object-fit:contain;width:100%;height:100%}
+figcaption{padding:10px 14px;font-size:14px}
+code{font:12px/1.6 ui-monospace,monospace;overflow-wrap:anywhere;color:#b6c6d7;display:block}
+footer{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+#case{margin-top:8px}
+@media(max-width:620px){.pictures{gap:6px}figcaption{padding:8px;font-size:12px}code{font-size:10px}header>div{gap:4px}button{padding:7px}}
+</style></head>
+<body>
+<header><div><h1>MTKCarbon　逐幀檢視</h1><strong id="total"></strong></div></header>
+<main>
+<div class="row"><select id="cases" aria-label="選擇測試"></select><div id="metrics"></div></div>
+<p id="hint"></p>
+<nav><div id="ruler"></div><div class="nav"><button id="prev" aria-label="上一幀">←</button><input id="scrub" type="range" min="0" value="0" aria-label="拖曳選擇幀"><button id="next" aria-label="下一幀">→</button><input id="jump" type="number" aria-label="跳至幀號"></div></nav>
+<div class="row"><div id="frame"></div><span id="size" class="sub"></span></div>
+<code id="case"></code>
+<section class="pair"><div class="labels"><h2>PVRCarbon 錄製 → MTKCarbon 播放</h2><span id="s0"></span></div>
+<div class="pictures"><figure><div><img alt="原廠錄製時輸出"></div><figcaption>PVRCarbon Recorder<code></code></figcaption></figure><figure><div><img alt="MTK 播放輸出"></div><figcaption>MTKCarbon Player<code></code></figcaption></figure></div></section>
+<section class="pair"><div class="labels"><h2>MTKCarbon 錄製 → PVRCarbon 播放</h2><span id="s1"></span></div>
+<div class="pictures"><figure><div><img alt="MTK 錄製時輸出"></div><figcaption>MTKCarbon Recorder<code></code></figcaption></figure><figure><div><img alt="原廠播放輸出"></div><figcaption>PVRCarbon Player<code></code></figcaption></figure></div></section>
+<footer><p>每張圖下方為該幀原始讀回的 SHA-256。位元差異以左右兩份原始資料逐位 XOR 計數，零差異才通過。預覽可能會將透明像素與背景合成。</p>
+<p>左右方向鍵可逐幀移動。上方時間軸以白色標示目前幀，紅色標示有差異的幀。</p><p>Aztec Ruins、Manhattan 畫面出自 <a style="color:inherit" href="https://github.com/Kishonti-Opensource/gfxbench/tree/89aa956f43836798d1eaaab8ec32d3dc8b02eead">GFXBench</a>，© 2005–2025 Kishonti Ltd。素材採 <a style="color:inherit" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，以測試解析度與固定場景時間重新渲染。</p></footer>
+</main>
+<script type="application/json" id="data">@@DATA@@</script>
+<script>
+const $=id=>document.getElementById(id);
+const {runs,assets}=JSON.parse($('data').textContent);
+const imgs=[...document.querySelectorAll('img')],codes=[...document.querySelectorAll('figcaption code')];
+let run,idx=0,cursor;
+const count=runs.reduce((s,e)=>s+e.frames.length,0);
+$('total').textContent=runs.length+' 組  /  '+count.toLocaleString()+' 幀  /  '+(count*2).toLocaleString()+' 次比對';
+runs.forEach((r,k)=>$('cases').add(new Option(r.name,k)));
+function show(i){
+  idx=Math.max(0,Math.min(run.frames.length-1,Math.trunc(i)||0));
+  const [keys,hashes,diff,fmt,name]=run.frames[idx];
+  $('frame').textContent='#'+String(idx+run.start).padStart(3,'0');
+  $('size').textContent=fmt+'　·　'+run.bytes.toLocaleString()+' bytes';
+  $('case').textContent=name;
+  $('jump').value=idx+run.start;
+  $('scrub').value=idx;
+  $('prev').disabled=idx===0;
+  $('next').disabled=idx===run.frames.length-1;
+  if(cursor)cursor.classList.remove('current');
+  cursor=$('ruler').children[idx];
+  cursor.classList.add('current');
+  for(let k=0;k<4;k++){
+    imgs[k].src='data:image/png;base64,'+assets[keys[k]];
+    codes[k].textContent=hashes[k];
+  }
+  diff.forEach((bits,k)=>{
+    $('s'+k).textContent=bits ? bits.toLocaleString()+' bits 不同' : '✓ 0 bit 差異';
+    $('s'+k).className=bits?'bad':'good';
+  });
+}
+function choose(){
+  run=runs[+$('cases').value];
+  document.querySelector('figcaption').firstChild.nodeValue=run.reference?'原生 dEQP 參考輸出':'PVRCarbon Recorder';
+  imgs[0].alt=run.reference?'原生 glReadPixels 輸出':'原廠錄製時輸出';
+  let n=run.frames.length;
+  let pass=run.frames.filter(f=>!(f[2][0]||f[2][1])).length;
+  $('metrics').textContent='雙向一致 '+pass+' / '+n+'　·　'+run.distinct+' 種錄製輸出';
+  $('hint').textContent=run.details;
+  $('scrub').max=n-1;
+  $('jump').min=run.start;
+  $('jump').max=run.start+n-1;
+  $('ruler').replaceChildren(...run.frames.map((f,i)=>{
+    const t=document.createElement('i');
+    t.title='#'+(i+run.start);
+    if(f[2].some(Boolean))t.className='bad';
+    t.onclick=()=>show(i);
+    return t;
+  }));
+  $('ruler').style.gap=n>200?'0px':'1px';
+  show(0);
+}
+$('cases').onchange=choose;
+$('scrub').oninput=e=>show(+e.target.value);
+$('jump').onchange=e=>show(+e.target.value-run.start);
+$('prev').onclick=()=>show(idx-1);
+$('next').onclick=()=>show(idx+1);
+document.addEventListener('keydown',e=>{
+ if(['SELECT','INPUT'].includes(e.target.tagName))return;
+ if(e.key==='ArrowLeft')show(idx-1);
+ if(e.key==='ArrowRight')show(idx+1);
+});
+choose();
+</script></body></html>

@@ -1,0 +1,37 @@
+{
+  "revision": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "cases": 112,
+  "passed": 112,
+  "roster_sha256": "b92acb3c70881fcbeee3dc985c2629b134340315a393152a8aefbc654498e113",
+  "ranges": 183,
+  "bytes": 902572,
+  "unique_payloads": 61,
+  "groups": {
+    "basic": 2,
+    "builtin_var": 11,
+    "indirect_dispatch": 24,
+    "zero_initialize_workgroup_memory": 75
+  },
+  "live_match": 112,
+  "traces": {
+    "pvr": "8ad491af467f57316b06462a4c6bb1a7b8d1edf4ebc6953430378ce5d1d5b4a3",
+    "mtk": "0ed9ec0ba1b36a55e4a7912e127e704d11672f2fd77638ed90039b501be42833"
+  },
+  "streams": {
+    "native": "2ee0e8b8fecda536db9b6cb7045bba7fdcf23f5df7238c0b1bd822490cead5eb",
+    "pvr": "2ee0e8b8fecda536db9b6cb7045bba7fdcf23f5df7238c0b1bd822490cead5eb",
+    "mtk": "2ee0e8b8fecda536db9b6cb7045bba7fdcf23f5df7238c0b1bd822490cead5eb",
+    "mtkplay": "2ee0e8b8fecda536db9b6cb7045bba7fdcf23f5df7238c0b1bd822490cead5eb",
+    "pvrplay": "2ee0e8b8fecda536db9b6cb7045bba7fdcf23f5df7238c0b1bd822490cead5eb"
+  },
+  "directions": {
+    "pvr_to_mtk": {
+      "matches": 112,
+      "different_bits": 0
+    },
+    "mtk_to_pvr": {
+      "matches": 112,
+      "different_bits": 0
+    }
+  }
+}

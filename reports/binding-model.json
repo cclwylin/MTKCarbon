@@ -1,0 +1,278 @@
+[
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.comp",
+    "status": "failed",
+    "observer": "observer",
+    "native": "Pass",
+    "readbacks": 1,
+    "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+    "pvr_to_mtk": {
+      "match": true,
+      "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+      "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+    },
+    "mtk_to_pvr": {
+      "match": false,
+      "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+    },
+    "assisted": {
+      "assisted_only": true,
+      "cases": [
+        "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.comp"
+      ],
+      "traces": {
+        "mtk": {
+          "uploads": 1,
+          "relocated_pointers": 3,
+          "pvrcbn_sha256": "d4734068d9e965a7d353dc18c90b2304a61f2db29b9f90e4b267bdc8182b1f20"
+        },
+        "pvr": {
+          "uploads": 1,
+          "relocated_pointers": 3,
+          "pvrcbn_sha256": "62549161b333d92d604772ea6491327206f0b3980b80b1cd7d0534affb4c10c4"
+        }
+      },
+      "readbacks": 1,
+      "framed_bytes": 264,
+      "sha256": {
+        "native": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtkplay": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+      },
+      "different_bits": 0
+    }
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.frag",
+    "status": "failed",
+    "observer": "observer",
+    "native": "Pass",
+    "readbacks": 1,
+    "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+    "pvr_to_mtk": {
+      "match": true,
+      "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+      "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+    },
+    "mtk_to_pvr": {
+      "match": false,
+      "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+    },
+    "assisted": {
+      "assisted_only": true,
+      "cases": [
+        "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.frag"
+      ],
+      "traces": {
+        "mtk": {
+          "uploads": 1,
+          "relocated_pointers": 3,
+          "pvrcbn_sha256": "c8f34970c26e0fb44faf2615a587c2cd7c22074c7b470ae5badcb59697b10c90"
+        },
+        "pvr": {
+          "uploads": 1,
+          "relocated_pointers": 3,
+          "pvrcbn_sha256": "d281061baa6c060d9d9650e281898c8c4d0c60a104e9cf60f1c6b1510c2ed046"
+        }
+      },
+      "readbacks": 1,
+      "framed_bytes": 264,
+      "sha256": {
+        "native": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtkplay": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+      },
+      "different_bits": 0
+    }
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.vert",
+    "status": "failed",
+    "observer": "observer",
+    "native": "Pass",
+    "readbacks": 1,
+    "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+    "pvr_to_mtk": {
+      "match": true,
+      "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+      "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+    },
+    "mtk_to_pvr": {
+      "match": false,
+      "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+    },
+    "assisted": {
+      "assisted_only": true,
+      "cases": [
+        "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.vert"
+      ],
+      "traces": {
+        "mtk": {
+          "uploads": 1,
+          "relocated_pointers": 3,
+          "pvrcbn_sha256": "e7feadbbf79a2dbfcaf7cc10e1fb34683edbac8d7ed80c2a6e5954133288a7d4"
+        },
+        "pvr": {
+          "uploads": 1,
+          "relocated_pointers": 3,
+          "pvrcbn_sha256": "149012fceb69ad86c9877b4306aafdaf968d17cfab0dbd690496407b0701c593"
+        }
+      },
+      "readbacks": 1,
+      "framed_bytes": 264,
+      "sha256": {
+        "native": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtkplay": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+      },
+      "different_bits": 0
+    }
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.comp",
+    "status": "failed",
+    "observer": "observer",
+    "native": "Pass",
+    "readbacks": 1,
+    "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+    "pvr_to_mtk": {
+      "match": true,
+      "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+      "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+    },
+    "mtk_to_pvr": {
+      "match": false,
+      "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+    },
+    "assisted": {
+      "assisted_only": true,
+      "cases": [
+        "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.comp"
+      ],
+      "traces": {
+        "mtk": {
+          "uploads": 1,
+          "relocated_pointers": 12,
+          "pvrcbn_sha256": "0694176477cd18d317941c0ea9c19cff89f5b8cca633b7fae474466c2cff3072"
+        },
+        "pvr": {
+          "uploads": 1,
+          "relocated_pointers": 12,
+          "pvrcbn_sha256": "b6276088a01898d1841685afe0f9c4e52159efa65be61e644dbe00021bff7a3b"
+        }
+      },
+      "readbacks": 1,
+      "framed_bytes": 264,
+      "sha256": {
+        "native": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtkplay": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+      },
+      "different_bits": 0
+    }
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.frag",
+    "status": "failed",
+    "observer": "observer",
+    "native": "Pass",
+    "readbacks": 1,
+    "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+    "pvr_to_mtk": {
+      "match": true,
+      "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+      "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+    },
+    "mtk_to_pvr": {
+      "match": false,
+      "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+    },
+    "assisted": {
+      "assisted_only": true,
+      "cases": [
+        "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.frag"
+      ],
+      "traces": {
+        "mtk": {
+          "uploads": 1,
+          "relocated_pointers": 12,
+          "pvrcbn_sha256": "7b57d956aec643143cf698f864adcbe47f1561be397cc7b8daf66cf94d94fea2"
+        },
+        "pvr": {
+          "uploads": 1,
+          "relocated_pointers": 12,
+          "pvrcbn_sha256": "16e8e5fb383ab7983ceed6c9a27fc977ce0a02991a1b388a0ff68b4c5b12b2bd"
+        }
+      },
+      "readbacks": 1,
+      "framed_bytes": 264,
+      "sha256": {
+        "native": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtkplay": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+      },
+      "different_bits": 0
+    }
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.vert",
+    "status": "failed",
+    "observer": "observer",
+    "native": "Pass",
+    "readbacks": 1,
+    "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+    "pvr_to_mtk": {
+      "match": true,
+      "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+      "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+    },
+    "mtk_to_pvr": {
+      "match": false,
+      "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+    },
+    "assisted": {
+      "assisted_only": true,
+      "cases": [
+        "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.vert"
+      ],
+      "traces": {
+        "mtk": {
+          "uploads": 1,
+          "relocated_pointers": 12,
+          "pvrcbn_sha256": "508564a0414053246064608c619c0d0ec4ddbff641bec1dde8dfbab07e30093b"
+        },
+        "pvr": {
+          "uploads": 1,
+          "relocated_pointers": 12,
+          "pvrcbn_sha256": "5eaa8f4caf7880b2f8e88a91fbc3525a017de92a26832cd9e61bb1db60aec823"
+        }
+      },
+      "readbacks": 1,
+      "framed_bytes": 264,
+      "sha256": {
+        "native": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "mtkplay": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_mtk": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "assisted_pvr": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+      },
+      "different_bits": 0
+    }
+  }
+]

@@ -1,0 +1,165 @@
+{
+  "workload": "vulkan_5_normal",
+  "upstream": "89aa956f43836798d1eaaab8ec32d3dc8b02eead",
+  "format": "160x90 RGBA8 including alpha",
+  "time_ms": [
+    0,
+    1000,
+    2000,
+    3000,
+    4000,
+    5000,
+    6000,
+    7000,
+    8000,
+    9000,
+    10000,
+    11000,
+    12000,
+    13000,
+    14000,
+    15000,
+    16000,
+    17000,
+    18000,
+    19000,
+    20000,
+    21000,
+    22000,
+    23000,
+    24000,
+    25000,
+    26000,
+    27000,
+    28000,
+    29000,
+    30000,
+    31000,
+    32000,
+    33000,
+    34000,
+    35000,
+    36000,
+    37000,
+    38000,
+    39000,
+    40000,
+    41000,
+    42000,
+    43000,
+    44000,
+    45000,
+    46000,
+    47000,
+    48000,
+    49000,
+    50000,
+    51000,
+    52000,
+    53000,
+    54000,
+    55000,
+    56000,
+    57000,
+    58000,
+    59000
+  ],
+  "step_ms": 1000,
+  "workgroups": [
+    [
+      "mb_neighbor_max",
+      "motion blur neighbor max",
+      8
+    ],
+    [
+      "mb_tile_max",
+      "motion blur tilemax",
+      16
+    ],
+    [
+      "gi_gen_sh",
+      "generate sh",
+      128
+    ]
+  ],
+  "warmup_excluded": 1,
+  "scene_frames": 60,
+  "blank": [],
+  "traces": {
+    "pvr": {
+      "bytes": 102756600,
+      "sha256": "36c19e4f455388e23f0421ed02f57354d543c06a3af04ab31dc53f7fdd61df75",
+      "presents": 61,
+      "calls": {
+        "vkQueueSubmit": 3095,
+        "vkCmdDrawIndexed": 47658,
+        "vkCmdDispatch": 272
+      }
+    },
+    "mtk": {
+      "bytes": 107979943,
+      "sha256": "d0ac18a8e39d66ae3cd3d8d7ee30d42e00119e9ab37dac6b3cd798db5b5e9bab",
+      "presents": 61,
+      "calls": {
+        "vkQueueSubmit": 3095,
+        "vkCmdDrawIndexed": 47658,
+        "vkCmdDispatch": 272
+      }
+    }
+  },
+  "streams": {
+    "native": {
+      "sha256": "a7ffbb6df1e1d811c4bd5ac2a9d185bd01dd3da4044ef8f1b3c559f2a88f703d",
+      "distinct": 60
+    },
+    "pvr_live": {
+      "sha256": "a7ffbb6df1e1d811c4bd5ac2a9d185bd01dd3da4044ef8f1b3c559f2a88f703d",
+      "distinct": 60
+    },
+    "mtk_play": {
+      "sha256": "a7ffbb6df1e1d811c4bd5ac2a9d185bd01dd3da4044ef8f1b3c559f2a88f703d",
+      "distinct": 60
+    },
+    "mtk_live": {
+      "sha256": "a7ffbb6df1e1d811c4bd5ac2a9d185bd01dd3da4044ef8f1b3c559f2a88f703d",
+      "distinct": 60
+    },
+    "pvr_play": {
+      "sha256": "a7ffbb6df1e1d811c4bd5ac2a9d185bd01dd3da4044ef8f1b3c559f2a88f703d",
+      "distinct": 60
+    }
+  },
+  "comparisons": {
+    "native_vs_pvr_live": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_mtk_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_mtk_live": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_pvr_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "pvr_live_vs_mtk_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "mtk_live_vs_pvr_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    }
+  },
+  "passed": true
+}

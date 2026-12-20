@@ -1,0 +1,1287 @@
+{
+  "total": 128,
+  "passed": 128,
+  "failed": 0,
+  "results": [
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "9ec0cbaa86f7c325519dfd58d6cec83c9a3b3fa599513f6311cc1a60d3f7138b",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "9ec0cbaa86f7c325519dfd58d6cec83c9a3b3fa599513f6311cc1a60d3f7138b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "9ec0cbaa86f7c325519dfd58d6cec83c9a3b3fa599513f6311cc1a60d3f7138b",
+      "capture_bytes": 842,
+      "actual_bytes": 128,
+      "actual_sha256": "9ec0cbaa86f7c325519dfd58d6cec83c9a3b3fa599513f6311cc1a60d3f7138b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "16e7d422b113cfde97be91efc0d2f6a1b63ebd1120a93519e2a737a26e95b2e6",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "16e7d422b113cfde97be91efc0d2f6a1b63ebd1120a93519e2a737a26e95b2e6"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "16e7d422b113cfde97be91efc0d2f6a1b63ebd1120a93519e2a737a26e95b2e6",
+      "capture_bytes": 860,
+      "actual_bytes": 128,
+      "actual_sha256": "16e7d422b113cfde97be91efc0d2f6a1b63ebd1120a93519e2a737a26e95b2e6"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "a9b658041668ccf701ba457168079edff5994a178a556ee799740987b8025500",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "a9b658041668ccf701ba457168079edff5994a178a556ee799740987b8025500"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "a9b658041668ccf701ba457168079edff5994a178a556ee799740987b8025500",
+      "capture_bytes": 859,
+      "actual_bytes": 128,
+      "actual_sha256": "a9b658041668ccf701ba457168079edff5994a178a556ee799740987b8025500"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c274f4c6d23aaa73eb73623959fd3711d673322c882e58310af86137615a524c",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "c274f4c6d23aaa73eb73623959fd3711d673322c882e58310af86137615a524c"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c274f4c6d23aaa73eb73623959fd3711d673322c882e58310af86137615a524c",
+      "capture_bytes": 862,
+      "actual_bytes": 128,
+      "actual_sha256": "c274f4c6d23aaa73eb73623959fd3711d673322c882e58310af86137615a524c"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "25e9cca4b7a27279a85e414464849da58148f900eb1f8921c6e01e08f3e98783",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "25e9cca4b7a27279a85e414464849da58148f900eb1f8921c6e01e08f3e98783"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "25e9cca4b7a27279a85e414464849da58148f900eb1f8921c6e01e08f3e98783",
+      "capture_bytes": 862,
+      "actual_bytes": 128,
+      "actual_sha256": "25e9cca4b7a27279a85e414464849da58148f900eb1f8921c6e01e08f3e98783"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c0b03fe048194bd054d4b0af7cb5ce2437958204d06933f84014076543e9c5fd",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "c0b03fe048194bd054d4b0af7cb5ce2437958204d06933f84014076543e9c5fd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c0b03fe048194bd054d4b0af7cb5ce2437958204d06933f84014076543e9c5fd",
+      "capture_bytes": 862,
+      "actual_bytes": 128,
+      "actual_sha256": "c0b03fe048194bd054d4b0af7cb5ce2437958204d06933f84014076543e9c5fd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "618f1012dadd73ff9da63dfbf4a44b21f1b284a9337faf524e91a2a06849df9b",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "618f1012dadd73ff9da63dfbf4a44b21f1b284a9337faf524e91a2a06849df9b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "618f1012dadd73ff9da63dfbf4a44b21f1b284a9337faf524e91a2a06849df9b",
+      "capture_bytes": 864,
+      "actual_bytes": 128,
+      "actual_sha256": "618f1012dadd73ff9da63dfbf4a44b21f1b284a9337faf524e91a2a06849df9b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "fd127564edea71c1d1cfdac207c3b8698b140a6627e2ffe4c67079cf4e6cf598",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "fd127564edea71c1d1cfdac207c3b8698b140a6627e2ffe4c67079cf4e6cf598"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "fd127564edea71c1d1cfdac207c3b8698b140a6627e2ffe4c67079cf4e6cf598",
+      "capture_bytes": 864,
+      "actual_bytes": 128,
+      "actual_sha256": "fd127564edea71c1d1cfdac207c3b8698b140a6627e2ffe4c67079cf4e6cf598"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ad05a4f17238439608d4344ce9839760a60a10b88c9f2655a41a824f0e44a5d4",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ad05a4f17238439608d4344ce9839760a60a10b88c9f2655a41a824f0e44a5d4"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ad05a4f17238439608d4344ce9839760a60a10b88c9f2655a41a824f0e44a5d4",
+      "capture_bytes": 858,
+      "actual_bytes": 128,
+      "actual_sha256": "ad05a4f17238439608d4344ce9839760a60a10b88c9f2655a41a824f0e44a5d4"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ebeaecb8939eda0b2f1ab53f9444e5567c3be6787ed35489bc23b644b44843c7",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ebeaecb8939eda0b2f1ab53f9444e5567c3be6787ed35489bc23b644b44843c7"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ebeaecb8939eda0b2f1ab53f9444e5567c3be6787ed35489bc23b644b44843c7",
+      "capture_bytes": 841,
+      "actual_bytes": 128,
+      "actual_sha256": "ebeaecb8939eda0b2f1ab53f9444e5567c3be6787ed35489bc23b644b44843c7"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "35e05eb35a6ed9dbb46075c964711cb56b526a1ce39d875158a463c148d2233a",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "35e05eb35a6ed9dbb46075c964711cb56b526a1ce39d875158a463c148d2233a"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "35e05eb35a6ed9dbb46075c964711cb56b526a1ce39d875158a463c148d2233a",
+      "capture_bytes": 858,
+      "actual_bytes": 128,
+      "actual_sha256": "35e05eb35a6ed9dbb46075c964711cb56b526a1ce39d875158a463c148d2233a"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "9a254762a0cbb013c329759fa71ea8c0bbcf1d44976f346f93a78b2a921da169",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "9a254762a0cbb013c329759fa71ea8c0bbcf1d44976f346f93a78b2a921da169"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "9a254762a0cbb013c329759fa71ea8c0bbcf1d44976f346f93a78b2a921da169",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "9a254762a0cbb013c329759fa71ea8c0bbcf1d44976f346f93a78b2a921da169"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "47fe4efe46237cb01958ff3573773dc9066fcde7a393a6acb5148f60a151352b",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "47fe4efe46237cb01958ff3573773dc9066fcde7a393a6acb5148f60a151352b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "47fe4efe46237cb01958ff3573773dc9066fcde7a393a6acb5148f60a151352b",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "47fe4efe46237cb01958ff3573773dc9066fcde7a393a6acb5148f60a151352b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "2b5ea8a84b9c510cc8f554b8c6a1a33bbe100452e5c7a8e0d5b466728cc6e1fd",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "2b5ea8a84b9c510cc8f554b8c6a1a33bbe100452e5c7a8e0d5b466728cc6e1fd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "2b5ea8a84b9c510cc8f554b8c6a1a33bbe100452e5c7a8e0d5b466728cc6e1fd",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "2b5ea8a84b9c510cc8f554b8c6a1a33bbe100452e5c7a8e0d5b466728cc6e1fd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "e6c18b66f143ec5e6fbfe4bedbbe8641c5c1262b7b900131ee410a3f614f0af0",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "e6c18b66f143ec5e6fbfe4bedbbe8641c5c1262b7b900131ee410a3f614f0af0"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "e6c18b66f143ec5e6fbfe4bedbbe8641c5c1262b7b900131ee410a3f614f0af0",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "e6c18b66f143ec5e6fbfe4bedbbe8641c5c1262b7b900131ee410a3f614f0af0"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ee5c2574b3772a31f2974c9a930c75fdf62fc0da12b7e615cdc1ae3ea5f673a3",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ee5c2574b3772a31f2974c9a930c75fdf62fc0da12b7e615cdc1ae3ea5f673a3"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.1_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ee5c2574b3772a31f2974c9a930c75fdf62fc0da12b7e615cdc1ae3ea5f673a3",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "ee5c2574b3772a31f2974c9a930c75fdf62fc0da12b7e615cdc1ae3ea5f673a3"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "53b4d66a45c79c396370cf30eacb0b96bf49cad9f58213c14783aafafafba620",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "53b4d66a45c79c396370cf30eacb0b96bf49cad9f58213c14783aafafafba620"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "53b4d66a45c79c396370cf30eacb0b96bf49cad9f58213c14783aafafafba620",
+      "capture_bytes": 857,
+      "actual_bytes": 128,
+      "actual_sha256": "53b4d66a45c79c396370cf30eacb0b96bf49cad9f58213c14783aafafafba620"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "6fad966a4aa5a0c25e69b59a8f3d91057827198c400440c2e72a51e1f581e431",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "6fad966a4aa5a0c25e69b59a8f3d91057827198c400440c2e72a51e1f581e431"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "6fad966a4aa5a0c25e69b59a8f3d91057827198c400440c2e72a51e1f581e431",
+      "capture_bytes": 859,
+      "actual_bytes": 128,
+      "actual_sha256": "6fad966a4aa5a0c25e69b59a8f3d91057827198c400440c2e72a51e1f581e431"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "0bc7a4e26fd2698f33bccf3587fe6686bd95d59520af25bbb963e7d0591f7ee2",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "0bc7a4e26fd2698f33bccf3587fe6686bd95d59520af25bbb963e7d0591f7ee2"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "0bc7a4e26fd2698f33bccf3587fe6686bd95d59520af25bbb963e7d0591f7ee2",
+      "capture_bytes": 843,
+      "actual_bytes": 128,
+      "actual_sha256": "0bc7a4e26fd2698f33bccf3587fe6686bd95d59520af25bbb963e7d0591f7ee2"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "894a892cf80fa69b8863ca0a69e7626785ff22039bf3454d9d66c06c79d59ac5",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "894a892cf80fa69b8863ca0a69e7626785ff22039bf3454d9d66c06c79d59ac5"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "894a892cf80fa69b8863ca0a69e7626785ff22039bf3454d9d66c06c79d59ac5",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "894a892cf80fa69b8863ca0a69e7626785ff22039bf3454d9d66c06c79d59ac5"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "2f7a4e4a25913f6d6ccbca9b06fa16b1a88ee2faa6431a2db80d6c8ce3707f83",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "2f7a4e4a25913f6d6ccbca9b06fa16b1a88ee2faa6431a2db80d6c8ce3707f83"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "2f7a4e4a25913f6d6ccbca9b06fa16b1a88ee2faa6431a2db80d6c8ce3707f83",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "2f7a4e4a25913f6d6ccbca9b06fa16b1a88ee2faa6431a2db80d6c8ce3707f83"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "98c4c13ee4c764fcb94c6bad19cac76ba5e7bdeef4d2ef7d5d8d888001448784",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "98c4c13ee4c764fcb94c6bad19cac76ba5e7bdeef4d2ef7d5d8d888001448784"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "98c4c13ee4c764fcb94c6bad19cac76ba5e7bdeef4d2ef7d5d8d888001448784",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "98c4c13ee4c764fcb94c6bad19cac76ba5e7bdeef4d2ef7d5d8d888001448784"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ae54bf8ca058ce130024fcd8bc7819419483ada2df5925f7c0fd5f68fa1a095f",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ae54bf8ca058ce130024fcd8bc7819419483ada2df5925f7c0fd5f68fa1a095f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ae54bf8ca058ce130024fcd8bc7819419483ada2df5925f7c0fd5f68fa1a095f",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "ae54bf8ca058ce130024fcd8bc7819419483ada2df5925f7c0fd5f68fa1a095f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "942378ac9512afbe0a043953f04b868e2a67798b242b37cf343948d9b819f7ca",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "942378ac9512afbe0a043953f04b868e2a67798b242b37cf343948d9b819f7ca"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.2_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "942378ac9512afbe0a043953f04b868e2a67798b242b37cf343948d9b819f7ca",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "942378ac9512afbe0a043953f04b868e2a67798b242b37cf343948d9b819f7ca"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "0b923a621085cb2162414f5f248044acc8c9fc1f6181f760165e7aa7e5469bf0",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "0b923a621085cb2162414f5f248044acc8c9fc1f6181f760165e7aa7e5469bf0"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "0b923a621085cb2162414f5f248044acc8c9fc1f6181f760165e7aa7e5469bf0",
+      "capture_bytes": 856,
+      "actual_bytes": 128,
+      "actual_sha256": "0b923a621085cb2162414f5f248044acc8c9fc1f6181f760165e7aa7e5469bf0"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "5a88320c0203031c0b96fa30713beb34ec52de7be74868c13649cef47cf619a5",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "5a88320c0203031c0b96fa30713beb34ec52de7be74868c13649cef47cf619a5"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "5a88320c0203031c0b96fa30713beb34ec52de7be74868c13649cef47cf619a5",
+      "capture_bytes": 862,
+      "actual_bytes": 128,
+      "actual_sha256": "5a88320c0203031c0b96fa30713beb34ec52de7be74868c13649cef47cf619a5"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "0dfeb730109e3fba288b5cfd7957f244b32c3b411351bc60c2c718f564708d83",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "0dfeb730109e3fba288b5cfd7957f244b32c3b411351bc60c2c718f564708d83"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "0dfeb730109e3fba288b5cfd7957f244b32c3b411351bc60c2c718f564708d83",
+      "capture_bytes": 859,
+      "actual_bytes": 128,
+      "actual_sha256": "0dfeb730109e3fba288b5cfd7957f244b32c3b411351bc60c2c718f564708d83"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "298d586d910605f4e036c2ac93062879a5a185a6408fd7d941ee782bab7c1f29",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "298d586d910605f4e036c2ac93062879a5a185a6408fd7d941ee782bab7c1f29"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "298d586d910605f4e036c2ac93062879a5a185a6408fd7d941ee782bab7c1f29",
+      "capture_bytes": 843,
+      "actual_bytes": 128,
+      "actual_sha256": "298d586d910605f4e036c2ac93062879a5a185a6408fd7d941ee782bab7c1f29"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "408f1e674b211c74d119cd2d345be62ca53c09c93a843cdb173986b3dad4fb63",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "408f1e674b211c74d119cd2d345be62ca53c09c93a843cdb173986b3dad4fb63"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "408f1e674b211c74d119cd2d345be62ca53c09c93a843cdb173986b3dad4fb63",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "408f1e674b211c74d119cd2d345be62ca53c09c93a843cdb173986b3dad4fb63"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "badcf62fd3d2f79f209b3ae43366a141d7677c6c02287ad343f805570178c357",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "badcf62fd3d2f79f209b3ae43366a141d7677c6c02287ad343f805570178c357"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "badcf62fd3d2f79f209b3ae43366a141d7677c6c02287ad343f805570178c357",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "badcf62fd3d2f79f209b3ae43366a141d7677c6c02287ad343f805570178c357"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "8e19dbfb648f5a454af978c35243de023ff2ae6b79f04487c9e275c1a44ae50b",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "8e19dbfb648f5a454af978c35243de023ff2ae6b79f04487c9e275c1a44ae50b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "8e19dbfb648f5a454af978c35243de023ff2ae6b79f04487c9e275c1a44ae50b",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "8e19dbfb648f5a454af978c35243de023ff2ae6b79f04487c9e275c1a44ae50b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "e60705f1fd952bf30ad05acd027220d701dc6bff405c7cda9e16c2bb6780ec25",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "e60705f1fd952bf30ad05acd027220d701dc6bff405c7cda9e16c2bb6780ec25"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.3_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "e60705f1fd952bf30ad05acd027220d701dc6bff405c7cda9e16c2bb6780ec25",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "e60705f1fd952bf30ad05acd027220d701dc6bff405c7cda9e16c2bb6780ec25"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "b322d160d35ac0f9497635d4c0a25aa5e14a877a4b687ab69e738346eb880ecf",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "b322d160d35ac0f9497635d4c0a25aa5e14a877a4b687ab69e738346eb880ecf"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "b322d160d35ac0f9497635d4c0a25aa5e14a877a4b687ab69e738346eb880ecf",
+      "capture_bytes": 859,
+      "actual_bytes": 128,
+      "actual_sha256": "b322d160d35ac0f9497635d4c0a25aa5e14a877a4b687ab69e738346eb880ecf"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "6cfee0260e6a0fb2cc3ae69e6b0defb481ad6eb0c886b65ef882fe251976e6be",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "6cfee0260e6a0fb2cc3ae69e6b0defb481ad6eb0c886b65ef882fe251976e6be"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "6cfee0260e6a0fb2cc3ae69e6b0defb481ad6eb0c886b65ef882fe251976e6be",
+      "capture_bytes": 862,
+      "actual_bytes": 128,
+      "actual_sha256": "6cfee0260e6a0fb2cc3ae69e6b0defb481ad6eb0c886b65ef882fe251976e6be"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ad21e2b12b80df47ba1b64f98b0ab19cb1acd1131e93e11cb16fb7998317bc2d",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ad21e2b12b80df47ba1b64f98b0ab19cb1acd1131e93e11cb16fb7998317bc2d"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ad21e2b12b80df47ba1b64f98b0ab19cb1acd1131e93e11cb16fb7998317bc2d",
+      "capture_bytes": 859,
+      "actual_bytes": 128,
+      "actual_sha256": "ad21e2b12b80df47ba1b64f98b0ab19cb1acd1131e93e11cb16fb7998317bc2d"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "34f69fffc37ff2ff82542614b8e228cea289eeeafad9a840c80251716da043b1",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "34f69fffc37ff2ff82542614b8e228cea289eeeafad9a840c80251716da043b1"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "34f69fffc37ff2ff82542614b8e228cea289eeeafad9a840c80251716da043b1",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "34f69fffc37ff2ff82542614b8e228cea289eeeafad9a840c80251716da043b1"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "1de6daf3840f92a8bc8c0736b5371f62590806e50fe8f9cbbb76e5464004878e",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "1de6daf3840f92a8bc8c0736b5371f62590806e50fe8f9cbbb76e5464004878e"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "1de6daf3840f92a8bc8c0736b5371f62590806e50fe8f9cbbb76e5464004878e",
+      "capture_bytes": 844,
+      "actual_bytes": 128,
+      "actual_sha256": "1de6daf3840f92a8bc8c0736b5371f62590806e50fe8f9cbbb76e5464004878e"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "88b1bf22db7bf294a28d35589ea01c72484a809022931311e7df7661bfa683c8",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "88b1bf22db7bf294a28d35589ea01c72484a809022931311e7df7661bfa683c8"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "88b1bf22db7bf294a28d35589ea01c72484a809022931311e7df7661bfa683c8",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "88b1bf22db7bf294a28d35589ea01c72484a809022931311e7df7661bfa683c8"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "b54c87540f2a6d18f2470f24fe4939ba5fc916133dd9bc08c5609475788e75a1",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "b54c87540f2a6d18f2470f24fe4939ba5fc916133dd9bc08c5609475788e75a1"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "b54c87540f2a6d18f2470f24fe4939ba5fc916133dd9bc08c5609475788e75a1",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "b54c87540f2a6d18f2470f24fe4939ba5fc916133dd9bc08c5609475788e75a1"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "4e6034f064dddec23f5552a09d20f0b37ab67180c05e73cbf9390807f4b67ae1",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "4e6034f064dddec23f5552a09d20f0b37ab67180c05e73cbf9390807f4b67ae1"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.4_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "4e6034f064dddec23f5552a09d20f0b37ab67180c05e73cbf9390807f4b67ae1",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "4e6034f064dddec23f5552a09d20f0b37ab67180c05e73cbf9390807f4b67ae1"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "390a2bb799fc059e906ede8d51645c2d982df9943245e5932d8e6e363d4d99b9",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "390a2bb799fc059e906ede8d51645c2d982df9943245e5932d8e6e363d4d99b9"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "390a2bb799fc059e906ede8d51645c2d982df9943245e5932d8e6e363d4d99b9",
+      "capture_bytes": 858,
+      "actual_bytes": 128,
+      "actual_sha256": "390a2bb799fc059e906ede8d51645c2d982df9943245e5932d8e6e363d4d99b9"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "d08d504cd11f4b3bbc48701ffc8368a9bd0adc8ceef19c22b1ea3ba1336d0bd4",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "d08d504cd11f4b3bbc48701ffc8368a9bd0adc8ceef19c22b1ea3ba1336d0bd4"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "d08d504cd11f4b3bbc48701ffc8368a9bd0adc8ceef19c22b1ea3ba1336d0bd4",
+      "capture_bytes": 862,
+      "actual_bytes": 128,
+      "actual_sha256": "d08d504cd11f4b3bbc48701ffc8368a9bd0adc8ceef19c22b1ea3ba1336d0bd4"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ea12121de1c9d5b7a1bb466a6b5eb6aa6b0ff979f0d346f22cfbc500f8824d2d",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ea12121de1c9d5b7a1bb466a6b5eb6aa6b0ff979f0d346f22cfbc500f8824d2d"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ea12121de1c9d5b7a1bb466a6b5eb6aa6b0ff979f0d346f22cfbc500f8824d2d",
+      "capture_bytes": 861,
+      "actual_bytes": 128,
+      "actual_sha256": "ea12121de1c9d5b7a1bb466a6b5eb6aa6b0ff979f0d346f22cfbc500f8824d2d"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "3dead9a00873b13d1094cfc1c8b9e19b18ffb8595c99713163a2733449376b4b",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "3dead9a00873b13d1094cfc1c8b9e19b18ffb8595c99713163a2733449376b4b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "3dead9a00873b13d1094cfc1c8b9e19b18ffb8595c99713163a2733449376b4b",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "3dead9a00873b13d1094cfc1c8b9e19b18ffb8595c99713163a2733449376b4b"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c274db4274b3ad810cc66743539e2e3cb5af7eeb83cdd8095ea6549b81c0c8cd",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "c274db4274b3ad810cc66743539e2e3cb5af7eeb83cdd8095ea6549b81c0c8cd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c274db4274b3ad810cc66743539e2e3cb5af7eeb83cdd8095ea6549b81c0c8cd",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "c274db4274b3ad810cc66743539e2e3cb5af7eeb83cdd8095ea6549b81c0c8cd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "f81fc23aa234c6fae5e08a0296709209b405f9aa2280e0fe24a2fabab8e85a8f",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "f81fc23aa234c6fae5e08a0296709209b405f9aa2280e0fe24a2fabab8e85a8f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "f81fc23aa234c6fae5e08a0296709209b405f9aa2280e0fe24a2fabab8e85a8f",
+      "capture_bytes": 844,
+      "actual_bytes": 128,
+      "actual_sha256": "f81fc23aa234c6fae5e08a0296709209b405f9aa2280e0fe24a2fabab8e85a8f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c8bdc2cd9a9ccfe8e135bdb58285bf2df750ee4e8b82a18b779eaa99842f1a76",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "c8bdc2cd9a9ccfe8e135bdb58285bf2df750ee4e8b82a18b779eaa99842f1a76"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c8bdc2cd9a9ccfe8e135bdb58285bf2df750ee4e8b82a18b779eaa99842f1a76",
+      "capture_bytes": 866,
+      "actual_bytes": 128,
+      "actual_sha256": "c8bdc2cd9a9ccfe8e135bdb58285bf2df750ee4e8b82a18b779eaa99842f1a76"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "feaf8a18c6ed13e05063f7483f4bd7417bdf10eca8af8cbeb45d1e16d26d3908",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "feaf8a18c6ed13e05063f7483f4bd7417bdf10eca8af8cbeb45d1e16d26d3908"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.5_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "feaf8a18c6ed13e05063f7483f4bd7417bdf10eca8af8cbeb45d1e16d26d3908",
+      "capture_bytes": 866,
+      "actual_bytes": 128,
+      "actual_sha256": "feaf8a18c6ed13e05063f7483f4bd7417bdf10eca8af8cbeb45d1e16d26d3908"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ca3799d73e837a517a291d7323673bc127acf2f098d11eab2d29502cde25df1c",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "ca3799d73e837a517a291d7323673bc127acf2f098d11eab2d29502cde25df1c"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "ca3799d73e837a517a291d7323673bc127acf2f098d11eab2d29502cde25df1c",
+      "capture_bytes": 859,
+      "actual_bytes": 128,
+      "actual_sha256": "ca3799d73e837a517a291d7323673bc127acf2f098d11eab2d29502cde25df1c"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "80561c3f67f54679289c86050e095af630fb9ccf7ba5cd7aefef534c01afaaa6",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "80561c3f67f54679289c86050e095af630fb9ccf7ba5cd7aefef534c01afaaa6"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "80561c3f67f54679289c86050e095af630fb9ccf7ba5cd7aefef534c01afaaa6",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "80561c3f67f54679289c86050e095af630fb9ccf7ba5cd7aefef534c01afaaa6"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "11cbae5d9eb3e2227e9d22109114f46ffa583b1e7f74b6c79d4ff15f80246793",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "11cbae5d9eb3e2227e9d22109114f46ffa583b1e7f74b6c79d4ff15f80246793"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "11cbae5d9eb3e2227e9d22109114f46ffa583b1e7f74b6c79d4ff15f80246793",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "11cbae5d9eb3e2227e9d22109114f46ffa583b1e7f74b6c79d4ff15f80246793"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "3b0ef8afb697becc402a59ecc1b53ad747bad70f5adcfba4c9604dbd85da2b98",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "3b0ef8afb697becc402a59ecc1b53ad747bad70f5adcfba4c9604dbd85da2b98"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "3b0ef8afb697becc402a59ecc1b53ad747bad70f5adcfba4c9604dbd85da2b98",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "3b0ef8afb697becc402a59ecc1b53ad747bad70f5adcfba4c9604dbd85da2b98"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "f6851a1a2fbca5f13ba9dafaa37cbe856096ad01473c8be223744c5f261b941f",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "f6851a1a2fbca5f13ba9dafaa37cbe856096ad01473c8be223744c5f261b941f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "f6851a1a2fbca5f13ba9dafaa37cbe856096ad01473c8be223744c5f261b941f",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "f6851a1a2fbca5f13ba9dafaa37cbe856096ad01473c8be223744c5f261b941f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "cc0c79b5085cc30f508b9d955088aeac4a31bd9f6da01b5c30a03e41f23c8a31",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "cc0c79b5085cc30f508b9d955088aeac4a31bd9f6da01b5c30a03e41f23c8a31"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "cc0c79b5085cc30f508b9d955088aeac4a31bd9f6da01b5c30a03e41f23c8a31",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "cc0c79b5085cc30f508b9d955088aeac4a31bd9f6da01b5c30a03e41f23c8a31"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c55047069a27c0416d789b4e7f6fa139f5c92982aeb386136459eef090c96b35",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "c55047069a27c0416d789b4e7f6fa139f5c92982aeb386136459eef090c96b35"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c55047069a27c0416d789b4e7f6fa139f5c92982aeb386136459eef090c96b35",
+      "capture_bytes": 845,
+      "actual_bytes": 128,
+      "actual_sha256": "c55047069a27c0416d789b4e7f6fa139f5c92982aeb386136459eef090c96b35"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "5d132e4327a66a39b75d6183c28a8ce951a270631f6de4811b52847fd2e815dd",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "5d132e4327a66a39b75d6183c28a8ce951a270631f6de4811b52847fd2e815dd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.6_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "5d132e4327a66a39b75d6183c28a8ce951a270631f6de4811b52847fd2e815dd",
+      "capture_bytes": 867,
+      "actual_bytes": 128,
+      "actual_sha256": "5d132e4327a66a39b75d6183c28a8ce951a270631f6de4811b52847fd2e815dd"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_0",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "cdc9c9e603d8514f5d14ef37717b2200d2a9c1b51aebe35917f3d40e89551470",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "cdc9c9e603d8514f5d14ef37717b2200d2a9c1b51aebe35917f3d40e89551470"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_0",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "cdc9c9e603d8514f5d14ef37717b2200d2a9c1b51aebe35917f3d40e89551470",
+      "capture_bytes": 860,
+      "actual_bytes": 128,
+      "actual_sha256": "cdc9c9e603d8514f5d14ef37717b2200d2a9c1b51aebe35917f3d40e89551470"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_1",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "8b4885ddb529e5357e7f9ce832aef90a04b01578e9c1986c909dd9c20acb262d",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "8b4885ddb529e5357e7f9ce832aef90a04b01578e9c1986c909dd9c20acb262d"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_1",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "8b4885ddb529e5357e7f9ce832aef90a04b01578e9c1986c909dd9c20acb262d",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "8b4885ddb529e5357e7f9ce832aef90a04b01578e9c1986c909dd9c20acb262d"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_2",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "f838ed977396c881dba4ef9db13793b38067c70b2f6869c4e06088d8f1a8f2b5",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "f838ed977396c881dba4ef9db13793b38067c70b2f6869c4e06088d8f1a8f2b5"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_2",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "f838ed977396c881dba4ef9db13793b38067c70b2f6869c4e06088d8f1a8f2b5",
+      "capture_bytes": 863,
+      "actual_bytes": 128,
+      "actual_sha256": "f838ed977396c881dba4ef9db13793b38067c70b2f6869c4e06088d8f1a8f2b5"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_3",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "741ca147fc74a4ba583cf96f980bafdb124595b52241977c24163bee1de21d18",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "741ca147fc74a4ba583cf96f980bafdb124595b52241977c24163bee1de21d18"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_3",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "741ca147fc74a4ba583cf96f980bafdb124595b52241977c24163bee1de21d18",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "741ca147fc74a4ba583cf96f980bafdb124595b52241977c24163bee1de21d18"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_4",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "9ee3e44215a70d6cd9e33ff00590af29ad063694af2171fb3faf404d880aea1f",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "9ee3e44215a70d6cd9e33ff00590af29ad063694af2171fb3faf404d880aea1f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_4",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "9ee3e44215a70d6cd9e33ff00590af29ad063694af2171fb3faf404d880aea1f",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "9ee3e44215a70d6cd9e33ff00590af29ad063694af2171fb3faf404d880aea1f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_5",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "32e7efcb58967675497d1ed6664dd6202b6dc2b4ff6c30ba43b20d99e6f8288f",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "32e7efcb58967675497d1ed6664dd6202b6dc2b4ff6c30ba43b20d99e6f8288f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_5",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "32e7efcb58967675497d1ed6664dd6202b6dc2b4ff6c30ba43b20d99e6f8288f",
+      "capture_bytes": 865,
+      "actual_bytes": 128,
+      "actual_sha256": "32e7efcb58967675497d1ed6664dd6202b6dc2b4ff6c30ba43b20d99e6f8288f"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_6",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "314b06968e4785243d7ee600beb82977498ea6c15435385884dce9047faba7b4",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "314b06968e4785243d7ee600beb82977498ea6c15435385884dce9047faba7b4"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_6",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "314b06968e4785243d7ee600beb82977498ea6c15435385884dce9047faba7b4",
+      "capture_bytes": 867,
+      "actual_bytes": 128,
+      "actual_sha256": "314b06968e4785243d7ee600beb82977498ea6c15435385884dce9047faba7b4"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_7",
+      "direction": "PVRCarbon_to_MTKCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c61af0f9d67cbc86c1403977a1078babacfb2f31c35551afd156aec19486c4a3",
+      "capture_bytes": 243652,
+      "actual_bytes": 128,
+      "actual_sha256": "c61af0f9d67cbc86c1403977a1078babacfb2f31c35551afd156aec19486c4a3"
+    },
+    {
+      "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.7_7",
+      "direction": "MTKCarbon_to_PVRCarbon",
+      "passed": true,
+      "expected_bytes": 128,
+      "expected_sha256": "c61af0f9d67cbc86c1403977a1078babacfb2f31c35551afd156aec19486c4a3",
+      "capture_bytes": 845,
+      "actual_bytes": 128,
+      "actual_sha256": "c61af0f9d67cbc86c1403977a1078babacfb2f31c35551afd156aec19486c4a3"
+    }
+  ]
+}

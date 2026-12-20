@@ -1,0 +1,263 @@
+# 如何重跑
+
+在專案根目錄完成 [建置](../README.md) 後使用 Bash。原廠錄製與回放對照需要自備 PVRCarbon Linux x86-64 安裝目錄，內有 `Recorder/Vk/Linux_x86_64`、`Player/Linux_x86_64`、`CLI/Linux_x86_64`。本次使用 PVRCarbon 2026 R2 公開安裝包，SHA-256 為 `ef3aebebc43353f081a8c5f68ecd706e7f84a0cd8cf5e8ab5a152b517b414a22`。工具不會自動載入原廠程式碼。
+
+先依實際位置設定下列路徑。工作目錄應有足夠空間，可用全新目錄保留不同版本的實驗。Sascha 的基準和回放檔合計數 GiB。
+
+```bash
+export PVR=/opt/PVRCarbon
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+export MTK="$PWD/MTKCarbon"
+export WORK="$(mktemp -d)"
+unset VK_INSTANCE_LAYERS VK_LAYER_PATH
+make -C tests/observe
+```
+
+若只想確認原廠能讀取自製錄檔，直接執行以下命令。檔案大小、指標及裝置資訊不需要跟原廠錄檔相同。
+
+```bash
+"$PVR/CLI/Linux_x86_64/PVRCarbonToTxt" --single-line -o="$WORK/triangle.txt" examples/triangle.pvrcbn
+"$PVR/Player/Linux_x86_64/PVRCarbonPlayer" --offscreen \
+  --capture-frames=0 --capture-frames-path="$WORK" examples/triangle.pvrcbn
+```
+
+## 現行雙向測試
+
+`make -j2 all gles` 需要同版的 Vulkan SDK headers 與 `vk.xml`。建議先在無繪圖桌面的 Linux x86-64 使用單一 Mesa 軟體 ICD。避免混用外部 Vulkan layer。若另備以下外部測試封存檔，可以直接檢查兩組各 1,000 幀的 SHA-256。
+
+```bash
+export LP_NUM_THREADS=1 OMP_NUM_THREADS=1
+unzip /path/to/MTKCarbon-dEQP1000.zip -d "$WORK/traces"
+(cd "$WORK/traces" && sha256sum -c SHA256SUMS)
+python3 tests/verify1000.py "$WORK/traces" --pvr "$PVR"
+unzip /path/to/MTKCarbon-GLES.zip -d "$WORK/gles-traces"
+(cd "$WORK/gles-traces" && sha256sum -c SHA256SUMS)
+python3 tests/verify_gles.py "$WORK/gles-traces" --pvr "$PVR"
+```
+
+### 跨格式錄檔
+
+[轉換和裁切說明](TRIM.md)包含 GFXReconstruct 工具設定和範圍定義。可直接使用[六份 RenderDoc 擷取](../tests/rdc/README.md)的建立與驗證腳本，或使用 `tests/verify_trim.py` 對照相同動畫的三種 Vulkan 錄檔。
+
+### Sascha
+
+原版和修正同步時序的版本使用不同目錄，保留差異供稽核。`sascha90.sh` 執行原生、原廠錄製與自播、兩個方向的獨立錄放，並輸出可直接開啟的圖庫。請使用可容納多 GiB 的磁碟。
+
+```bash
+bash tests/build_sascha.sh "$WORK/suite"
+bash tests/sascha90.sh "$WORK/suite/build/bin" "$WORK/stock"
+bash tests/sync_cull.sh "$WORK/suite" "$WORK/sync"
+bash tests/sascha90.sh "$WORK/sync/bin" "$WORK/synchronized"
+```
+
+原版結果若有差異，第一個 `sascha90.sh` 會回傳非零。`sync_cull.sh` 只在新目錄修正一個範例，其餘繼續使用原始執行檔。
+
+### dEQP-VK
+
+版本 `c9056165c920332b4a208142a567b50b7fe3ed51`。`VK_DATA` 指向同版本 `external/vulkancts/data/vulkan`。完整資源包含 Amber 測例，須與可執行檔匹配。以下命令重建 1,000 張 blend 影像、全部群組清單、各組前八案與追加抽測。
+
+```bash
+export DEQP=/absolute/path/to/deqp-vk
+export VK_DATA=/absolute/path/to/external/vulkancts/data/vulkan
+python3 tests/deqp_batch.py "$DEQP" "$PVR" "$WORK/blend"
+mkdir "$WORK/list"
+ln -s "$VK_DATA" "$WORK/list/vulkan"
+(cd "$WORK/list" && "$DEQP" --deqp-runmode=stdout-caselist | gzip -1 > "$WORK/listing.gz")
+python3 tests/vk_groups.py index "$WORK/catalog" --listing "$WORK/listing.gz"
+python3 tests/vk_groups.py run "$WORK/catalog" --data "$VK_DATA" --deqp "$DEQP" \
+  --out "$WORK/groups" --limit 8 --batch 8 --jobs 2 --isolate ray_query
+python3 tests/vk_groups.py run "$WORK/catalog" --data "$VK_DATA" --deqp "$DEQP" \
+  --out "$WORK/additional" --cases tests/vk-additional.txt --batch 1 --jobs 2
+```
+
+分組腳本對任何未取得讀回或交叉比對不通過的項目回傳非零。`--keep` 保留失敗檔案，`--retry` 覆寫已完成批次的 JSON。相同參數與目錄可續跑。更換測項、批次大小或環境時請用新目錄。`--limit 0` 可以送出目前版本完整清單，請依主機資源選擇批次大小。已列舉 3,229,764 例，完整清單未全數執行。程式依 QPA 與測例順序逐一檢核，排除原生未通過項目。每次交叉測試要求原生、兩份錄製時的讀回與兩個播放器的讀回完整一致。GraphicsFuzz 以 fence 後的映射記憶體為準，其他組以 invalidate 讀回為準，長度欄一併納入分組雜湊。不能以無錯誤退出當作位元驗證。
+
+- [Vulkan 計算著色器 5 個批次](../reports/deqp-cs.md) 與 [GLES 3.1 計算的全部 195 例](../reports/gles-ssbo.md)使用各自的輸出觀測方法。
+- [GLES 原始清單、分組執行](../reports/gles-coverage.md)、[重測](../reports/gles-recheck.md)與[影像驗證](../reports/gles-suite.md)保留不同環境及測項選擇。
+- [SimpleDraw 改編程式](../tests/deqp1000/README.md)驗證原廠匯出的幀標記。原版 dEQP-VK blend 與此項分開計數。
+
+### 全量 dEQP 執行
+
+四個工作分開執行。先建立前述 Vulkan 清單，並以 [GLES 測試環境](../reports/gles-coverage.md)準備 `GLES_SUITE`。先啟動各 API 的原生工作，第一批摘要寫入後再啟動對應的跟隨程序。下列前四行各在一個終端執行，使用相同的絕對路徑及各自需要的 Vulkan 或 GLES 環境。
+
+```bash
+nice -n 15 python3 tests/vk_all.py "$WORK/catalog" --deqp "$DEQP" --data "$VK_DATA" --out "$WORK/fullvk" --batch 256 --timeout 300
+nice -n 15 python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --batch 48 --timeout 360 --follow
+nice -n 15 python3 tests/gles_all.py "$GLES_SUITE" "$WORK/fullgles" --timeout 180
+nice -n 15 python3 tests/gles_all_cross.py "$GLES_SUITE" "$PVR" "$WORK/fullgles" "$WORK/fullgles-cross" --follow
+python3 tests/progress.py --scratch "$WORK" --write
+```
+
+上述命令可續跑。每批保留壓縮後的結果，最後一行產生本機進度報告 `reports/progress.md`。驅動、壓力等排除類別與數量見該報告。原生非 Pass 或沒有可比較輸出的項目不能列為 bit-exact。修正 Vulkan 錄放後可用 `--retry-errors` 重跑錯誤。Mesa 原生 shader binary 可能使原廠播放器回報無法解析 SPIR-V，只有在原廠自錄自播出現相同訊息、讀回正確且無其他錯誤時才另外標記為已確認的原廠診斷。
+
+GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整個 framebuffer，腳本依原生 `glReadPixels` 的座標擷取相同區域，保留整幀及該區域的雜湊。間接派送則比較完整的 SSBO。原廠錄製預設會把儲存緩衝區對齊調整成 256 bytes，本輪以 `PVRCARBON_align_recommended=false` 保留 llvmpipe 回報的 16 bytes。較早的[獨立 SSBO 測試](../reports/gles-ssbo.md)直接指定 16 bytes。兩輪採用不同的分批與觀測方式，逐例測試沒有讀回時，即使同名案例在專項批次有輸出，也不會補計為通過。
+
+針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。
+
+GLES3 `vertex_array_objects.diff_integer` 的四次讀回要分別保留順序。這個測項讀取已啟用的頂點陣列，即使漏掉目前的整數屬性值，畫面仍可能相同。額外測試停用陣列，讓頂點著色器從 `glVertexAttribI4i`、`I4ui`、`I4iv`、`I4uiv` 各取一個分量。此環境中原廠自錄自播得到 RGBA8 `(11, 22, 0, 0)`，原生值為 `(11, 22, 33, 244)`。MTKCarbon 播放時解析四種格式，錄製時用等價的純量指令寫出向量，完整保留每個 32 位元分量。兩個交叉方向都必須與原生資料逐位元相同。這個額外測試不列入 dEQP 總數。
+
+### GLES 大型頂點與索引陣列
+
+用 `dEQP-GLES3.functional.instanced.draw_arrays_instanced.instance_id.1_instances` 及對應的 `draw_elements_instanced` 案例驗證錄製器。兩例各送出 96,774 個元素。索引型別為 16 位元時，每個索引值可表示的範圍與索引總數分開檢查。直接繪製與用戶端陣列共用 1,000,000 個元素的上限，每個用戶端屬性保留 16 MiB 跨度限制。重測時也涵蓋兩種繪製的 `attribute_divisor.4_instances` 和 `mixed.20_instances`。以各例原生讀回區域逐位元比對兩個錄放方向。
+
+### GLES3 Transform feedback
+
+對 `dEQP-GLES3.functional.transform_feedback.*`，兩個方向都必須重現影像及回饋緩衝區的讀回。測試程式以 `MTK_GLES_TF` 指定獨立觀測檔。原生、MTK 播放、MTK 錄製與 PVR 播放各自從實際的 `GL_MAP_READ_BIT` 映射取值。每筆先寫入兩個小端序 64 位元整數表示 offset 與 length，再寫入 length 個位元組。比對完整紀錄流，包含順序、範圍與資料。沒有紀錄、長度不完整或內容不同都不能通過。這些觀測檔獨立於 `.pvrcbn`。
+
+首例 `position.points_separate` 有 20 次影像讀回，以及 10 次共 18,608 bytes 的緩衝區讀回。修復前雙向皆失敗，正式重測兩者皆逐位元一致。另抽測 8 個子群共 12 例，包含首例，合計 240 次影像和 200 次緩衝區讀回。詳見[修復與抽測紀錄](../reports/gles-transform-feedback.json.gz)。全量報告只計正式檢查點。
+
+### GLES3 程式二進位檔
+
+PVRCarbon 0.17 預設關閉二進位著色器支援。在 `dEQP-GLES3.functional.shader_api.program_binary.*` 下，`tests/gles_coverage.py` 只替原廠錄製程序設定 `PVRCARBON_disable_binary_shaders=false`。以 Mesa 測試首例時，`GL_NUM_PROGRAM_BINARY_FORMATS` 由 0 恢復為 1，原廠錄製的 dEQP 結果由 `NotSupported` 變成 `Pass`。
+
+播放時逐位元組核對 Mesa 匯出的程式二進位檔，重新載入後比對 uniform 值。14 例均未產生影像或運算緩衝區讀回，維持 `NoReference`，不計入雙向通過。另以 transform feedback、實例繪製和 primitive restart 各一例確認既有雙向輸出。詳見[重測與獨立對照紀錄](../reports/gles-program-binary.json.gz)。
+
+### GLES3 多重取樣
+
+在 `dEQP-GLES3.functional.multisample.*` 中，透過 `libGLESv2` 直接觀察原廠播放時的 `glReadPixels`。首例 `fbo_4_samples.num_samples_polygon` 從 512×512 的 FBO 讀取左下角位於 (76, 151) 的 256×256 區域。僅在交換時觀察整張畫面會錯過實際讀回區域。
+
+觀察器另存每次讀回方式、來源尺寸及像素格式，與錄檔分開。多重取樣要求直接讀回，原生與原廠播放的讀回矩形、來源尺寸、格式和順序都要相同。其他群組若只取得整張交換畫面，必須先確認來源尺寸與格式相符，再按原生座標逐列取出資料。資料有截斷或多餘位元組時，驗證失敗。兩個方向仍逐位元組比對原生結果。
+
+首例保留原先的 SHA-256 和矩形，正式重測雙向逐位元相符。獨立重測包含 `fbo_4_samples` 全部 16 例和 `fbo_max_samples.num_samples_polygon`，共 162 張影像，另測 3 個其他群組的對照案例。詳見[多重取樣修復與重測紀錄](../reports/gles-multisample.json.gz)。獨立重測不另加到正式進度。
+
+### GLES3 像素列間距與起點
+
+在建置 `fbae0b1d27646dd8`，`read_pixels.rowlength.rgba_ubyte_17` 已從無讀回改為雙向逐位元相同。dEQP 從原點讀取 13×13 RGBA8，設定一列的儲存空間為 17 個像素。相鄰兩列起點相隔 68 bytes，每列有效資料為 52 bytes，共 676 bytes。這個案例先前缺少讀回是觀察器拒絕非零列長造成的。
+
+錄製和播放依 `GL_PACK_ALIGNMENT`、`GL_PACK_ROW_LENGTH`、`GL_PACK_SKIP_ROWS` 與 `GL_PACK_SKIP_PIXELS` 計算第一個像素位置及列間距，逐列比對所有寫入的像素位元組。列間未寫入的空白不算像素。原廠播放時直接觀察實際讀回。整數與浮點數格式另用獨立觀察器核對資料和區域。
+
+修復前原始批次與正式重測保存在 `fullgles-cross/retries/1797767708143321813/`。另驗 10 個讀回案例、2 個多重取樣案例、Transform Feedback 和 PBO 各 1 例，皆雙向相同。詳見[修復與獨立重測報告](../reports/gles-rowlength.json.gz)，獨立結果不重複計入進度。
+
+### GLES3 狀態查詢
+
+建置 `0966604ffff38715` 解決 `state_query.boolean.primitive_restart_fixed_index_getinteger64` 的播放錯誤。重測核對實際狀態，無影像或緩衝區讀回，維持 `NoReference`。原始檢查點及重測保存在 `fullgles-cross/retries/1797768750055349386/`。
+
+原廠錄製預設隱藏 `GL_OES_get_program_binary`。本機 Mesa 原有 154 個擴充及一種程式二進位格式，使用原廠預設值後分別變成 153 和 0。除前述程式二進位測項外，原廠錄製 `state_query.integers.num_extensions_*`、`state_query.integers.program_binary_formats_*` 和 `state_query.string.extensions` 時亦設定 `PVRCARBON_disable_binary_shaders=false`，經核對擴充清單與本機完全相同。
+
+獨立測試中，兩個 `buffer_access_flags` 案例各有四次 16 bytes 的真實讀取映射。dEQP 使用 `glBufferData` 的空資料指標配置儲存空間，當次 Mesa 回傳的零值沒有跨驅動保證。除了核對讀回位元組，還要核對 68 次映射的目標、偏移、長度與實際存取旗標。這兩例檢查緩衝區狀態，不代表著色器計算結果。純寫入映射不產生讀回。
+
+[查詢重測紀錄](../reports/gles-state-query.json.gz) 中的 `development_probes` 保存診斷期間各次嘗試，`independent_check` 為修復後獨立驗證。只有正式檢查點計入進度。
+
+### Mesa 單次繪製的 5 秒上限
+
+Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每次收到 `pipe_context.draw_vbo` 的完整參數後，只有直接繪製（`indirect = NULL` 且 `num_draws = 1`）才啟動獨立計時。計時範圍是 Mesa 執行這次呼叫的實際經過時間，可能含驅動在呼叫內的即時編譯。這個數字無法代表非同步 GPU 的執行時間。
+
+單次呼叫超過 5 秒仍未返回，且能從 QPA 確認當前測項時，程序會中止該批，保留前面已完成的結果，並將尚未開始的測項重新排入。中止的測項以 `SlowTimeout` 另列，記下呼叫編號與經過的奈秒數，排除於 Pass、完整 QPA 及雙向 bit-exact 統計之外。
+
+初始化、多次繪製的累積時間、間接或多重繪製、compute dispatch、等待佇列、錄放及比對耗時均不觸發此規則。若缺少可辨識的繪製事件，不從整例 `TestDuration` 推算。原有批次 `--timeout` 只用於偵測程序中斷，不能據此標記為 `SlowTimeout`。已存檔的舊結果維持原分類。
+
+#### Mesa 25.0.7 的 sparse descriptor 追蹤限制
+
+在 Vulkan 原生篩選中，`binding_model.descriptor_buffer` 下的 `sparse_binding_buffer` 和 `sparse_residency_buffer` 會用到空尺寸的映射。Gallium trace 在解除映射時仍嘗試複製資料，導致程序收到 SIGSEGV。[原始中斷、對照測試及單例重測](../reports/vk-sparse-trace.json.gz) 保留正式批次與診斷結果。索引 4876 的 compute dispatch 已完成，最後未結束的追蹤事件是大小為 0 的 `buffer_subdata`。
+
+這兩類原生測項獨立分批，每批最多 32 例，子程序不啟用 Gallium trace。測試程序以單調時鐘輪詢逐例寫出的 QPA，`qpa_upper_ns` 依完成順序保存每例經過時間的保守上界，包含輪詢誤差，首例也包含啟動耗時。上界在 5 秒內可排除該例有單次繪製超時。上界超過 5 秒時，無法據此確認單次 draw 的耗時，也不會因此中止或跳過。其他原生批次的直接繪製計時維持不變。原生 Pass 仍須等待雙向實際讀回的 SHA-256 比對。
+
+### 修復後再進入下一輪
+
+這個工作區的四個程序共用 `MTK_DEQP_PAUSE` 所指的檔案。發現新差異或錄放錯誤後，各程序會在當前測項或批次存檔後停止送件。排程確認 `regression_phase.py` 回傳 `deqp`、四個鎖均可取得後，才清除該次暫停記號並續跑。獨立重測不受這個記號影響。
+
+先停止送出新測例，以相同的環境、裝置及 dEQP 版本指定原有的輸入和輸出目錄。以下命令僅重測已知錯誤與差異，在原有檢查點保留舊結果。不搭配 `--follow`。
+
+```bash
+python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --retry-only --retry-mismatches --retry-batch 1
+python3 tests/gles_all_cross.py "$GLES_SUITE" "$PVR" "$WORK/fullgles" "$WORK/fullgles-cross" --retry-only
+python3 tests/repair_status.py "$WORK/fullvk-cross" --write
+python3 tests/regression_phase.py "$WORK"
+```
+
+GLES 會在 `fullgles-cross/retries/` 保存原批次及各次嘗試。已有參考值時，重測必須保持原生 SHA-256、區域、長度資訊及讀回格式。只做查詢且無原生讀回時，解碼錯誤仍會觸發修復，修好後也不計入雙向成功。Vulkan 如需重測技術錯誤，可另選 `--retry-errors`，但會包含原廠無法錄製的四個驅動測試。
+
+後兩個命令核對本次保存的清單。發現待修項目會回報 `repair`，修復後尚有測例待跑時為 `deqp`。待所有原生與交叉工作結束且沒有待修正的差異，才會回報 `benchmark`。此時才可在新目錄依次執行完整 benchmark 和 Sascha。以往報告只供核對，不作本次新結果。
+
+Vulkan 主要命令緩衝區會忽略 `pInheritanceInfo`。錄製器保留原本傳給驅動的參數，保存時移除被忽略的指標。次級命令緩衝區照常處理。四個驅動測例觸發原廠的無效指標診斷或錄製程序中止，保留完整的原廠錯誤和反向成功紀錄。另有 12 個 X8_D24 blit 先前合批執行時各次原生讀回不穩定，改為獨立執行後，兩輪皆逐位元相同，連 X8 也原樣比對。見[重複驗證](../reports/vk-repair-x8.json)。
+
+### 每秒一幀，取樣一分鐘
+
+五個工作負載均使用動畫時間第 0–59 秒，各 60 幀。每個方向共 300 幀，均逐位元相同。公開測試步驟見 [Aztec](../reports/aztec60.md) 與 [Manhattan 3.0、3.1](../reports/manhattan.md)。
+
+### 連續 60 幀
+
+vkmark 請先以 `tests/headless-workloads.sh` 建置，之後執行 `python3 tests/vkmark60.py /path/to/headless-workloads "$WORK/vkmark"`。各項均以單份連續錄檔進行回放。不同場景的初始等待次數及讀回格式不一致，直接重播時必須使用對應設定。
+
+```bash
+python3 tests/sequences.py --iv "$IV_RUN" --snl "$SNL_RUN" --v4 "$V4_RUN" \
+  --v6 "$V6_RUN" --vkmark "$WORK/vkmark" --batch "$WORK/blend" \
+  --simple "$SIMPLEDRAW_RUN" --gles "$GLES_SUITE_RUN" "$WORK/sequences.html"
+```
+
+可省略未產生的場景。預覽圖不參與判定，每個方向以各自原始位元組計算差異。
+
+## 早期實驗與特定模式
+
+以下是舊版範例的重現方法，包含需要原始程式協助的測試。現行獨立錄放另見上節。
+
+## 獨立模式的 148 次回歸
+
+準備 VK-GL-CTS 的 `deqp-vk` 與資源。本次版本 `c9056165c920332b4a208142a567b50b7fe3ed51`。`tests/headless-workloads.sh` 另下載固定版本的 Sascha 和 vkmark，依賴 C++20、Meson、Ninja、GLM、Assimp、Vulkan 開發檔、curl 等。設定 PVR 時此腳本還會建立額外的原廠對照。
+
+```bash
+export DEQP=/opt/deqp/deqp-vk
+bash tests/headless-workloads.sh "$WORK/headless"
+export SASCHA="$WORK/headless/computeheadless"
+export VKMARK="$WORK/headless/build/src/vkmark"
+export VKMARK_WINDOW_SYSTEM_DIR="$WORK/headless/build/src"
+export VKMARK_DATA_DIR="$WORK/headless/vkmark/data"
+python3 tests/regression.py "$WORK/independent"
+```
+
+報告輸出於 `$WORK/independent/report.json`。dEQP 必須有指定測試的 QPA Pass，且兩邊讀回值皆需正確。額外研究用的 `bash tests/record_deqp.sh "$PVR" "$DEQP" "$WORK/controls"` 會產生八組原廠錄製、匯出與自播結果，其中也有尚未支援的工作。
+
+## Sascha 的獨立 triangle 與全套回歸
+
+建置使用 CMake、Ninja、GLM、Vulkan headers、curl 等，會下載 GitHub 的範例及 183 個經 Git blob ID 核對的素材。`setup-shot.sh` 將 LunarG 截圖 layer 解到指定目錄，無需全域安裝。`SHOT` 請使用絕對路徑。
+
+```bash
+bash tests/build_sascha.sh "$WORK/suite"
+export BIN="$WORK/suite/build/bin"
+export SHOT="$WORK/shot"
+bash tests/setup-shot.sh "$SHOT"
+python3 tests/regression_triangle.py "$BIN" "$WORK/triangle"
+
+./MTKCarbon record --profile triangle -o "$WORK/direct.pvrcbn" -- \
+  "$BIN/triangle" -b -bw 0 -bfs 1 -w 160 -h 90 </dev/null
+./MTKCarbon play "$WORK/direct.pvrcbn" -o "$WORK/direct.rgba"
+```
+
+`regression_triangle.py` 的一般跨工具兩方向與 148 次基本回歸合計 150 次。另以 `MTK_TRIANGLE_DROP_DRAW=1` 在 MTK 錄製時令實際提交的 indexCount 與寫出的 indexCount 同為 0。設定 `SHOT` 時還會執行另一個有基準檔的差分實驗。
+
+以下三個階段執行完整的 101 例。第一階段只跑原廠 Recorder 和原廠 Player 取得基準，第二階段需要基準成功才執行兩方向的原始碼輔助測試。相同資料夾有結果的階段會跳過。變更版本後請使用新資料夾。`--only triangle meshshader` 可縮小前兩個階段的範圍。summary 會列出所有案例，缺少資料或未執行第二階段時回傳非零值。檢查回歸時應查看 CSV 的 blocked、mismatch 與 commands_only，不能只看程式結束碼。
+
+```bash
+export RUN="$WORK/first-frame"
+python3 tests/sascha_suite.py reference "$BIN" "$RUN" --jobs 2
+python3 tests/sascha_suite.py cross "$BIN" "$RUN" --jobs 2
+python3 tests/sascha_suite.py summary "$BIN" "$RUN"
+python3 tests/check_operands.py "$RUN"
+python3 tests/check_blocked.py "$BIN" "$RUN" "$WORK/blocked"
+```
+
+`check_operands.py` 比對支援的參數，不含原始 GPU 位址及 handles。`check_blocked.py` 重跑本次 10 個無法建立對照的範例並分開記錄原生和原廠的結束狀態。
+
+下面示範如何把既有錄檔中的一個繪圖數量改為 0。第二步沒有使用 `--drop-draw`。播放時須讀取第一步新寫入的檔案才會得到空畫面。第三步則完全不用原始程式。
+
+```bash
+"$MTK" sascha record "$RUN/triangle/reference.pvrcbn" --shot "$SHOT" \
+  --drop-draw -o "$WORK/delta.pvrcbn" -- "$BIN/triangle" -b -bw 0 -bfs 1 -w 160 -h 90
+"$MTK" sascha play "$WORK/delta.pvrcbn" --shot "$SHOT" \
+  -o "$WORK/delta.json" -- "$BIN/triangle" -b -bw 0 -bfs 1 -w 160 -h 90
+"$MTK" play "$WORK/delta.pvrcbn" -o "$WORK/delta.rgba"
+```
+
+## SNL 與其他場景
+
+SNL 測試須自備相容的原始碼壓縮檔。請將 `SNL_SHA256` 設成從可信來源取得的 SHA-256。需要 Vulkan 開發工具、glslang、SPIR-V 工具和場景腳本列出的依賴。第一次建置會下載素材並驗證。只在支援的同一個鏡頭內變動時間。
+
+```bash
+bash tests/record_snl.sh /path/to/SNL-Aster-Basin-V1-V5-Source.zip "$PVR" "$WORK/aster"
+(
+  source "$WORK/aster/.venv/bin/activate"
+  python3 tests/regression_snl.py "$WORK/aster" "$PVR" "$WORK/aster-cross"
+)
+```
+
+InVitro2、Solar Bay V4 和 Helios V6 的歷史結果使用特定版場景。公開版未包含這些場景的原始碼、素材和專用修改腳本。

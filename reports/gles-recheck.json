@@ -1,0 +1,80 @@
+{
+  "inputs": "gles-coverage.json",
+  "mode": "native only",
+  "width": 160,
+  "height": 90,
+  "native_45s": [
+    {
+      "name": "dEQP-GLES2.functional.flush_finish.wait",
+      "status": "Timeout",
+      "reason": "process exit Timeout",
+      "elapsed_seconds": 45.055,
+      "previous": "Timeout"
+    },
+    {
+      "name": "dEQP-GLES2.performance.shader.operator.binary_operator.add.vertex.lowp_float",
+      "status": "Pass",
+      "reason": "Pass",
+      "elapsed_seconds": 2.608,
+      "previous": "InternalError"
+    },
+    {
+      "name": "dEQP-GLES2.performance.compiler.valid_shader.lighting.directional_1_lights_vertex",
+      "status": "Pass",
+      "reason": "184.79",
+      "elapsed_seconds": 29.854,
+      "previous": "Timeout"
+    },
+    {
+      "name": "dEQP-GLES3.performance.compiler.valid_shader.lighting.directional_1_lights_vertex",
+      "status": "Timeout",
+      "reason": "process exit Timeout",
+      "elapsed_seconds": 45.224,
+      "previous": "Timeout"
+    },
+    {
+      "name": "dEQP-GLES3.performance.buffer.data_upload.reference.memcpy_small_buffers",
+      "status": "Pass",
+      "reason": "6161.64",
+      "elapsed_seconds": 43.902,
+      "previous": "Timeout"
+    },
+    {
+      "name": "dEQP-GLES3.performance.depth.cull_efficiency.workload.workload_texture",
+      "status": "Pass",
+      "reason": "0.0",
+      "elapsed_seconds": 10.242,
+      "previous": "Timeout"
+    }
+  ],
+  "native_150s": [
+    {
+      "name": "dEQP-GLES2.functional.flush_finish.wait",
+      "status": "Pass",
+      "reason": "Pass",
+      "elapsed_seconds": 44.746
+    },
+    {
+      "name": "dEQP-GLES3.performance.compiler.valid_shader.lighting.directional_1_lights_vertex",
+      "status": "Pass",
+      "reason": "188.05",
+      "elapsed_seconds": 9.924
+    }
+  ],
+  "msaa_256x256_4x_zink": [
+    {
+      "name": "dEQP-GLES2.functional.multisample.num_samples_polygon",
+      "native256_zink": "Pass",
+      "reason": "Passed",
+      "renderer": "zink Vulkan 1.4(llvmpipe (LLVM 19.1.7, 256 bits) (MESA_LLVMPIPE))",
+      "previous": "Fail"
+    },
+    {
+      "name": "dEQP-GLES3.functional.multisample.default_framebuffer.num_samples_polygon",
+      "native256_zink": "Pass",
+      "reason": "Passed",
+      "renderer": "zink Vulkan 1.4(llvmpipe (LLVM 19.1.7, 256 bits) (MESA_LLVMPIPE))",
+      "previous": "Fail"
+    }
+  ]
+}

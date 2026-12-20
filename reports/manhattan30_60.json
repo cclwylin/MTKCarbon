@@ -1,0 +1,154 @@
+{
+  "workload": "gl_manhattan",
+  "upstream": "89aa956f43836798d1eaaab8ec32d3dc8b02eead",
+  "format": "160x90 RGBA8, bottom row first, alpha preserved",
+  "time_ms": [
+    0,
+    1000,
+    2000,
+    3000,
+    4000,
+    5000,
+    6000,
+    7000,
+    8000,
+    9000,
+    10000,
+    11000,
+    12000,
+    13000,
+    14000,
+    15000,
+    16000,
+    17000,
+    18000,
+    19000,
+    20000,
+    21000,
+    22000,
+    23000,
+    24000,
+    25000,
+    26000,
+    27000,
+    28000,
+    29000,
+    30000,
+    31000,
+    32000,
+    33000,
+    34000,
+    35000,
+    36000,
+    37000,
+    38000,
+    39000,
+    40000,
+    41000,
+    42000,
+    43000,
+    44000,
+    45000,
+    46000,
+    47000,
+    48000,
+    49000,
+    50000,
+    51000,
+    52000,
+    53000,
+    54000,
+    55000,
+    56000,
+    57000,
+    58000,
+    59000
+  ],
+  "step_ms": 1000,
+  "scene_frames": 60,
+  "blank": [],
+  "streams": {
+    "native": {
+      "sha256": "6ebd706c4e7b046535ba83cccee0e2765fd7d6e4cc8501d390cecce74c79d1a4",
+      "distinct": 60
+    },
+    "pvr_live": {
+      "sha256": "6ebd706c4e7b046535ba83cccee0e2765fd7d6e4cc8501d390cecce74c79d1a4",
+      "distinct": 60
+    },
+    "mtk_live": {
+      "sha256": "6ebd706c4e7b046535ba83cccee0e2765fd7d6e4cc8501d390cecce74c79d1a4",
+      "distinct": 60
+    },
+    "mtk_play": {
+      "sha256": "6ebd706c4e7b046535ba83cccee0e2765fd7d6e4cc8501d390cecce74c79d1a4",
+      "distinct": 60
+    },
+    "pvr_play": {
+      "sha256": "6ebd706c4e7b046535ba83cccee0e2765fd7d6e4cc8501d390cecce74c79d1a4",
+      "distinct": 60
+    }
+  },
+  "traces": {
+    "pvr": {
+      "bytes": 267557498,
+      "sha256": "04631258b128ffb81d6d378c4d38c675313da3b66f36544ac2c1e59d0503afad",
+      "draw_dispatch_order_sha256": "c5c2f30d4be418a67261c883f6cbb71e68e057b532696e6e8a8ca46cb88f145c",
+      "presents": 60,
+      "calls": {
+        "glDrawElements": 16207,
+        "glDrawElementsInstanced": 323,
+        "glDrawArrays": 1273,
+        "glDrawArraysInstanced": 360
+      }
+    },
+    "mtk": {
+      "bytes": 96456070,
+      "sha256": "dc32a4316b0292564e498456f9f502408d66bc7934f0b488807e0a2571a31150",
+      "draw_dispatch_order_sha256": "c5c2f30d4be418a67261c883f6cbb71e68e057b532696e6e8a8ca46cb88f145c",
+      "presents": 60,
+      "calls": {
+        "glDrawElements": 16207,
+        "glDrawElementsInstanced": 323,
+        "glDrawArrays": 1273,
+        "glDrawArraysInstanced": 360
+      }
+    }
+  },
+  "comparisons": {
+    "native_vs_pvr_live": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_mtk_live": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_mtk_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_pvr_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "pvr_live_vs_mtk_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "mtk_live_vs_pvr_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    }
+  },
+  "png_matches_raw": true,
+  "same_draw_dispatch_counts": true,
+  "same_draw_dispatch_order": true,
+  "passed": true
+}

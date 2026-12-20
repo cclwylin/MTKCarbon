@@ -1,0 +1,709 @@
+"""GLES packet and event validation without creating a GPU context."""
+import ctypes
+import struct
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from gles_play import Context, Player, Stream, attribute_bytes, pixel_pack, client_pixels
+from gles_record import DISPLAY, OK, PTR, SURFACE, egl, encode, setup
+
+
+def words(*values):
+    return struct.pack("<" + "I" * len(values), *values)
+
+
+def stream(payload, external=None):
+    with patch("gles_play._read", return_value=([payload], external or {})):
+        return Stream("in-memory")
+
+
+class GLESWireTests(unittest.TestCase):
+    def test_program_binary_requires_identical_mesa_export_for_reload(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        binary = b"\x00abc\xff"
+        fmt = 0x875F
+
+        def info(program, query, out):
+            self.assertEqual(program, 31)
+            size = {0x8741: len(binary), 0x8B82: 1}[query]
+            ctypes.cast(out, ctypes.POINTER(ctypes.c_int))[0] = size
+
+        def export(program, capacity, size, kind, data):
+            self.assertEqual((program, capacity), (31, 5))
+            ctypes.cast(size, ctypes.POINTER(ctypes.c_int))[0] = len(binary)
+            ctypes.cast(kind, ctypes.POINTER(ctypes.c_uint))[0] = fmt
+            ctypes.memmove(data, binary, capacity)
+
+        load = Mock()
+        calls = {"glIsProgram": lambda _: True, "glGetProgramiv": info,
+                 "glGetProgramBinary": export, "glProgramBinary": load}
+        ctx = player.ctx = SimpleNamespace(
+            context=1, objects={1: 31, 2: 32}, program_binary=None,
+            uniform_locations={(1, 3): 4, (2, 5): 7},
+            fn=lambda name, *_: calls[name], check=Mock()
+        )
+        get = struct.pack("<II4QIIQ", 1, 5, PTR, PTR, PTR, 0, 5, fmt, 5)
+        put = struct.pack("<IIQQ", 1, fmt, PTR, 5)
+        payload = binary + bytes(3)
+        changed = binary[:-1] + b"\xfe" + bytes(3)
+        trailer = words(5, 0, 0, 2, 0x44C, 0, 0x0200005C)
+        player.s = stream(get + changed)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            player.gl(0xBB)
+        self.assertIsNone(ctx.program_binary)
+        player.s = stream(get + payload + words(0x020000D1))
+        player.gl(0xBB)
+        self.assertEqual(player.s.get(), 0x020000D1)
+        for data in (put + changed, words(2) + put[4:] + payload):
+            player.s = stream(data + trailer)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                player.gl(0xD1)
+        load.assert_not_called()
+        player.s = stream(put + payload + trailer)
+        player.gl(0xD1)
+        load.assert_called_once_with(31, fmt, binary, 5)
+        self.assertEqual(player.s.get(), 0x0200005C)
+        self.assertEqual(ctx.uniform_locations, {(2, 5): 7})
+        player.s = stream(put + payload + trailer)
+        with self.assertRaisesRegex(ValueError, "missing local"):
+            player.gl(0xD1)
+
+    def test_uniform_query_checks_location_component_count_and_float_bits(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        header = struct.pack("<IIQQ", 1, 3, PTR, 0)
+        for opcode, function, value in (
+            (0x4B, "glGetUniformfv", 0x80000000),  # negative zero
+            (0x4C, "glGetUniformiv", 0xFFFFFFFF),
+        ):
+            with self.subTest(opcode=opcode):
+                def query(program, location, output):
+                    self.assertEqual((program, location), (91, 7))
+                    ctypes.memmove(output, words(value), 4)
+
+                player.ctx = SimpleNamespace(
+                    context=1, objects={1: 91}, uniform_locations={(1, 3): 7},
+                    fn=Mock(return_value=query), check=Mock()
+                )
+                player.s = stream(header + words(1, 0, value, 0x0200005C))
+                player.gl(opcode)
+                self.assertEqual(player.s.get(), 0x0200005C)
+                player.ctx.fn.assert_called_once_with(function, "uip")
+                for invalid in (words(1, 0, 0), words(2, 0, value, 0), words(0, 0),
+                                words(17, 0) + bytes(68)):
+                    player.s = stream(header + invalid)
+                    with self.assertRaises(ValueError):
+                        player.gl(opcode)
+
+    def test_fence_uses_live_handles_and_allows_reuse_only_after_delete(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        calls = {
+            "glFenceSync": Mock(side_effect=[37, 49]),
+            "glWaitSync": Mock(),
+            "glClientWaitSync": Mock(return_value=0x911B),
+            "glDeleteSync": Mock(),
+        }
+        player.ctx = SimpleNamespace(
+            context=1, syncs={}, fn=lambda name, *_: calls[name], check=Mock()
+        )
+        token = 0xABCDEF0178123456
+        ignored = (1 << 64) - 1
+
+        def send(op, fmt, *args):
+            player.s = stream(struct.pack("<" + fmt, *args) + words(0x0200005C))
+            player.gl(op)
+            self.assertEqual(player.s.get(), 0x0200005C)
+
+        send(0xAA, "IIQQ", 0x9117, 0, 0, token)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            send(0xAA, "IIQQ", 0x9117, 0, 0, token)
+        with self.assertRaisesRegex(ValueError, "invalid server wait"):
+            send(0xF5, "QIQQ", token, 0, 10, 0)
+        send(0xF5, "QIQQ", token, 0, ignored, 0)
+        calls["glWaitSync"].assert_called_once_with(37, 0, ignored)
+        send(0x9A, "QIQQI", token, 1, 10, 0, 0x911C)
+        calls["glClientWaitSync"].assert_called_once_with(37, 1, 10)
+        calls["glClientWaitSync"].return_value = 0x911D
+        with self.assertRaisesRegex(ValueError, "client wait failed"):
+            send(0x9A, "QIQQI", token, 0, 10, 0, 0x911A)
+        send(0xA1, "QQ", token, 0)
+        calls["glDeleteSync"].assert_called_once_with(37)
+        with self.assertRaisesRegex(ValueError, "unknown or deleted"):
+            send(0xF5, "QIQQ", token, 0, ignored, 0)
+        send(0xAA, "IIQQ", 0x9117, 0, 0, token)
+        self.assertEqual(player.ctx.syncs, {token: 49})
+
+    def test_transform_feedback_varying_name_and_optional_length(self):
+        def query(program, index, capacity, length, size, kind, name):
+            self.assertEqual((program, index, capacity), (101, 0, 13))
+            for out, value in ((length, 11), (size, 1), (kind, 0x8B52)):
+                ctypes.cast(out, ctypes.POINTER(ctypes.c_uint))[0] = value
+            name.value = b"gl_Position"
+
+        player = Player.__new__(Player)
+        player.current = 1
+        player.ctx = SimpleNamespace(context=1, objects={1: 101},
+                                     fn=Mock(return_value=query), check=Mock())
+        for include_length in (0, 1):
+            header = struct.pack("<III5Q", 1, 0, 13, include_length, PTR, PTR, PTR, 0)
+            result = (words(1, 0, 11) if include_length else b"")
+            result += words(1, 0, 1, 1, 0, 0x8B52, 13, 0)
+            name = b"gl_Position\0".ljust(16, b"\0")
+            player.s = stream(header + result + name + words(0x020000AF))
+            player.gl(0xC2)
+            self.assertEqual(player.s.get(), 0x020000AF)
+            player.s = stream(header + result + b"X" + name[1:])
+            with self.assertRaisesRegex(ValueError, "varying differs"):
+                player.gl(0xC2)
+            player.s = stream(header + result + name[:-1])
+            with self.assertRaisesRegex(ValueError, "truncated"):
+                player.gl(0xC2)
+
+    def test_transform_feedback_query_compares_written_primitive_count(self):
+        def query(obj, param, result):
+            self.assertEqual((obj, param), (37, 0x8866))
+            ctypes.cast(result, ctypes.POINTER(ctypes.c_uint))[0] = 5
+
+        player = Player.__new__(Player)
+        player.current = 1
+        player.ctx = SimpleNamespace(context=1, queries={2: 37}, feedback_queries={2},
+                                     fn=Mock(return_value=query), check=Mock())
+        header = struct.pack("<IIQQQ", 2, 0x8866, PTR, 0, 1)
+        player.s = stream(header + words(5, 0x0200005C))
+        player.gl(0xBC)
+        self.assertEqual(player.s.get(), 0x0200005C)
+        player.s = stream(header + words(4))
+        with self.assertRaisesRegex(ValueError, "primitive count differs"):
+            player.gl(0xBC)
+
+    def test_integer_attribute_scalars_and_counted_vectors(self):
+        # The signed and unsigned variants share their 32-bit payload.
+        raw = words(0x80000000, 0xFFFFFFFF, 0, 0x7FFFFFFF)
+        for code, suffix, fmt in ((0xF0, "i", "uiiii"), (0xF2, "ui", "uuuuu")):
+            with self.subTest(code=code):
+                player = Player.__new__(Player)
+                player.current = 1
+                call = Mock()
+                player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=call), check=Mock())
+                player.s = stream(words(2) + raw + words(0, 0, 0x02000028))
+                player.gl(code)
+                player.ctx.fn.assert_called_once_with("glVertexAttribI4" + suffix, fmt)
+                call.assert_called_once_with(2, *struct.unpack("<4i" if code == 0xF0 else "<4I", raw))
+                self.assertEqual(player.s.get(), 0x02000028)
+                player.ctx.fn.reset_mock()
+                call.reset_mock()
+                player.s = stream(struct.pack("<IQQ", 2, PTR, 4) + raw + words(0, 0, 0x02000028))
+                player.gl(code + 1)
+                player.ctx.fn.assert_called_once_with("glVertexAttribI4" + suffix + "v", "up")
+                self.assertEqual(call.call_args.args[0], 2)
+                self.assertEqual(ctypes.string_at(call.call_args.args[1], 16), raw)
+                self.assertEqual(player.s.get(), 0x02000028)
+
+    def test_invalid_integer_attribute_vectors_fail_before_dispatch(self):
+        for ptr, count, error in ((0, 4, 0), (PTR, 3, 0), (PTR, 5, 0), (PTR, 4, 1)):
+            player = Player.__new__(Player)
+            player.current = 1
+            player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock())
+            player.s = stream(struct.pack("<IQQ", 2, ptr, count) + bytes(4 * count) + words(error, 0))
+            with self.assertRaises(ValueError):
+                player.gl(0xF1)
+            player.ctx.fn.assert_not_called()
+
+    def test_immutable_2d_attachment_extent(self):
+        for opcode in (0xDB, 0x21E):
+            with self.subTest(opcode=opcode):
+                player = Player.__new__(Player)
+                ctx = player.ctx = Context.__new__(Context)
+                ctx.width, ctx.height, ctx.es3 = 160, 90, True
+                ctx.levels_2d, ctx.attachments_2d, ctx.bindings = {}, {}, {}
+                state = {0x8069: 7, 0x8CAA: 12, 0x0C02: 0x8CE1, 0x0D05: 4}
+                attachment = {0x8CD0: 0x1702, 0x8CD2: 0}
+
+                def get(key, ptr, state=state):
+                    ctypes.cast(ptr, ctypes.POINTER(ctypes.c_int))[0] = state[key]
+
+                def query(target, slot, key, ptr, attachment=attachment):
+                    self.assertEqual((target, slot), (0x8CA8, 0x8CE1))
+                    ctypes.cast(ptr, ctypes.POINTER(ctypes.c_int))[0] = attachment[key]
+
+                storage = Mock()
+                funcs = {
+                    "glTexStorage2D": storage,
+                    "glGetIntegerv": get,
+                    "glGetFramebufferAttachmentParameteriv": query,
+                }
+                ctx.fn = lambda name, *_, funcs=funcs: funcs[name]
+                # Attachment can precede allocation. Mips retain their actual
+                # dimensions even after deletion and reuse of a texture name.
+                ctx.attach_2d(0x8CA8, 0x8CE1, 7)
+                player.s = stream(words(0x0DE1, 9, 0x8058, 256, 193, 0, 0))
+                player.image(opcode)
+                storage.assert_called_once_with(0x0DE1, 9, 0x8058, 256, 193)
+                self.assertEqual(ctx.color_extent(), (256, 193))
+                ctx.levels_2d[7] = {0: (2, 2)}
+                attachment[0x8CD2] = 1
+                self.assertEqual(ctx.color_extent(), (128, 96))
+                with self.assertRaisesRegex(ValueError, "invalid RGBA8 read rectangle"):
+                    ctx.read(1, 0, 128, 96)
+                attachment[0x8CD2] = 8
+                self.assertEqual(ctx.color_extent(), (1, 1))
+                player.s = stream(words(0x0DE1, 10, 0x8058, 256, 193, 0, 0))
+                with self.assertRaisesRegex(ValueError, "mip count"):
+                    player.image(opcode)
+                storage.assert_called_once()
+
+    def test_pixel_pack_strided_read(self):
+        state = {0xD05: 8, 0xD02: 3, 0xD03: 2, 0xD04: 1}
+        ctx = SimpleNamespace(
+            es3=True, binding=state.__getitem__, bindings={}, check=Mock()
+        )
+        # Two rows of RGBA8 with a 12-byte row length padded to 16.
+        layout = pixel_pack(ctx, 2, 2, 4)
+        self.assertEqual((layout.start, layout.stride, layout.extent), (36, 16, 60))
+        src = bytes(range(layout.extent))
+        self.assertEqual(layout.pixels(src), src[36:44] + src[52:60])
+        with self.assertRaisesRegex(ValueError, "short"):
+            layout.pixels(src[:-1])
+
+        # Read original 32-bit channels without converting their bit patterns.
+        def read(x, y, w, h, fmt, typ, dest):
+            self.assertEqual((fmt, typ), (0x1908, 0x1406))
+            self.assertEqual(ctypes.sizeof(dest), 192)
+            ctypes.memset(dest, 0xCD, ctypes.sizeof(dest))
+            ctypes.memset(ctypes.addressof(dest) + 112, 0xFF, 32)
+            ctypes.memset(ctypes.addressof(dest) + 160, 0x80, 32)
+
+        ctx.fn = Mock(return_value=read)
+        raw = client_pixels(ctx, (0, 0, 2, 2, 0x1908, 0x1406), 16)
+        self.assertEqual(raw, bytes([255]) * 32 + bytes([128]) * 32)
+        for key, invalid in ((0xD05, 3), (0xD02, 1), (0xD03, -1), (0xD04, 1 << 26)):
+            with patch.dict(state, {key: invalid}), self.assertRaises(ValueError):
+                pixel_pack(ctx, 2, 2, 4)
+
+    def test_pbo_pack_span(self):
+        state = {0xD05: 8, 0xD02: 3, 0xD03: 2, 0xD04: 1, 0x8CAA: 2, 0x0C02: 0x8CE0}
+        player = Player.__new__(Player)
+        c = player.ctx = SimpleNamespace(
+            es3=True,
+            bindings={0x88EB: 7},
+            buffer_sizes={7: 59},
+            pack_read=None,
+            mapped=None,
+            color_extent=lambda: (4, 4),
+            binding=state.__getitem__,
+            fn=Mock(),
+        )
+        layout = (0, 0, 2, 2, 0x1908, 0x1401)
+        with self.assertRaisesRegex(ValueError, "PBO storage bounds"):
+            player.pack_pixels(layout)
+        c.fn.assert_not_called()
+        c.buffer_sizes[7] = 60
+        player.pack_pixels(layout)
+        self.assertEqual(c.pack_read.packing.extent, 60)
+        for length in (59, 61):
+            player.s = stream(struct.pack("<IQQIQQQ", 0x88EB, 0, length, 1, 0, 1, 0))
+            with self.assertRaisesRegex(ValueError, "invalid PBO mapping"):
+                player.buffers(0xCF)
+
+    def test_pbo_raw_control(self):
+        # Two pixels. Use a noncanonical NaN, a sign bit and an unsigned value
+        # so a numeric conversion or a comparison with tolerance would be wrong.
+        raw = words(0x7FC01234, 0x80000000, 0xFFFFFFFF, 7) * 2
+        mapped = ctypes.create_string_buffer(raw)
+        target = 0x88EB
+
+        def replay(
+            fmt,
+            typ,
+            *,
+            size=32,
+            offset=0,
+            rect=(0, 0, 2, 1),
+            output=raw,
+            compare=True,
+            unmap=True,
+            capacity=32,
+            control_type=None,
+        ):
+            def read(x, y, w, h, fmt, typ, dst):
+                if dst is not None:
+                    ctypes.memmove(dst, output, min(len(output), ctypes.sizeof(dst)))
+
+            funcs = {
+                "glReadPixels": read,
+                "glMapBufferRange": lambda *args: ctypes.addressof(mapped),
+                "glUnmapBuffer": lambda *args: True,
+            }
+            ctx = SimpleNamespace(
+                context=1,
+                bindings={target: 7},
+                buffer_sizes={7: capacity},
+                mapped=None,
+                pack_read=None,
+                color_extent=lambda: (4, 4),
+                binding={0x0D05: 4, 0x8CAA: 9, 0x0C02: 0x8CE0}.__getitem__,
+                fn=lambda key, *args: funcs[key],
+                check=Mock(),
+                close=Mock(),
+            )
+            with (
+                patch("gles_play.Context", return_value=ctx),
+                patch("gles_play._read", return_value=([b""], {})),
+            ):
+                player = Player("in-memory")
+            player.current = 1
+            player.s = stream(struct.pack("<6IQQ", 0, 0, 2, 1, fmt, typ, 0, 0))
+            player.gl(92)
+            # Poison the archived bytes. Only the live mapped pointer matters.
+            player.s = stream(
+                struct.pack("<IQQIQQQ", target, offset, size, 1, 0, 1, size)
+                + bytes(size)
+            )
+            player.buffers(0xCF)
+            if compare:
+                ctx.bindings[target] = 0
+                player.s = stream(
+                    struct.pack("<6IQQQ", *rect, fmt, control_type or typ, 1, 0, 0)
+                )
+                player.gl(92)
+                ctx.bindings[target] = 7
+            if unmap:
+                player.s = stream(struct.pack("<IQQI", target, 0, 0, 1))
+                player.buffers(0x311)
+            return player.run()
+
+        for fmt, typ in ((0x1908, 0x1406), (0x8D99, 0x1404), (0x8D99, 0x1405)):
+            self.assertEqual(replay(fmt, typ), [raw])
+        for change, reason in (
+            ({"size": 16}, "mapping"),
+            ({"offset": 4}, "mapping"),
+            ({"capacity": 16}, "storage bounds"),
+            ({"rect": (1, 0, 2, 1)}, "geometry"),
+            ({"rect": (0, 0, 1, 2)}, "geometry"),
+            ({"control_type": 0x1405}, "format"),
+            ({"output": bytes(32)}, "readback differ"),
+            ({"compare": False}, "control readback"),
+            ({"unmap": False}, "unmap"),
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                replay(0x8D99, 0x1404, **change)
+
+    def test_clear_buffer_vectors(self):
+        for op, suffix in ((0x97, "fv"), (0x98, "iv"), (0x99, "uiv")):
+            player = Player.__new__(Player)
+            player.current = 1
+            clear = Mock()
+            player.ctx = SimpleNamespace(
+                context=1, fn=Mock(return_value=clear), check=Mock()
+            )
+            raw = words(40, 100, 50, 100)
+            player.s = stream(struct.pack("<IIQQ", 0x1800, 0, 1, 4) + raw + bytes(8))
+            player.gl(op)
+            player.ctx.fn.assert_called_once_with("glClearBuffer" + suffix, "uip")
+            self.assertEqual(clear.call_args.args[:2], (0x1800, 0))
+            self.assertEqual(clear.call_args.args[2].raw[:16], raw)
+
+    def test_active_uniforms_query_validates_indices_and_layout(self):
+        player = Player.__new__(Player)
+        player.current = 1
+
+        def query(program, count, indices, pname, out):
+            self.assertEqual((program, count, list(indices), pname), (101, 2, [3, 7], 0x8A3B))
+            out[0], out[1] = 0, 16
+
+        player.ctx = SimpleNamespace(context=1, objects={1: 101}, fn=Mock(return_value=query), check=Mock())
+        header = struct.pack("<IIQQII", 1, 2, 1, 2, 3, 7)
+        result = struct.pack("<IQQ", 0x8A3B, 1, 0)
+        player.s = stream(header + result + words(2, 0, 0, 16, 0x200003C))
+        player.gl(0xB3)
+        self.assertEqual(player.s.get(), 0x200003C)
+        player.ctx.fn.assert_called_once_with("glGetActiveUniformsiv", "uipup")
+        player.ctx.check.assert_called_once()
+        player.s = stream(header + result + words(2, 0, 0, 17))
+        with self.assertRaisesRegex(ValueError, "layout differs"):
+            player.gl(0xB3)
+        for data in (
+            struct.pack("<IIQQI", 1, 2, 1, 1, 3),
+            header + result + words(1, 0, 0),
+            header + struct.pack("<IQQ", 0x8A3B, 1, 1),
+        ):
+            player.s = stream(data)
+            with self.assertRaises(ValueError):
+                player.gl(0xB3)
+
+    def test_renderbuffer_storage_compares_recorded_error_and_preserves_next_call(self):
+        for op, name, args in (
+            (0x5E, "glRenderbufferStorage", (0x8D41, 0x1902, 64, 64)),
+            (0xD4, "glRenderbufferStorageMultisample", (0x8D41, 2, 0x1902, 64, 64)),
+        ):
+            for expected, actual in ((0, 0), (0x500, 0x500), (0x500, 0x501), (0x500, 0), (0, 0x500)):
+                with self.subTest(op=op, expected=expected, actual=actual):
+                    player = Player.__new__(Player)
+                    funcs = {name: Mock(), "glGetError": Mock(return_value=actual)}
+                    player.ctx = SimpleNamespace(fn=lambda key, *rest: funcs[key])
+                    tail = words(1, 0, expected) if expected else words(0, 0)
+                    player.s = stream(words(*args) + tail + words(0x2000005))
+                    if expected == actual:
+                        player.image(op)
+                        self.assertEqual(player.s.get(), 0x2000005)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "storage error differs"):
+                            player.image(op)
+                    funcs[name].assert_called_once_with(*args)
+
+    def test_invalid_storage_error_list_is_rejected_before_dispatch(self):
+        for tail in (words(1, 0), words(2, 0, 0x500, 0x501), words(1, 0, 0)):
+            player = Player.__new__(Player)
+            player.ctx = SimpleNamespace(fn=Mock())
+            player.s = stream(words(0x8D41, 0x1902, 64, 64) + tail)
+            with self.assertRaises(ValueError):
+                player.image(0x5E)
+            player.ctx.fn.assert_not_called()
+
+    def test_buffer_reallocated_via_copy_target(self):
+        player = Player.__new__(Player)
+        ctx = player.ctx = SimpleNamespace(
+            bindings={0x8893: 17, 0x8F37: 17}, buffer_sizes={17: 8},
+            index_bounds={17: {"cached": (1, 10)}}, buffer_data={17: b"abcdefgh"}, fn=Mock(),
+        )
+        player.s = stream(struct.pack("<IQQQ4sIQ", 0x8F37, 4, 1, 4, b"abcd", 0x88E4, 0))
+        player.buffers(12)
+        self.assertEqual(ctx.buffer_sizes, {17: 4})
+        self.assertFalse(ctx.index_bounds)
+        self.assertEqual(ctx.buffer_data[17], b"abcd")
+        player.patch_buffer(0x8F37, 1, b"12")
+        self.assertEqual(ctx.buffer_data[17], b"a12d")
+        with self.assertRaisesRegex(ValueError, "upload range"):
+            player.patch_buffer(0x8893, 3, b"00")
+
+    def test_limit_query_checks_all_64_bits(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        actual = (1 << 40) + 123
+
+        def query(pname, ptr):
+            self.assertEqual(pname, 0x8A30)
+            ctypes.cast(ptr, ctypes.POINTER(ctypes.c_int64))[0] = actual
+
+        player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=query), check=Mock())
+        for expected in (actual, 123):
+            player.s = stream(struct.pack("<IQQQQ", 0x8A30, 1, 0, 1, expected))
+            if expected == actual:
+                player.gl(0xB8)
+            else:
+                with self.assertRaisesRegex(ValueError, "limit mismatch"):
+                    player.gl(0xB8)
+
+    def test_integer64_state_checks_every_component_and_object_mapping(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        state = {0x8D69: (1,), 0x0D3A: (1024, 2048), 0x0C23: (1, 0, 0, 1),
+                 0x0BA2: (-5, 7, 32, 13), 0x8894: (42,), 0x86A3: (8, 9, 10)}
+
+        def query(pname, data):
+            self.assertEqual(len(data), len(state[pname]))
+            data[:] = state[pname]
+
+        c = player.ctx = SimpleNamespace(context=1, buffers={3: 42}, check=Mock(),
+                                       binding=Mock(return_value=3), fn=Mock(return_value=query))
+
+        def run(pname, values, out=1, errors=0):
+            player.s = stream(struct.pack("<IQQQ", pname, out, errors, len(values))
+                              + struct.pack("<" + "q" * len(values), *values))
+            player.gl(0xB8)
+
+        for pname, values in state.items():
+            run(pname, (3,) if pname == 0x8894 else values)
+        c.binding.assert_called_once_with(0x86A2)
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            run(0x0C23, (1, 0, 0, 0))
+        c.fn.reset_mock()
+        for pname, values in [(0x8D69, (1, 0)), (0x0C23, (0,)), (0x86A3, (8, 9)),
+                              (0x8894, (99,)), (0xFFFF, (0,))]:
+            with self.subTest(pname=pname), self.assertRaises(ValueError):
+                run(pname, values)
+        for out, errors in ((0, 0), (1, 1)):
+            with self.assertRaises(ValueError):
+                run(0x8D69, (0,), out, errors)
+        c.binding.return_value = 4097
+        with self.assertRaisesRegex(ValueError, "format count"):
+            run(0x86A3, ())
+        c.fn.assert_not_called()
+        c.fn.return_value = lambda pname, data: None
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            run(0x8D69, (0,))
+
+    def test_shader_list_after_delete_before_detach(self):
+        player = Player.__new__(Player)
+
+        def query(program, limit, count, ids):
+            self.assertEqual((program, limit), (101, 2))
+            ctypes.cast(count, ctypes.POINTER(ctypes.c_int32))[0] = 1
+            ids[0] = 102
+
+        player.ctx = SimpleNamespace(objects={1: 101, 2: 102}, fn=Mock(return_value=query))
+        for name in (2, 3):
+            player.s = stream(struct.pack("<IIQQQIQI", 1, 2, 1, 1, 0, 1, 1, name))
+            if name == 2:
+                player.shader(0x38)
+            else:
+                with self.assertRaisesRegex(ValueError, "attached shader mismatch"):
+                    player.shader(0x38)
+
+    def test_packed_client_attribute(self):
+        # GL_BYTE x 2, stride 17, first 7, count 5. Only 10 bytes
+        # follow a 14-byte logical prefix in the capture.
+        player = Player.__new__(Player)
+        bind = Mock()
+        draw = Mock()
+        funcs = {"glVertexAttribPointer": bind, "glDrawArrays": draw}
+        player.ctx = SimpleNamespace(
+            arrays={0: (2, 0x1400, 1, 17, 0, 0)}, enabled={0}, bindings={},
+            vao=0, divisors={}, fn=lambda name, fmt: funcs[name],
+        )
+
+        def packet(skip, size):
+            data = bytes(range(size))
+            return stream(struct.pack("<IIIQIQQ", 0, 7, 5, 1, 0, skip, size)
+                          + data + bytes(-size % 4) + bytes(8))
+
+        player.s = packet(14, 10)
+        player.draw(40)
+        self.assertEqual(bind.call_args.args[:5], (0, 2, 0x1400, 1, 0))
+        self.assertEqual(bind.call_args.args[5].raw[:24], bytes(14) + bytes(range(10)))
+        draw.assert_called_once_with(0, 7, 5)
+        for skip, size in ((13, 12), (16, 10), (14, 8), (14, 9)):
+            player.s = packet(skip, size)
+            with self.assertRaisesRegex(ValueError, "client array bounds"):
+                player.draw(40)
+        self.assertEqual(draw.call_count, 1)
+
+    def test_recorded_compile_failure_must_reproduce(self):
+        player = Player.__new__(Player)
+        # Mock compiler leaves the initialized GL_COMPILE_STATUS at zero.
+        player.ctx = SimpleNamespace(objects={5: 23}, fn=Mock())
+        for status in (0, 1, 2):
+            player.s = stream(struct.pack("<IQIQ", 5, 0, status, 3) + b"err" + bytes(1))
+            if status:
+                with self.assertRaisesRegex(ValueError, "compilation status"):
+                    player.shader(20)
+            else:
+                player.shader(20)
+
+    def test_vertex_element_width(self):
+        for typ, width in ((0x1400, 1), (0x1401, 1), (0x1402, 2), (0x1403, 2),
+                           (0x140B, 2), (0x1406, 4), (0x140C, 4)):
+            for components in (1, 2, 3, 4):
+                self.assertEqual(attribute_bytes(components, typ), components * width)
+        with self.assertRaisesRegex(ValueError, "unsupported attribute type"):
+            attribute_bytes(2, 0xFFFF)
+
+    def test_array_padding(self):
+        s = stream(struct.pack("<Q", 3) + b"abc\0" + words(123))
+        self.assertEqual(s.blob(), b"abc")
+        self.assertEqual(s.get(), 123)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            stream(struct.pack("<Q", 3) + b"abc").blob()
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            stream(struct.pack("<Q", 1 << 32)).blob(4)
+
+    def test_external_arrays_in_uid_order(self):
+        token = b"\xff" * 8
+        s = stream(token * 3, {91: words(3) + b"xyz", 4: words(4, 42)})
+        self.assertEqual(s.blob(4), words(42))
+        with self.assertRaisesRegex(ValueError, "external GLES array size"):
+            s.blob(4)
+        with self.assertRaisesRegex(ValueError, "missing external"):
+            s.blob()
+
+    def test_require_rgba8(self):
+        rgb = words(0x3024, 8, 0x3023, 8, 0x3022, 8)
+        with self.assertRaisesRegex(ValueError, "RGBA8"):
+            setup(160, 90, 3, rgb)
+        self.assertTrue(setup(160, 90, 3, rgb + words(0x3021, 8)))
+
+    def test_typed_readbacks(self):
+        start = words(0x104, 160, 90, 3)
+        with self.assertRaisesRegex(ValueError, "zero length"):
+            encode(start + words(0x103, 0), 1)
+        with self.assertRaisesRegex(ValueError, "surface with clear or draw"):
+            encode(start + words(0x100, 160, 90, 3, 1), 1)
+        with self.assertRaisesRegex(ValueError, "without a recorded draw"):
+            encode(start + words(0x103, 4), 1)
+
+    def test_unpack_state_query_does_not_enable_strided_uploads(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        ctx = player.ctx = SimpleNamespace(context=1, es3=True, bindings={}, unpack_offsets=set(),
+                                           binding=Mock(return_value=0), fn=Mock(), check=Mock())
+        def set_length(n):
+            player.s = stream(struct.pack("<IiQ", 0xCF2, n, 0))
+            player.gl(90)
+        set_length(17)
+        tex = words(0x0DE1, 0, 0x1908, 0, 0, 0, 0x1908, 0x1401)
+        player.s = stream(tex + bytes(16))
+        player.image(105)
+        for ptr, pbo in ((1, 0), (0, 9)):
+            ctx.bindings[0x88EC] = pbo
+            player.s = stream(tex + struct.pack("<QQ", ptr, 0))
+            with self.assertRaisesRegex(ValueError, "unpack layout"):
+                player.image(105)
+        set_length(0)
+        self.assertFalse(ctx.unpack_offsets)
+        with self.assertRaisesRegex(ValueError, "invalid unpack"):
+            set_length(-1)
+
+    def test_buffer_query_reads_require_real_map_lengths_and_access_flags(self):
+        config = words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
+        start = words(0x101) + config + words(0x104, 160, 90, 3)
+        def packet(payload):
+            return words(0x102, len(payload)) + payload
+        def read(target, width=16, flags=1):
+            buf = struct.pack("<IIQQIQQQ", 0x020000CF, target, 0, width, 1, 0, PTR, 0)
+            query = struct.pack("<IIIQQQI", 0x0200003B, target, 0x911F, PTR, 0, 1, flags)
+            unmap = struct.pack("<IIQQI", 0x02000311, target, 0, 0, 1)
+            return packet(buf) + words(0x103, width) + packet(query) + packet(unmap)
+        partial = start + read(0x8892) + read(0x8F36) + read(0x8C8E)
+        full = partial + read(0x8A11)
+        self.assertEqual(encode(full, 4, state_maps=True)[1:], (64, False))
+        with self.assertRaisesRegex(ValueError, "without a recorded draw"):
+            encode(full, 4)
+        for suffix in (b"", read(0x8892), read(0x8A11, 8), read(0x8A11, flags=2)):
+            with self.assertRaisesRegex(ValueError, "state map|buffer state"):
+                encode(partial + suffix, 4, state_maps=True)
+
+    def test_mixed_framebuffer_keeps_read_order_without_swaps(self):
+        config = words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
+        draw = words(0x102, 24, 0x02000028, 4, 0, 3, 0, 0)
+        prefix = words(0x101) + config + draw
+        rgba8 = words(0x100, 2, 2, 3, 1)
+        def read(typ):
+            return struct.pack("<7IQQQ", 0x0200005C, 0, 0, 2, 2, 0x1908, typ, PTR, 0, 0)
+        fp = read(0x1406)
+        typed = words(0x104, 2, 2, 3, 0x102, len(fp)) + fp + words(0x103, 64)
+        swap = egl(20, "QQII", DISPLAY, SURFACE, OK, 1)
+        normalized = read(0x1401)
+        for log, expected in ((rgba8 + typed, normalized + fp), (typed + rgba8, fp + normalized)):
+            payload, size, compute = encode(prefix + log, 2)
+            self.assertEqual(size, 80)
+            self.assertFalse(compute)
+            self.assertIn(expected, payload)
+            self.assertNotIn(swap, payload)
+        with self.assertRaisesRegex(ValueError, "unsupported present"):
+            encode(prefix + typed + words(0x100, 2, 2, 3, 0), 2)
+
+    def test_reject_unsupported_inputs(self):
+        dispatch = words(0x102, 24, 0x020000FC, 1, 1, 1, 0, 0)
+        draw = words(0x102, 24, 0x02000028, 4, 0, 3, 0, 0)
+        with self.assertRaisesRegex(ValueError, "mixed graphics and compute"):
+            encode(dispatch + draw, 1)
+        with self.assertRaisesRegex(ValueError, "invalid GLES packet"):
+            encode(dispatch[:-4], 1)
+        with self.assertRaisesRegex(ValueError, "unsupported GLES"):
+            encode(words(0xFFFFFFFF) + draw, 1)

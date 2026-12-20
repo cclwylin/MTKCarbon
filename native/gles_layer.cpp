@@ -1,0 +1,1867 @@
+// Linux single-context EGL pbuffer test recorder. The original application
+// continues to draw through its own GLES implementation. GPU readbacks
+// go only to the optional comparison file. The command log contains inputs.
+#include <EGL/egl.h>
+#include <GLES3/gl31.h>
+#include <dlfcn.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstdint>
+#include <vector>
+#include <map>
+#include <memory>
+#include <string>
+
+namespace {
+using Proc = __eglMustCastToProperFunctionPointerType;
+void *eglLibrary() {
+    static void *handle = [] {
+        const char *path = std::getenv("MTK_GLES_EGL");
+        if (!path || !*path) {
+            std::fprintf(stderr, "GLES missing MTK_GLES_EGL host path\n");
+            std::abort();
+        }
+        return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    }();
+    return handle;
+}
+template <typename T> T host(const char *name) {
+    auto *handle = eglLibrary();
+    auto p = handle ? dlsym(handle, name) : nullptr;
+    if (!p) {
+        std::fprintf(stderr, "GLES missing host EGL symbol %s\n", name);
+        std::abort();
+    }
+    return reinterpret_cast<T>(p);
+}
+template <typename T> T gl(const char *name) {
+    auto p = host<decltype(&eglGetProcAddress)>("eglGetProcAddress")(name);
+    if (!p)
+        std::abort();
+    return reinterpret_cast<T>(p);
+}
+FILE *openOutput(const char *key) {
+    const char *path = std::getenv(key);
+    if (!path)
+        return nullptr;
+    FILE *file = std::fopen(path, "wbx");
+    if (!file) {
+        std::perror(key);
+        std::abort();
+    }
+    return file;
+}
+FILE *commands() {
+    static FILE *file = openOutput("MTK_GLES_EVENTS");
+    return file;
+}
+template <class T> void put(T x) {
+    if (std::fwrite(&x, sizeof x, 1, commands()) != 1)
+        std::abort();
+}
+template <class... T> void event(uint32_t id, T... args) {
+    if (!commands())
+        return;
+    put(id);
+    (put(args), ...);
+}
+FILE *liveOutput() {
+    static FILE *file = openOutput("MTK_GLES_RGBA");
+    return file;
+}
+void recordRect(GLint x, GLint y, GLsizei width, GLsizei height) {
+    static FILE *file = openOutput("MTK_GLES_RECTS");
+    if (file && (std::fprintf(file, "%d %d %d %d\n", x, y, width, height) < 0 ||
+                 std::fflush(file)))
+        std::abort();
+}
+bool dirty = false;
+bool justRead = false;
+bool configured = false;
+
+// An unbound FBO retains its texture even after glDeleteTextures, and a
+// later bind can reuse that name. Retain the image levels by object lifetime.
+using Levels2D = std::map<GLint, std::pair<GLsizei, GLsizei>>;
+using Texture2D = std::shared_ptr<Levels2D>;
+std::map<GLuint, Texture2D> textures2D;
+std::map<GLuint, std::map<GLenum, Texture2D>> attachments2D;
+Texture2D texture2D(GLuint id) {
+    auto &obj = textures2D[id];
+    if (!obj) obj = std::make_shared<Levels2D>();
+    return obj;
+}
+void attach2D(GLenum target, GLenum attachment, GLuint id) {
+    GLint fbo = 0;
+    gl<decltype(&glGetIntegerv)>("glGetIntegerv")(
+        target == GL_READ_FRAMEBUFFER ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &fbo);
+    if (!fbo) return;
+    if (id)
+        attachments2D[fbo][attachment] = texture2D(id);
+    else
+        attachments2D[fbo].erase(attachment);
+}
+
+// The read framebuffer can be larger than the EGL pbuffer.
+bool readAttachmentSize(GLint &width, GLint &height, bool &texture) {
+    auto get = gl<decltype(&glGetIntegerv)>("glGetIntegerv");
+    const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+    bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
+    GLenum target = es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
+    GLint fbo = 0, attachment = GL_COLOR_ATTACHMENT0;
+    get(es3 ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &fbo);
+    if (!fbo) return false;
+    if (es3) get(GL_READ_BUFFER, &attachment);
+    if (attachment < GL_COLOR_ATTACHMENT0) return false;
+    auto query = gl<decltype(&glGetFramebufferAttachmentParameteriv)>(
+        "glGetFramebufferAttachmentParameteriv");
+    GLint kind = 0, id = 0, saved = 0;
+    query(target, attachment, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &kind);
+    if (kind == GL_TEXTURE) {
+        auto fb = attachments2D.find(fbo);
+        if (fb == attachments2D.end()) return false;
+        auto image = fb->second.find(attachment);
+        if (image == fb->second.end()) return false;
+        GLint level = 0;
+        query(target, attachment, GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL, &level);
+        auto size = image->second->find(level);
+        if (size == image->second->end()) return false;
+        texture = true;
+        width = size->second.first;
+        height = size->second.second;
+        return true;
+    }
+    if (kind != GL_RENDERBUFFER) return false;
+    query(target, attachment, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &id);
+    get(GL_RENDERBUFFER_BINDING, &saved);
+    auto bind = gl<decltype(&glBindRenderbuffer)>("glBindRenderbuffer");
+    auto size = gl<decltype(&glGetRenderbufferParameteriv)>("glGetRenderbufferParameteriv");
+    if (saved != id) bind(GL_RENDERBUFFER, id);
+    size(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &width);
+    size(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &height);
+    if (saved != id) bind(GL_RENDERBUFFER, saved);
+    return true;
+}
+// PACK_ROW_LENGTH sets the pitch. PACK_SKIP_PIXELS shifts the origin,
+// so the skip need not fit in the gap between two consecutive rows.
+struct PixelPack {
+    size_t row, stride, start, span;
+};
+bool clientPack(GLsizei w, GLsizei h, size_t pixel, PixelPack &pack) {
+    auto get = gl<decltype(&glGetIntegerv)>("glGetIntegerv");
+    GLint align = 0, length = 0, rows = 0, pixels = 0;
+    get(GL_PACK_ALIGNMENT, &align);
+    const auto *actual = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+    if (!actual)
+        return false;
+    if (std::strstr(reinterpret_cast<const char *>(actual), "OpenGL ES 3.")) {
+        GLint buffer = 0;
+        get(GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
+        if (buffer)
+            return false;
+        get(GL_PACK_ROW_LENGTH, &length);
+        get(GL_PACK_SKIP_ROWS, &rows);
+        get(GL_PACK_SKIP_PIXELS, &pixels);
+    }
+    constexpr size_t limit = 64u << 20;
+    if ((align != 1 && align != 2 && align != 4 && align != 8) || w <= 0 || h <= 0 ||
+        (length && length < w) || rows < 0 || pixels < 0 ||
+        size_t(length) > limit / pixel || size_t(pixels) > limit / pixel)
+        return false;
+    pack.row = size_t(w) * pixel;
+    size_t bytes = length ? size_t(length) * pixel : pack.row;
+    pack.stride = (bytes + align - 1) & ~size_t(align - 1);
+    if (size_t(rows) + h - 1 > limit / pack.stride)
+        return false;
+    pack.start = size_t(rows) * pack.stride + size_t(pixels) * pixel;
+    pack.span = pack.start + size_t(h - 1) * pack.stride + pack.row;
+    return pack.span <= limit;
+}
+constexpr GLenum bgraExt = 0x80E1;
+void shot(bool read, int w = 0, int h = 0, bool computeSetup = false,
+          GLint x = 0, GLint y = 0, const void *pixels = nullptr, bool bgra = false) {
+    EGLDisplay d = eglGetCurrentDisplay();
+    EGLSurface s = eglGetCurrentSurface(EGL_READ);
+    EGLContext c = eglGetCurrentContext();
+    EGLint width = 0, height = 0, version = 0;
+    if (!d || !s || !c || !eglQuerySurface(d, s, EGL_WIDTH, &width) ||
+        !eglQuerySurface(d, s, EGL_HEIGHT, &height) ||
+        !eglQueryContext(d, c, EGL_CONTEXT_CLIENT_VERSION, &version) || width < 1 || height < 1 ||
+        width > 4096 || height > 4096) {
+        event(0xffffffffu);
+        return;
+    }
+    if (commands() && !configured) {
+        EGLint id = 0, count = 0;
+        EGLConfig config{};
+        if (!eglQuerySurface(d, s, EGL_CONFIG_ID, &id)) {
+            event(0xffffffffu);
+            return;
+        }
+        const EGLint wanted[] = {EGL_CONFIG_ID, id, EGL_NONE};
+        if (!eglChooseConfig(d, wanted, &config, 1, &count) || count != 1) {
+            event(0xffffffffu);
+            return;
+        }
+        // 0.17's EGL configuration record includes all standard attributes
+        // and the component type from EGL_EXT_pixel_format_float.
+        constexpr EGLint keys[] = {
+            0x3020, 0x3024, 0x3023, 0x3022, 0x303d, 0x3021, 0x303e, 0x3039, 0x303a, 0x303f, 0x3027,
+            0x3028, 0x3042, 0x3025, 0x3029, 0x302c, 0x302a, 0x302b, 0x303c, 0x303b, 0x302d, 0x302e,
+            0x302f, 0x3040, 0x3032, 0x3031, 0x3026, 0x3033, 0x3034, 0x3037, 0x3036, 0x3035, 0x3339};
+        event(0x101u);
+        for (EGLint key : keys) {
+            EGLint value = 0;
+            if (!eglGetConfigAttrib(d, config, key, &value)) {
+                event(0xffffffffu);
+                return;
+            }
+            put(key);
+            put(value);
+        }
+    }
+    if (commands())
+        configured = true;
+    if (computeSetup) {
+        event(0x104u, width, height, version);
+        return;
+    }
+    GLint rw = width, rh = height;
+    bool texture = false;
+    bool attached = (read || (!commands() && std::getenv("MTK_GLES_RECTS"))) &&
+                    readAttachmentSize(rw, rh, texture);
+    if (rw < 1 || rh < 1 || rw > 4096 || rh > 4096 ||
+        (read && (x < 0 || y < 0 || w < 1 || h < 1 || w > rw - x || h > rh - y))) {
+        event(0xffffffffu);
+        return;
+    }
+    PixelPack pack{};
+    if (read && (!pixels || !clientPack(w, h, 4, pack) || uintptr_t(pixels) > UINTPTR_MAX - pack.span)) {
+        event(0xffffffffu);
+        return;
+    }
+    if (bgra) {
+        event(0x108u, width, height, version, x, y, w, h, rw, rh);
+        width = w;
+        height = h;
+    } else if (attached) {
+        if (read) event(0x107u, width, height, version, x, y, w, h, rw, rh);
+        width = read ? w : rw;
+        height = read ? h : rh;
+    } else if (read && (w != width || h != height)) {
+        event(0x106u, width, height, version, x, y, w, h);
+        width = w;
+        height = h;
+    } else {
+        event(0x100u, width, height, version, int(read));
+    }
+    // PowerVR can omit glReadPixels during playback. For a swap observation
+    // only, let the verifier request the original client channel layout.
+    bool swapBGRA = !read && !commands() && std::getenv("MTK_GLES_SWAP_BGRA");
+    GLenum format = (bgra || swapBGRA) ? bgraExt : GL_RGBA;
+    // Distinguish a real read from a whole attachment observed at swap.
+    // rw/rh retain the source dimensions even for a subrectangle.
+    static FILE *surfaces = openOutput("MTK_GLES_SURFACES");
+    if (surfaces && (std::fprintf(surfaces, "%d %d %d %u\n", int(read), rw, rh, format) < 0 ||
+                     std::fflush(surfaces)))
+        std::abort();
+    static FILE *formats = openOutput("MTK_GLES_FORMATS");
+    if (formats && (std::fprintf(formats, "%x%s\n", format, texture ? " texture2d" : "") < 0 ||
+                    std::fflush(formats)))
+        std::abort();
+    recordRect(x, y, width, height);
+    if (commands() && std::fflush(commands()))
+        std::abort();
+    FILE *rgba = liveOutput();
+    if (rgba) {
+        if (!read && !clientPack(width, height, 4, pack)) {
+            event(0xffffffffu);
+            return;
+        }
+        // A real read already populated the client buffer. Only swap
+        // observations need a fresh allocation and an extra GL call.
+        const auto *src = static_cast<const unsigned char *>(pixels);
+        std::vector<unsigned char> data;
+        if (!read) {
+            data.resize(pack.span);
+            gl<decltype(&glReadPixels)>("glReadPixels")(x, y, width, height, format,
+                                                        GL_UNSIGNED_BYTE, data.data());
+            src = data.data();
+        }
+        for (int row = 0; row < height; ++row)
+            if (std::fwrite(src + pack.start + pack.stride * row, 1, pack.row, rgba) != pack.row)
+                std::abort();
+        if (std::fflush(rgba))
+            std::abort();
+    }
+    dirty = false;
+    justRead = read;
+}
+} // namespace
+
+#define FORWARD(type, name, decl, args)                                                            \
+    extern "C" type EGLAPIENTRY name decl {                                                        \
+        static auto fn = host<decltype(&name)>(#name);                                             \
+        return fn args;                                                                            \
+    }
+#include "gles_egl.inc"
+#undef FORWARD
+
+// On Mesa surfaceless the PowerVR player picks RGB10_A2 by default.
+// Optional test mode exposes only RGBA8 configs during playback.
+static EGLBoolean enumerate(EGLDisplay d, const EGLint *attrs, EGLConfig *configs, EGLint capacity,
+                            EGLint *count, bool choose) {
+    auto query = [&](EGLConfig *out, EGLint n, EGLint *found) {
+        if (choose)
+            return host<decltype(&eglChooseConfig)>("eglChooseConfig")(d, attrs, out, n, found);
+        return host<decltype(&eglGetConfigs)>("eglGetConfigs")(d, out, n, found);
+    };
+    if (!std::getenv("MTK_GLES_RGBA8") || !count || capacity < 0)
+        return query(configs, capacity, count);
+    EGLint n = 0;
+    if (!query(nullptr, 0, &n))
+        return EGL_FALSE;
+    std::vector<EGLConfig> list(n);
+    if (!query(list.data(), n, &n))
+        return EGL_FALSE;
+    *count = 0;
+    for (EGLint i = 0; i < n; ++i) {
+        if (configs && *count == capacity)
+            break;
+        bool valid = true;
+        for (EGLint key : {EGL_RED_SIZE, EGL_GREEN_SIZE, EGL_BLUE_SIZE, EGL_ALPHA_SIZE}) {
+            EGLint value = 0;
+            if (!eglGetConfigAttrib(d, list[i], key, &value) || value != 8)
+                valid = false;
+        }
+        if (valid && std::getenv("MTK_GLES_D24S8")) {
+            EGLint depth = 0, stencil = 0;
+            valid = eglGetConfigAttrib(d, list[i], EGL_DEPTH_SIZE, &depth) && depth == 24 &&
+                    eglGetConfigAttrib(d, list[i], EGL_STENCIL_SIZE, &stencil) && stencil == 8;
+        }
+        if (valid) {
+            if (configs)
+                configs[*count] = list[i];
+            ++*count;
+        }
+    }
+    return EGL_TRUE;
+}
+extern "C" EGLBoolean EGLAPIENTRY eglChooseConfig(EGLDisplay d, const EGLint *attrs,
+                                                  EGLConfig *configs, EGLint capacity,
+                                                  EGLint *count) {
+    return enumerate(d, attrs, configs, capacity, count, true);
+}
+extern "C" EGLBoolean EGLAPIENTRY eglGetConfigs(EGLDisplay d, EGLConfig *configs, EGLint capacity,
+                                                EGLint *count) {
+    return enumerate(d, nullptr, configs, capacity, count, false);
+}
+
+// The private log uses length-prefixed GLES packets (0x102). Their
+// payloads contain only input instructions, object names and host writes.
+namespace {
+constexpr uint64_t token = 0x10000;
+constexpr uint64_t noErrors = 0;
+constexpr size_t maxBuffer = 64u << 20;
+struct Packet {
+    std::vector<unsigned char> bytes;
+    template <class T> void append(T value) {
+        static_assert(sizeof value == 4 || sizeof value == 8);
+        size_t offset = bytes.size();
+        bytes.resize(offset + sizeof value);
+        std::memcpy(bytes.data() + offset, &value, sizeof value);
+    }
+    template <class... Args> Packet(uint32_t code, Args... args) {
+        append(0x02000000u | code);
+        fields(args...);
+    }
+    template <class... Args> void fields(Args... args) { (append(args), ...); }
+    void blob(const void *ptr, size_t count, size_t unit = 1) {
+        append(uint64_t(count));
+        const size_t start = bytes.size(), length = count * unit;
+        bytes.resize(start + ((length + 3) & ~size_t(3)));
+        if (length)
+            std::memcpy(bytes.data() + start, ptr, length);
+    }
+    ~Packet() {
+        if (!commands())
+            return;
+        event(0x102u, uint32_t(bytes.size()));
+        if (std::fwrite(bytes.data(), 1, bytes.size(), commands()) != bytes.size())
+            std::abort();
+    }
+};
+template <class... Args> void recordGL(unsigned id, Args... args) {
+    if (commands())
+        Packet(id, args..., noErrors);
+}
+template <class T> void clearValues(uint32_t code, GLenum buffer, GLint drawbuffer, const T *value) {
+    dirty = true;
+    if (!commands())
+        return;
+    // A color attachment takes four components. Depth (fv) and stencil (iv)
+    // take just one, so never read a four-component vector for either.
+    const bool scalar = (code == 0x97 && buffer == GL_DEPTH) ||
+                        (code == 0x98 && buffer == GL_STENCIL);
+    if (!value || drawbuffer < 0 || (buffer != GL_COLOR && !(scalar && drawbuffer == 0))) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(code, buffer, drawbuffer, token);
+    packet.blob(value, scalar ? 1 : 4, sizeof(T));
+    packet.append(noErrors);
+}
+void names(uint32_t code, GLsizei n, const GLuint *ids, bool create) {
+    if (!commands() || !n)
+        return;
+    if (n < 0 || n > 4096 || !ids) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(code, n, token);
+    if (create)
+        packet.append(noErrors);
+    packet.blob(ids, n, sizeof(GLuint));
+    if (!create)
+        packet.append(noErrors);
+}
+void resultBytes(const void *ptr, size_t size) {
+    event(0x103u, uint32_t(size));
+    if (FILE *file = liveOutput()) {
+        if (std::fwrite(ptr, 1, size, file) != size || std::fflush(file))
+            std::abort();
+    }
+}
+void observeFeedback(GLintptr offset, GLsizeiptr length, const void *ptr) {
+    // The comparison stream is separate from the command archive and image
+    // readbacks. Only successful application read maps expose feedback bytes.
+    static FILE *file = openOutput("MTK_GLES_TF");
+    if (!file)
+        return;
+    const uint64_t range[] = {uint64_t(offset), uint64_t(length)};
+    if (std::fwrite(range, sizeof(range), 1, file) != 1 ||
+        std::fwrite(ptr, 1, size_t(length), file) != size_t(length) || std::fflush(file))
+        std::abort();
+}
+// Only the buffer-state probes opt in. Other workloads keep their ordinary
+// map observers and do not turn feedback reads into additional results.
+bool stateMap(GLenum target) {
+    static const bool enabled = [] {
+        const char *value = std::getenv("MTK_GLES_STATE_MAPS");
+        return value && !std::strcmp(value, "1");
+    }();
+    return enabled && (target == GL_ARRAY_BUFFER || target == GL_COPY_READ_BUFFER ||
+                       target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_UNIFORM_BUFFER);
+}
+bool bufferTarget(GLenum target) {
+    return stateMap(target) || target == GL_SHADER_STORAGE_BUFFER || target == GL_UNIFORM_BUFFER ||
+           target == GL_ATOMIC_COUNTER_BUFFER || target == GL_DISPATCH_INDIRECT_BUFFER ||
+           target == GL_PIXEL_PACK_BUFFER || target == GL_PIXEL_UNPACK_BUFFER || target == GL_ARRAY_BUFFER ||
+           target == GL_ELEMENT_ARRAY_BUFFER || target == GL_DRAW_INDIRECT_BUFFER ||
+           target == GL_TRANSFORM_FEEDBACK_BUFFER;
+}
+struct Mapping {
+    GLenum target;
+    void *address;
+    size_t length;
+    GLbitfield access;
+};
+Mapping mapped{};
+bool compute = false;
+bool graphics = false;
+bool textureBound = false;
+bool pboBound = false;
+bool framebufferBound = false;
+GLint activeTexture = GL_TEXTURE0;
+void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *dst) {
+    if (fmt == bgraExt && type == GL_UNSIGNED_BYTE && !pboBound && dst) {
+        shot(true, w, h, false, x, y, dst, true);
+        return;
+    }
+    const bool normalized = fmt == GL_RGBA && type == GL_UNSIGNED_BYTE;
+    if (normalized && !pboBound) {
+        shot(true, w, h, false, x, y, dst);
+        return;
+    }
+    const bool typed = (fmt == GL_RGBA && type == GL_FLOAT) ||
+                       (fmt == GL_RGBA_INTEGER && (type == GL_INT || type == GL_UNSIGNED_INT));
+    const int limit = normalized ? 4096 : 1024;
+    if ((!typed && !normalized) || x < 0 || y < 0 || w < 1 || h < 1 || w > limit || h > limit) {
+        event(0xffffffffu);
+        return;
+    }
+    auto get = gl<decltype(&glGetIntegerv)>("glGetIntegerv");
+    GLint pack = 0;
+    get(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+    if ((pack != 0) != pboBound || (pboBound ? dst != nullptr : dst == nullptr)) {
+        event(0xffffffffu);
+        return;
+    }
+    if (pboBound) {
+        // The PBO verifier handles tightly packed images at offset zero only.
+        GLint alignment = 0;
+        get(GL_PACK_ALIGNMENT, &alignment);
+        if (normalized && alignment == 8 && (w & 1)) {
+            event(0xffffffffu);
+            return;
+        }
+        for (GLenum key : {GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS}) {
+            GLint value = 0;
+            get(key, &value);
+            if (value) {
+                event(0xffffffffu);
+                return;
+            }
+        }
+        // With a pack buffer, NULL means offset zero. Keep the transfer and
+        // map in the trace, and count only the subsequent client-memory read.
+        recordGL(92, x, y, w, h, fmt, type, uint64_t(0));
+        return;
+    }
+    PixelPack layout{};
+    if (!clientPack(w, h, 16, layout) || uintptr_t(dst) > UINTPTR_MAX - layout.span) {
+        event(0xffffffffu);
+        return;
+    }
+    // Register graphics metadata before the first typed read, without a
+    // synthetic swap that would convert the client's 32-bit channels to RGBA8.
+    static bool typedGraphics = false;
+    if (commands() && graphics && !compute && !typedGraphics) {
+        shot(false, 0, 0, true);
+        typedGraphics = true;
+    }
+    recordGL(92, x, y, w, h, fmt, type, token, uint64_t(0));
+    recordRect(x, y, w, h);
+    const auto *src = static_cast<const unsigned char *>(dst) + layout.start;
+    if (layout.row == layout.stride) {
+        resultBytes(src, layout.row * h);
+    } else {
+        std::vector<unsigned char> data(layout.row * h);
+        for (int row = 0; row < h; ++row)
+            std::memcpy(data.data() + layout.row * row, src + layout.stride * row, layout.row);
+        resultBytes(data.data(), data.size());
+    }
+}
+} // namespace
+
+extern "C" GLuint GL_APIENTRY glCreateProgram() {
+    GLuint id = gl<decltype(&glCreateProgram)>("glCreateProgram")();
+    if (commands())
+        Packet(25, noErrors, id);
+    return id;
+}
+extern "C" GLuint GL_APIENTRY glCreateShader(GLenum type) {
+    GLuint id = gl<decltype(&glCreateShader)>("glCreateShader")(type);
+    if (commands()) {
+        if (type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER)
+            graphics = true;
+        if (type != GL_COMPUTE_SHADER && type != GL_VERTEX_SHADER && type != GL_FRAGMENT_SHADER)
+            event(0x105u);
+        else
+            Packet(26, type, noErrors, id);
+    }
+    return id;
+}
+extern "C" void GL_APIENTRY glShaderSource(GLuint shader, GLsizei count, const GLchar *const *src,
+                                           const GLint *lengths) {
+    gl<decltype(&glShaderSource)>("glShaderSource")(shader, count, src, lengths);
+    if (!commands())
+        return;
+    if (count < 1 || count > 64 || !src) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(98, shader, count, token, uint64_t(count));
+    size_t total = 0;
+    for (int i = 0; i < count; i++) {
+        if (!src[i]) {
+            event(0xffffffffu);
+            return;
+        }
+        size_t n = lengths && lengths[i] >= 0 ? size_t(lengths[i]) : std::strlen(src[i]);
+        total += n;
+        if (total > (1u << 20)) {
+            event(0xffffffffu);
+            return;
+        }
+        packet.append(token);
+        packet.blob(src[i], n);
+    }
+    packet.append(lengths ? token : uint64_t(0));
+    if (lengths)
+        packet.blob(lengths, count, 4);
+    packet.append(noErrors);
+}
+extern "C" void GL_APIENTRY glCompileShader(GLuint shader) {
+    gl<decltype(&glCompileShader)>("glCompileShader")(shader);
+    if (!commands())
+        return;
+    GLint success = 0;
+    gl<decltype(&glGetShaderiv)>("glGetShaderiv")(shader, GL_COMPILE_STATUS, &success);
+    // A failed compile can be the expected result of a preprocessor test.
+    Packet packet(20, shader, noErrors, uint32_t(success));
+    if (success) {
+        packet.append(uint64_t(0));
+        return;
+    }
+    GLint capacity = 0;
+    gl<decltype(&glGetShaderiv)>("glGetShaderiv")(shader, GL_INFO_LOG_LENGTH, &capacity);
+    if (capacity < 0 || capacity > (1 << 20)) {
+        event(0xffffffffu);
+        return;
+    }
+    std::vector<GLchar> log(capacity);
+    GLsizei written = 0;
+    if (capacity)
+        gl<decltype(&glGetShaderInfoLog)>("glGetShaderInfoLog")(shader, capacity, &written,
+                                                                log.data());
+    if (written < 0 || written > capacity) {
+        event(0xffffffffu);
+        return;
+    }
+    packet.blob(log.data(), written);
+}
+namespace {
+// A player re-links captured source on its own driver. Reflect the live program
+// so it can look up recorded uniform locations and block indices by name.
+bool reflect(Packet &record, GLuint program) {
+    const auto programInfo = gl<decltype(&glGetProgramiv)>("glGetProgramiv");
+    const auto uniformInfo = gl<decltype(&glGetActiveUniform)>("glGetActiveUniform");
+    const auto uniformLocation = gl<decltype(&glGetUniformLocation)>("glGetUniformLocation");
+    const auto interfaceInfo = gl<decltype(&glGetProgramInterfaceiv)>("glGetProgramInterfaceiv");
+    const auto resource = gl<decltype(&glGetProgramResourceiv)>("glGetProgramResourceiv");
+    const auto resourceName = gl<decltype(&glGetProgramResourceName)>("glGetProgramResourceName");
+    GLchar name[4096];
+    GLint n = 0;
+    if (graphics) {
+        programInfo(program, GL_ACTIVE_ATTRIBUTES, &n);
+        if (n < 0 || n > 64)
+            return false;
+        if (n)
+            record.fields(0x44fu, uint64_t(n));
+        const auto attribute = gl<decltype(&glGetActiveAttrib)>("glGetActiveAttrib");
+        const auto location = gl<decltype(&glGetAttribLocation)>("glGetAttribLocation");
+        for (GLint i = 0; i < n; ++i) {
+            GLsizei length = 0;
+            GLint count = 0;
+            GLenum type = 0;
+            attribute(program, i, sizeof name, &length, &count, &type, name);
+            if (length <= 0 || length >= int(sizeof name) - 1 || count != 1)
+                return false;
+            record.blob(name, length);
+            record.fields(type, count, location(program, name));
+        }
+    }
+    programInfo(program, GL_ACTIVE_UNIFORMS, &n);
+    if (n < 0 || n > 256)
+        return false;
+    if (n)
+        record.fields(0x44eu, uint64_t(n));
+    for (GLint i = 0; i < n; ++i) {
+        GLsizei length = 0;
+        GLint count = 0;
+        GLenum kind = 0;
+        uniformInfo(program, i, sizeof name, &length, &count, &kind, name);
+        if (length <= 0 || length >= int(sizeof name) - 1 || count < 1 || count > 65536)
+            return false;
+        std::string base(name, length);
+        if (base.size() >= 3 && base.compare(base.size() - 3, 3, "[0]") == 0)
+            base.resize(base.size() - 3);
+        record.blob(base.data(), base.size());
+        record.fields(kind, uint64_t(count));
+        for (GLint j = 0; j < count; ++j) {
+            auto elem = count == 1 ? base : base + "[" + std::to_string(j) + "]";
+            record.append(uniformLocation(program, elem.c_str()));
+        }
+    }
+    // Program-interface queries are unavailable in GLES 2 and 3.0.
+    if (graphics) {
+        const auto *v =
+            reinterpret_cast<const char *>(gl<decltype(&glGetString)>("glGetString")(GL_VERSION));
+        if (v && (std::strstr(v, "OpenGL ES 2.") || std::strstr(v, "OpenGL ES 3.0"))) {
+            record.append(0u);
+            return true;
+        }
+    }
+    for (GLenum section : {GL_UNIFORM_BLOCK, GL_SHADER_STORAGE_BLOCK}) {
+        const bool storage = section == GL_SHADER_STORAGE_BLOCK;
+        interfaceInfo(program, section, GL_ACTIVE_RESOURCES, &n);
+        if (n < 0 || n > 256)
+            return false;
+        if (n)
+            record.fields(storage ? 0x451u : 0x450u, uint64_t(n));
+        for (GLint i = 0; i < n; ++i) {
+            GLsizei length = 0;
+            resourceName(program, section, i, sizeof name, &length, name);
+            if (length <= 0 || length >= int(sizeof name) - 1)
+                return false;
+            record.blob(name, length);
+            constexpr GLenum keys[] = {GL_BUFFER_BINDING, GL_BUFFER_DATA_SIZE,
+                                       GL_REFERENCED_BY_COMPUTE_SHADER, GL_NUM_ACTIVE_VARIABLES};
+            GLint values[4] = {};
+            resource(program, section, i, 4, keys, 4, nullptr, values);
+            GLint count = values[3];
+            if (count < 0 || count > 128)
+                return false;
+            record.fields(values[0], values[1], uint32_t(values[2] ? GL_COMPUTE_SHADER_BIT : 0),
+                          uint64_t(count));
+            constexpr GLenum fields = GL_ACTIVE_VARIABLES;
+            GLint ids[128] = {};
+            if (count)
+                resource(program, section, i, 1, &fields, count, nullptr, ids);
+            for (GLint j = 0; j < count; ++j) {
+                GLint index = ids[j];
+                record.append(index);
+                if (storage) {
+                    resourceName(program, GL_BUFFER_VARIABLE, index, sizeof name, &length, name);
+                    if (length <= 0 || length >= int(sizeof name) - 1)
+                        return false;
+                    record.blob(name, length);
+                }
+                constexpr GLenum props[] = {GL_TYPE,
+                                            GL_OFFSET,
+                                            GL_TOP_LEVEL_ARRAY_SIZE,
+                                            GL_TOP_LEVEL_ARRAY_STRIDE,
+                                            GL_ARRAY_SIZE,
+                                            GL_ARRAY_STRIDE,
+                                            GL_MATRIX_STRIDE,
+                                            GL_IS_ROW_MAJOR};
+                constexpr GLenum uboProps[] = {GL_OFFSET, GL_ARRAY_STRIDE, GL_MATRIX_STRIDE,
+                                               GL_IS_ROW_MAJOR};
+                GLint properties[8] = {};
+                const GLint size = storage ? 8 : 4;
+                resource(program, storage ? GL_BUFFER_VARIABLE : GL_UNIFORM, index, size,
+                         storage ? props : uboProps, size, nullptr, properties);
+                for (GLint k = 0; k < size; ++k)
+                    record.append(properties[k]);
+            }
+        }
+    }
+    record.append(0u);
+    return true;
+}
+} // namespace
+extern "C" void GL_APIENTRY glLinkProgram(GLuint program) {
+    gl<decltype(&glLinkProgram)>("glLinkProgram")(program);
+    if (!commands())
+        return;
+    GLint success = 0;
+    gl<decltype(&glGetProgramiv)>("glGetProgramiv")(program, GL_LINK_STATUS, &success);
+    Packet packet(89, program, noErrors, 2u, 0x44cu);
+    if (!success || !reflect(packet, program))
+        event(0xffffffffu);
+}
+extern "C" void GL_APIENTRY glBufferData(GLenum target, GLsizeiptr n, const void *data,
+                                         GLenum usage) {
+    gl<decltype(&glBufferData)>("glBufferData")(target, n, data, usage);
+    if (!commands())
+        return;
+    if (n == 0 && !data) return;
+    if ((!bufferTarget(target) && target != GL_COPY_READ_BUFFER && target != GL_COPY_WRITE_BUFFER) ||
+        n <= 0 || size_t(n) > maxBuffer) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(12, target, uint64_t(n), data ? token : uint64_t(0));
+    if (data)
+        packet.blob(data, n);
+    packet.fields(usage, noErrors);
+}
+extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length,
+                                              GLbitfield access) {
+    void *ptr = gl<decltype(&glMapBufferRange)>("glMapBufferRange")(target, offset, length, access);
+    if (ptr && target == GL_TRANSFORM_FEEDBACK_BUFFER && access == GL_MAP_READ_BIT &&
+        offset >= 0 && length > 0)
+        observeFeedback(offset, length, ptr);
+    if (!bufferTarget(target)) {
+        if (ptr)
+            event(0xffffffffu);
+        return ptr;
+    }
+    const bool probe = stateMap(target);
+    if (probe && ptr) {
+        GLint actual = -1;
+        gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
+            target, GL_BUFFER_ACCESS_FLAGS, &actual);
+        if (GLbitfield(actual) != access ||
+            (access == GL_MAP_READ_BIT && (offset || length != 16)))
+            std::abort();
+    }
+    const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
+                                      (probe ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
+                                      GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
+    bool writing = (access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess);
+    if (!ptr || offset < 0 || length <= 0 || size_t(length) > maxBuffer ||
+        (access != GL_MAP_READ_BIT && !writing) || mapped.address) {
+        event(0xffffffffu);
+        return ptr;
+    }
+    if (probe && access == GL_MAP_READ_BIT && commands()) {
+        static bool configuredMap = false;
+        if (!configuredMap) {
+            shot(false, 0, 0, true);
+            configuredMap = true;
+        }
+    }
+    mapped = {target, ptr, size_t(length), access};
+    if (commands())
+        Packet(0xcf, target, uint64_t(offset), uint64_t(length), access, noErrors, token,
+               uint64_t(0));
+    if (access == GL_MAP_READ_BIT &&
+        (probe || (!graphics && target != GL_PIXEL_PACK_BUFFER && target != GL_TRANSFORM_FEEDBACK_BUFFER)))
+        resultBytes(ptr, length);
+    return ptr;
+}
+extern "C" GLboolean GL_APIENTRY glUnmapBuffer(GLenum target) {
+    if (bufferTarget(target)) {
+        if (mapped.target != target || !mapped.address)
+            event(0xffffffffu);
+        else if (commands()) {
+            Packet packet(0x311, target);
+            // No bytes are committed by an explicit-flush map at unmap.
+            // A real flush is rejected separately until its ranges can be replayed.
+            bool write = (mapped.access & GL_MAP_WRITE_BIT) && !(mapped.access & GL_MAP_FLUSH_EXPLICIT_BIT);
+            packet.blob(mapped.address, write ? mapped.length : 0);
+            packet.fields(noErrors, 1u);
+        }
+        mapped = {};
+    }
+    GLboolean ok = gl<decltype(&glUnmapBuffer)>("glUnmapBuffer")(target);
+    if (!ok)
+        event(0xffffffffu);
+    return ok;
+}
+static void beginCompute() {
+    if (!compute && !graphics && commands())
+        shot(false, 0, 0, true);
+    compute = true;
+}
+extern "C" void GL_APIENTRY glDispatchComputeIndirect(GLintptr offset) {
+    beginCompute();
+    gl<decltype(&glDispatchComputeIndirect)>("glDispatchComputeIndirect")(offset);
+    recordGL(0xfd, uint64_t(offset));
+}
+extern "C" void GL_APIENTRY glDispatchCompute(GLuint x, GLuint y, GLuint z) {
+    beginCompute();
+    gl<decltype(&glDispatchCompute)>("glDispatchCompute")(x, y, z);
+    recordGL(0xfc, x, y, z);
+}
+// Only dereference client memory for formats with a known transfer size.
+// Include unpack alignment between rows, not after the last row.
+static size_t pixelBytes(GLsizei w, GLsizei h, GLenum fmt, GLenum type, GLsizei depth = 1) {
+    if (w < 1 || h < 1 || depth < 1 || w > 8192 || h > 8192 || depth > 2048)
+        return 0;
+    int channels = fmt == GL_RGBA || fmt == GL_RGBA_INTEGER ? 4 :
+                   fmt == GL_RGB ? 3 : fmt == GL_RG || fmt == GL_LUMINANCE_ALPHA ? 2 :
+                   fmt == GL_RED || fmt == GL_RED_INTEGER || fmt == GL_DEPTH_COMPONENT ||
+                   fmt == GL_ALPHA || fmt == GL_LUMINANCE ? 1 : 0;
+    int bytes = type == GL_UNSIGNED_BYTE ? 1 :
+                type == GL_HALF_FLOAT || type == GL_UNSIGNED_SHORT ? 2 :
+                type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : 0;
+    int bpp = bytes * channels;
+    if (type == GL_UNSIGNED_SHORT_5_6_5 && fmt == GL_RGB) bpp = 2;
+    if (fmt == GL_RGBA &&
+        (type == GL_UNSIGNED_SHORT_4_4_4_4 || type == GL_UNSIGNED_SHORT_5_5_5_1))
+        bpp = 2;
+    if (type == GL_UNSIGNED_INT_24_8 && fmt == GL_DEPTH_STENCIL) bpp = 4;
+    if (type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV && fmt == GL_DEPTH_STENCIL) bpp = 8;
+    if (!bpp) return 0;
+    GLint align = 0;
+    gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_UNPACK_ALIGNMENT, &align);
+    if (align != 1 && align != 2 && align != 4 && align != 8) return 0;
+    size_t row = w * bpp, stride = (row + align - 1) & ~size_t(align - 1);
+    // At default UNPACK_IMAGE_HEIGHT, the next layer starts on a row boundary.
+    size_t total = (size_t(h) * depth - 1) * stride + row;
+    return total <= maxBuffer ? total : 0;
+}
+extern "C" void GL_APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w,
+                                            GLsizei h, GLenum fmt, GLenum type, const void *data) {
+    gl<decltype(&glTexSubImage2D)>("glTexSubImage2D")(target, level, x, y, w, h, fmt, type, data);
+    if (!commands())
+        return;
+    GLint unpack = 0;
+    gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
+    if (unpack) {
+        Packet rec(0x6e, target, level, x, y, w, h, fmt, type, uint64_t(data));
+        if (data) rec.append(uint64_t(0));
+        rec.append(noErrors);
+        return;
+    }
+    const auto size = pixelBytes(w, h, fmt, type);
+    if (!size || !data) {
+        event(0xffffffffu);
+        return;
+    }
+    auto get = gl<decltype(&glGetIntegerv)>("glGetIntegerv");
+    for (GLenum key : {GL_PIXEL_UNPACK_BUFFER_BINDING, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS,
+                       GL_UNPACK_SKIP_PIXELS}) {
+        GLint value = 0;
+        get(key, &value);
+        if (value) {
+            event(0xffffffffu);
+            return;
+        }
+    }
+    Packet packet(0x6e, target, level, x, y, w, h, fmt, type, token);
+    packet.blob(data, size);
+    packet.append(noErrors);
+}
+
+// Vector and matrix payloads store the number of scalar elements, so a count
+// of six mat3x4 uniforms contributes 72 floats to the wire packet.
+static void uniformArray(uint32_t code, GLint location, GLsizei count, const void *data,
+                         unsigned components, int transpose = -1) {
+    if (!commands() || !count || location == -1)
+        return;
+    if (!data || count < 0 || unsigned(count) > 65536 / components || transpose > 0) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(code, location, count);
+    if (transpose >= 0)
+        packet.append(uint32_t(transpose));
+    packet.append(token);
+    packet.blob(data, size_t(components) * count, 4);
+    packet.append(noErrors);
+}
+#define GL_EVENT(name, decl, args, code)                                                           \
+    extern "C" void GL_APIENTRY name decl {                                                        \
+        static auto fn = gl<decltype(&name)>(#name);                                               \
+        fn args;                                                                                   \
+        code;                                                                                      \
+    }
+// A client-side array lives only until the draw returns. Query the actual VAO
+// to distinguish host pointers from offsets into GPU buffers. Draw packets
+// include only enabled host data, with indices reconstructed for indexed draws.
+namespace {
+GLint state(GLenum key) {
+    GLint value = 0;
+    gl<decltype(&glGetIntegerv)>("glGetIntegerv")(key, &value);
+    return value;
+}
+// Immutable textures define the whole mip chain in one call, without any
+// glTexImage2D calls. Keep the shared object so pre-existing FBO attachments
+// observe its storage as well. Query the bound object without rebinding it.
+bool trackStorage2D(GLsizei levels, GLsizei w, GLsizei h) {
+    const GLuint id = state(GL_TEXTURE_BINDING_2D);
+    if (!id || levels < 1 || levels > 15 || w < 1 || h < 1 || w > 8192 || h > 8192 ||
+        (w >> (levels - 1) == 0 && h >> (levels - 1) == 0))
+        return false;
+    const auto *version = reinterpret_cast<const char *>(
+        gl<decltype(&glGetString)>("glGetString")(GL_VERSION));
+    if (version && std::strstr(version, "OpenGL ES 3.")) {
+        GLint allocated = 0;
+        gl<decltype(&glGetTexParameteriv)>("glGetTexParameteriv")(
+            GL_TEXTURE_2D, GL_TEXTURE_IMMUTABLE_LEVELS, &allocated);
+        if (allocated != levels)
+            return false;
+    }
+    // GLES 3.1 added individual mip queries. Earlier versions define each
+    // following dimension by integer division, clamped to one texel.
+    Levels2D sizes;
+    for (GLint level = 0; level < levels; ++level) {
+        if (version && (std::strstr(version, "OpenGL ES 3.1") ||
+                        std::strstr(version, "OpenGL ES 3.2"))) {
+            auto query = gl<decltype(&glGetTexLevelParameteriv)>("glGetTexLevelParameteriv");
+            GLint width = 0, height = 0;
+            query(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &width);
+            query(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &height);
+            if (width != w || height != h)
+                return false;
+        }
+        sizes[level] = {w, h};
+        if (w > 1) w /= 2;
+        if (h > 1) h /= 2;
+    }
+    texture2D(id)->swap(sizes);
+    return true;
+}
+struct IndexRange {
+    GLuint start, end;
+};
+// A draw can reference more than 65536 elements even with 16-bit indices.
+// Bound the element count separately from the byte span of each client array.
+constexpr GLsizei maxDrawCount = 1000000;
+bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *indices = nullptr,
+                   unsigned indexSize = 1, bool buffered = false,
+                   const IndexRange *range = nullptr, int instances = -1) {
+    auto get = gl<decltype(&glGetVertexAttribiv)>("glGetVertexAttribiv");
+    auto pointer = gl<decltype(&glGetVertexAttribPointerv)>("glGetVertexAttribPointerv");
+    int limit = state(GL_MAX_VERTEX_ATTRIBS);
+    if (limit < 1 || limit > 64)
+        return false;
+    std::vector<GLuint> clients;
+    for (GLint i = 0; i < limit; ++i) {
+        GLint enabled = 0, buffer = 0;
+        get(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled);
+        if (!enabled)
+            continue;
+        get(i, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &buffer);
+        if (!buffer)
+            clients.push_back(i);
+    }
+    packet.append(uint64_t(clients.size()));
+    if (clients.empty())
+        return true;
+    if (first < 0 || count < 1 || count > maxDrawCount ||
+        (indexSize != 1 && indexSize != 2 && indexSize != 4))
+        return false;
+    // With an element buffer and client vertex arrays, indices is an offset.
+    // Fetch the real index span after the draw before walking host addresses.
+    std::vector<GLubyte> indexCopy;
+    if (buffered) {
+        const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+        if (!version || !std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3."))
+            return false;
+        indexCopy.resize(size_t(count) * indexSize);
+        auto map = gl<decltype(&glMapBufferRange)>("glMapBufferRange");
+        void *ptr = map(GL_ELEMENT_ARRAY_BUFFER, GLintptr(indices), indexCopy.size(), GL_MAP_READ_BIT);
+        if (!ptr)
+            return false;
+        std::memcpy(indexCopy.data(), ptr, indexCopy.size());
+        if (!gl<decltype(&glUnmapBuffer)>("glUnmapBuffer")(GL_ELEMENT_ARRAY_BUFFER))
+            return false;
+        indices = indexCopy.data();
+    }
+    bool restart = false;
+    if (indices) {
+        const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+        if (version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3."))
+            restart = gl<decltype(&glIsEnabled)>("glIsEnabled")(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+    }
+    const uint32_t restartIndex = UINT32_MAX >> (8 * (4 - indexSize));
+    constexpr size_t maxSpan = 16u << 20;
+    for (GLuint i : clients) {
+        GLint components = 0, kind = 0, stride = 0;
+        get(i, GL_VERTEX_ATTRIB_ARRAY_SIZE, &components);
+        get(i, GL_VERTEX_ATTRIB_ARRAY_TYPE, &kind);
+        get(i, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &stride);
+        void *base = nullptr;
+        pointer(i, GL_VERTEX_ATTRIB_ARRAY_POINTER, &base);
+        const unsigned unit = kind == GL_BYTE || kind == GL_UNSIGNED_BYTE ? 1 :
+                              kind == GL_SHORT || kind == GL_UNSIGNED_SHORT || kind == GL_HALF_FLOAT ? 2 :
+                              kind == GL_FLOAT || kind == GL_FIXED || kind == GL_INT ||
+                              kind == GL_UNSIGNED_INT ? 4 : 0;
+        if (!base || components < 1 || components > 4 || !unit || stride < 0 || stride > 4096)
+            return false;
+        const size_t width = components * unit;
+        const size_t step = stride ? size_t(stride) : width;
+        GLint divisor = 0;
+        if (instances > 0)
+            get(i, GL_VERTEX_ATTRIB_ARRAY_DIVISOR, &divisor);
+        if (divisor < 0)
+            return false;
+        const size_t begin = range ? range->start : 0;
+        const size_t origin = divisor ? 0 : size_t(first);
+        // Client attributes are tightly packed on the wire. Both the skip
+        // and the stored extent use element width, not the application stride.
+        packet.fields(i, uint64_t(origin + begin) * width);
+        std::vector<GLubyte> vertices;
+        if (range) {
+            // PowerVR sizes client arrays by the declared index range. Fill
+            // holes with zeros and only fetch vertices actually referenced.
+            if (range->end >= maxSpan / width)
+                return false;
+            vertices.resize((size_t(range->end) - begin + 1) * width);
+        }
+        const int used = divisor ? (instances - 1) / divisor + 1 : count;
+        for (int k = 0; k < used; ++k) {
+            uint32_t key = k;
+            if (indices && !divisor) {
+                key = 0;
+                std::memcpy(&key, indices + size_t(k) * indexSize, indexSize);
+                if (restart && key == restartIndex)
+                    continue;
+            }
+            if ((range && (key < range->start || key > range->end)) ||
+                origin + key > (maxSpan - width) / step || key >= maxSpan / width)
+                return false;
+            const size_t offset = (origin + key) * step;
+            if (uintptr_t(base) > UINTPTR_MAX - offset - width)
+                return false;
+            const size_t end = (size_t(key) - begin + 1) * width;
+            if (end > vertices.size())
+                vertices.resize(end);
+            std::memcpy(vertices.data() + end - width,
+                        static_cast<const GLubyte *>(base) + offset, width);
+        }
+        packet.blob(vertices.data(), vertices.size());
+    }
+    return true;
+}
+void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
+    dirty = true;
+    if (!commands())
+        return;
+    // Preserve zero-work calls so that draw indices stay stable for trimming.
+    if (!count || !instances) {
+        Packet packet(instances < 0 ? 40 : 0xa4, mode, first, count);
+        if (instances >= 0) packet.append(instances);
+        packet.fields(uint64_t(0), noErrors);
+        return;
+    }
+    if (!graphics || mode > GL_TRIANGLE_FAN || first < 0 || first > maxDrawCount || count < 1 ||
+        count > maxDrawCount - first) {
+        event(0x105u);
+        return;
+    }
+    Packet packet(instances < 0 ? 40 : 0xa4, mode, first, count);
+    if (instances >= 0) packet.append(instances);
+    if (!appendClients(packet, first, count, nullptr, 1, false, nullptr, instances))
+        event(0x105u);
+    packet.append(noErrors);
+}
+void drawElements(GLenum mode, GLsizei count, GLenum type, const void *p, bool useBase = false,
+                  GLint base = 0, int instances = -1, const IndexRange *range = nullptr) {
+    dirty = true;
+    if (!commands())
+        return;
+    bool buffer = state(GL_ELEMENT_ARRAY_BUFFER_BINDING) != 0;
+    const bool empty = !count || !instances;
+    if (!graphics || mode > GL_TRIANGLE_FAN || count < 0 || count > maxDrawCount ||
+        (range && range->start > range->end) ||
+        (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT) ||
+        (!empty && !buffer && (useBase || !p))) {
+        event(0x105u);
+        return;
+    }
+    const unsigned unit = type == GL_UNSIGNED_BYTE ? 1 : type == GL_UNSIGNED_SHORT ? 2 : 4;
+    const size_t bytes = size_t(count) * unit;
+    if (!empty && buffer) {
+        GLint size = 0;
+        gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(GL_ELEMENT_ARRAY_BUFFER,
+                                                                        GL_BUFFER_SIZE, &size);
+        if (size < 0 || uint64_t(p) > unsigned(size) || bytes > unsigned(size) - uint64_t(p)) {
+            event(0x105u);
+            return;
+        }
+    } else if (!empty && uintptr_t(p) > UINTPTR_MAX - bytes) {
+        event(0x105u);
+        return;
+    }
+    Packet packet(range ? 0xa7 : useBase ? 0x309 : instances < 0 ? 41 : 0xa6, mode);
+    if (range)
+        packet.fields(range->start, range->end);
+    const uint64_t address = buffer ? uint64_t(p) : p ? token : 0;
+    packet.fields(count, type, address);
+    if (address)
+        packet.blob(p, buffer || empty ? 0 : bytes);
+    if (useBase)
+        packet.append(base);
+    if (instances >= 0) packet.append(instances);
+    // Retain empty calls for draw numbering without touching application data.
+    if (empty)
+        packet.append(uint64_t(0));
+    else if (!appendClients(packet, 0, useBase ? 0 : count,
+                            static_cast<const GLubyte *>(p), unit, buffer, range, instances))
+        event(0x105u);
+    packet.append(noErrors);
+}
+void drawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type,
+                       const void *indices) {
+    const IndexRange range{start, end};
+    drawElements(mode, count, type, indices, false, 0, -1, &range);
+}
+void attribPointer(GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride,
+                   const void *data, bool integer = false) {
+    if (!commands())
+        return;
+    bool buffer = state(GL_ARRAY_BUFFER_BINDING) != 0;
+    if (!data && !buffer)
+        return;
+    const bool integral = type == GL_BYTE || type == GL_UNSIGNED_BYTE ||
+                          type == GL_SHORT || type == GL_UNSIGNED_SHORT ||
+                          type == GL_INT || type == GL_UNSIGNED_INT;
+    if (size < 1 || size > 4 || stride < 0 || stride > 4096 || i >= 32 ||
+        (!integral && (integer || (type != GL_FLOAT && type != GL_FIXED && type != GL_HALF_FLOAT)))) {
+        event(0x105u);
+        return;
+    }
+    if (integer)
+        recordGL(0xf4, i, size, type, stride, buffer ? uint64_t(data) : token);
+    else
+        recordGL(0x8c, i, size, type, uint32_t(norm), stride, buffer ? uint64_t(data) : token);
+}
+void drawIndirect(GLenum mode, GLenum type, const void *offset) {
+    dirty = true;
+    if (!commands())
+        return;
+    if (!graphics || mode > GL_TRIANGLE_FAN || uint64_t(offset) % 4 ||
+        !state(GL_DRAW_INDIRECT_BUFFER_BINDING) ||
+        (type &&
+         (!state(GL_ELEMENT_ARRAY_BUFFER_BINDING) ||
+          (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT)))) {
+        event(0x105u);
+        return;
+    }
+    GLint size = 0;
+    gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(GL_DRAW_INDIRECT_BUFFER,
+                                                                    GL_BUFFER_SIZE, &size);
+    if (size < 0 || uint64_t(offset) > unsigned(size) ||
+        uint64_t(offset) + (type ? 20 : 16) > unsigned(size)) {
+        event(0x105u);
+        return;
+    }
+    if (type)
+        recordGL(0xff, mode, type, uint64_t(offset));
+    else
+        recordGL(0xfe, mode, uint64_t(offset));
+}
+bool cap(GLenum x) {
+    return x == GL_SCISSOR_TEST || x == GL_DITHER || x == GL_DEPTH_TEST || x == GL_STENCIL_TEST ||
+           x == GL_RASTERIZER_DISCARD || x == GL_PRIMITIVE_RESTART_FIXED_INDEX ||
+           x == GL_BLEND || x == GL_CULL_FACE || x == GL_POLYGON_OFFSET_FILL ||
+           x == GL_SAMPLE_COVERAGE || x == GL_SAMPLE_ALPHA_TO_COVERAGE;
+}
+} // namespace
+
+GL_EVENT(glDrawArrays, (GLenum mode, GLint first, GLsizei n), (mode, first, n),
+         drawArrays(mode, first, n))
+GL_EVENT(glDrawElements, (GLenum mode, GLsizei n, GLenum type, const void *p), (mode, n, type, p),
+         drawElements(mode, n, type, p))
+GL_EVENT(glDrawArraysIndirect, (GLenum mode, const void *p), (mode, p), drawIndirect(mode, 0, p))
+GL_EVENT(glDrawElementsIndirect, (GLenum mode, GLenum type, const void *p), (mode, type, p),
+         drawIndirect(mode, type, p))
+#define BASE_VERTEX(name)                                                                          \
+    GL_EVENT(name, (GLenum m, GLsizei n, GLenum t, const void *p, GLint b), (m, n, t, p, b),       \
+             drawElements(m, n, t, p, true, b))
+BASE_VERTEX(glDrawElementsBaseVertex)
+BASE_VERTEX(glDrawElementsBaseVertexOES)
+BASE_VERTEX(glDrawElementsBaseVertexEXT)
+#undef BASE_VERTEX
+GL_EVENT(glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei n, GLsizei count),
+         (mode, first, n, count), drawArrays(mode, first, n, count))
+GL_EVENT(glDrawElementsInstanced,
+         (GLenum mode, GLsizei n, GLenum type, const void *p, GLsizei count),
+         (mode, n, type, p, count), if (count < 0) event(0x105u);
+         else drawElements(mode, n, type, p, false, 0, count))
+GL_EVENT(glDrawRangeElements,
+         (GLenum mode, GLuint start, GLuint end, GLsizei n, GLenum type, const void *p),
+         (mode, start, end, n, type, p), drawRangeElements(mode, start, end, n, type, p))
+GL_EVENT(glBufferSubData, (GLenum t, GLintptr start, GLsizeiptr size, const void *p),
+         (t, start, size, p), if (commands() && size) {
+             if (!p || start < 0 || size < 0 || size_t(size) > maxBuffer)
+                 event(0xffffffffu);
+             else {
+                 Packet record(13, t, uint64_t(start), uint64_t(size), token);
+                 record.blob(p, size);
+                 record.append(noErrors);
+             }
+         })
+GL_EVENT(
+    glBindAttribLocation, (GLuint program, GLuint index, const GLchar *attribute),
+    (program, index, attribute), if (commands()) {
+        auto length = attribute ? std::strlen(attribute) : 0;
+        if (!length || length > 4096)
+            event(0x105u);
+        else {
+            Packet packet(2, program, index, token);
+            packet.blob(attribute, length);
+            packet.append(noErrors);
+        }
+    })
+GL_EVENT(glEnableVertexAttribArray, (GLuint i), (i), recordGL(43, i))
+GL_EVENT(glDisableVertexAttribArray, (GLuint i), (i), recordGL(39, i))
+GL_EVENT(glVertexAttribPointer,
+         (GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride, const void *p),
+         (i, size, type, norm, stride, p), attribPointer(i, size, type, norm, stride, p))
+GL_EVENT(glVertexAttribIPointer,
+         (GLuint i, GLint size, GLenum type, GLsizei stride, const void *p),
+         (i, size, type, stride, p), attribPointer(i, size, type, GL_FALSE, stride, p, true))
+static bool integerAttributeIndex(GLuint index) {
+    if (!commands())
+        return false;
+    if (index >= 32 || GLint(index) >= state(GL_MAX_VERTEX_ATTRIBS)) {
+        event(0x105u);
+        return false;
+    }
+    return true;
+}
+template <class T> static void integerAttributeVector(uint32_t code, GLuint index, const T *v) {
+    if (!integerAttributeIndex(index))
+        return;
+    if (!v) {
+        event(0x105u);
+        return;
+    }
+    // PVRCarbon 0.17 misplays its own counted I4iv/I4uiv arrays. The
+    // corresponding scalar setter preserves all four 32-bit components.
+    recordGL(code, index, v[0], v[1], v[2], v[3]);
+}
+GL_EVENT(glVertexAttribI4i, (GLuint i, GLint x, GLint y, GLint z, GLint w), (i, x, y, z, w),
+         if (integerAttributeIndex(i)) recordGL(0xf0, i, x, y, z, w))
+GL_EVENT(glVertexAttribI4ui, (GLuint i, GLuint x, GLuint y, GLuint z, GLuint w), (i, x, y, z, w),
+         if (integerAttributeIndex(i)) recordGL(0xf2, i, x, y, z, w))
+GL_EVENT(glVertexAttribI4iv, (GLuint i, const GLint *v), (i, v), integerAttributeVector(0xf0, i, v))
+GL_EVENT(glVertexAttribI4uiv, (GLuint i, const GLuint *v), (i, v), integerAttributeVector(0xf2, i, v))
+GL_EVENT(glVertexAttrib1f, (GLuint i, GLfloat a), (i, a), recordGL(0x84, i, a))
+GL_EVENT(glVertexAttrib2f, (GLuint i, GLfloat a, GLfloat b), (i, a, b), recordGL(0x86, i, a, b))
+GL_EVENT(glVertexAttrib3f, (GLuint i, GLfloat a, GLfloat b, GLfloat c), (i, a, b, c),
+         recordGL(0x88, i, a, b, c))
+GL_EVENT(glVertexAttrib4f, (GLuint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d), (i, a, b, c, d),
+         recordGL(0x8a, i, a, b, c, d))
+// Unlike a variable-size uniform, each attribute vector has a fixed
+// number of inline float words immediately following its pointer token.
+static void recordAttribute(GLuint index, unsigned count, const GLfloat *values) {
+    if (!commands()) return;
+    if (!values) {
+        event(0x105u);
+        return;
+    }
+    Packet packet(0x83u + 2 * count, index, token);
+    for (unsigned j = 0; j < count; ++j)
+        packet.append(values[j]);
+    packet.append(noErrors);
+}
+GL_EVENT(glVertexAttrib1fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 1, v))
+GL_EVENT(glVertexAttrib2fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 2, v))
+GL_EVENT(glVertexAttrib3fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 3, v))
+GL_EVENT(glVertexAttrib4fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 4, v))
+GL_EVENT(glVertexAttribDivisor, (GLuint i, GLuint divisor), (i, divisor),
+         recordGL(0xef, i, divisor))
+GL_EVENT(glUniform1f, (GLint i, GLfloat x), (i, x), recordGL(0x6f, i, x))
+GL_EVENT(glUniform1i, (GLint i, GLint x), (i, x), recordGL(0x71, i, x))
+GL_EVENT(glUniform4f, (GLint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d), (i, a, b, c, d),
+         recordGL(0x7b, i, a, b, c, d))
+GL_EVENT(glClearDepthf, (GLfloat value), (value), recordGL(17, value))
+GL_EVENT(glClearStencil, (GLint value), (value), recordGL(18, value))
+GL_EVENT(glDepthFunc, (GLenum x), (x), recordGL(34, x))
+GL_EVENT(glDepthMask, (GLboolean x), (x), recordGL(35, uint32_t(x)))
+GL_EVENT(glDepthRangef, (GLfloat a, GLfloat b), (a, b), recordGL(36, a, b))
+GL_EVENT(glSampleCoverage, (GLfloat value, GLboolean invert), (value, invert),
+         recordGL(0x5f, value, uint32_t(invert)))
+GL_EVENT(glStencilMask, (GLuint mask), (mask), recordGL(101, mask))
+GL_EVENT(glStencilFunc, (GLenum func, GLint ref, GLuint mask), (func, ref, mask),
+         recordGL(99, func, ref, mask))
+GL_EVENT(glStencilOp, (GLenum a, GLenum b, GLenum c), (a, b, c), recordGL(103, a, b, c))
+#define VERTEX_ARRAY(suffix)                                                                       \
+    GL_EVENT(glGenVertexArrays##suffix, (GLsizei n, GLuint * ids), (n, ids),                       \
+             names(0x329, n, ids, true))                                                           \
+    GL_EVENT(glBindVertexArray##suffix, (GLuint id), (id), recordGL(0x327, id))                    \
+    GL_EVENT(glDeleteVertexArrays##suffix, (GLsizei n, const GLuint *ids), (n, ids),               \
+             names(0x328, n, ids, false))
+VERTEX_ARRAY()
+VERTEX_ARRAY(OES)
+#undef VERTEX_ARRAY
+
+// Only bound, known pixel formats can be dereferenced. Pixel-unpack
+// buffers carry offsets, not host addresses, so reject that path explicitly.
+extern "C" void GL_APIENTRY glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w,
+                                         GLsizei h, GLint border, GLenum fmt, GLenum type,
+                                         const void *data) {
+    gl<decltype(&glTexImage2D)>("glTexImage2D")(target, level, internal, w, h, border, fmt, type,
+                                                data);
+    if (target == GL_TEXTURE_2D) {
+        GLuint id = state(GL_TEXTURE_BINDING_2D);
+        if (id) (*texture2D(id))[level] = {w, h};
+    }
+    if (!commands() || (!w && !h && !data))
+        return;
+    if (state(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
+        Packet rec(0x69, target, level, internal, w, h, border, fmt, type, uint64_t(data));
+        if (data) rec.append(uint64_t(0));
+        rec.append(noErrors);
+        return;
+    }
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || border ||
+        (data && (!pixelBytes(w, h, fmt, type) || state(GL_UNPACK_ROW_LENGTH) ||
+                  state(GL_UNPACK_SKIP_ROWS) || state(GL_UNPACK_SKIP_PIXELS)))) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(0x69, target, level, internal, w, h, border, fmt, type,
+                  data ? token : uint64_t(0));
+    if (data)
+        packet.blob(data, pixelBytes(w, h, fmt, type));
+    packet.append(noErrors);
+}
+GL_EVENT(glGenRenderbuffers, (GLsizei n, GLuint *ids), (n, ids), names(0x33, n, ids, true))
+GL_EVENT(glDeleteRenderbuffers, (GLsizei n, const GLuint *ids), (n, ids),
+         names(0x1f, n, ids, false))
+GL_EVENT(glBindRenderbuffer, (GLenum t, GLuint id), (t, id), if (id || graphics) recordGL(5, t, id))
+GL_EVENT(glRenderbufferStorage, (GLenum t, GLenum fmt, GLsizei w, GLsizei h), (t, fmt, w, h),
+         recordGL(0x5e, t, fmt, w, h))
+GL_EVENT(glFramebufferRenderbuffer, (GLenum t, GLenum attach, GLenum target, GLuint id),
+         (t, attach, target, id), attach2D(t, attach, 0);
+         recordGL(0x2e, t, attach, target, id))
+
+GL_EVENT(glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a), (r, g, b, a),
+         event(16, r, g, b, a))
+GL_EVENT(glClear, (GLbitfield bits), (bits), event(15, bits); dirty = true)
+GL_EVENT(glClearBufferfi, (GLenum buffer, GLint slot, GLfloat depth, GLint stencil),
+         (buffer, slot, depth, stencil), recordGL(0x96, buffer, slot, depth, stencil); dirty = true)
+GL_EVENT(glClearBufferfv, (GLenum buffer, GLint slot, const GLfloat *value),
+         (buffer, slot, value), clearValues(0x97, buffer, slot, value))
+GL_EVENT(glClearBufferiv, (GLenum buffer, GLint slot, const GLint *value),
+         (buffer, slot, value), clearValues(0x98, buffer, slot, value))
+GL_EVENT(glClearBufferuiv, (GLenum buffer, GLint slot, const GLuint *value),
+         (buffer, slot, value), clearValues(0x99, buffer, slot, value))
+GL_EVENT(glColorMask, (GLboolean r, GLboolean g, GLboolean b, GLboolean a), (r, g, b, a),
+         event(19, r, g, b, a))
+GL_EVENT(glEnable, (GLenum x), (x), if (cap(x)) event(42, x))
+GL_EVENT(glDisable, (GLenum x), (x), if (cap(x)) event(38, x))
+GL_EVENT(glScissor, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h), event(96, x, y, w, h))
+GL_EVENT(glViewport, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h), event(141, x, y, w, h))
+GL_EVENT(glAttachShader, (GLuint program, GLuint shader), (program, shader),
+         recordGL(1, program, shader))
+GL_EVENT(glDetachShader, (GLuint program, GLuint shader), (program, shader),
+         recordGL(37, program, shader))
+GL_EVENT(glUseProgram, (GLuint id), (id), if (id || compute || graphics) recordGL(130, id))
+GL_EVENT(glDeleteShader, (GLuint id), (id), recordGL(32, id))
+GL_EVENT(glDeleteProgram, (GLuint id), (id), recordGL(30, id))
+template <typename T>
+static void recordBufferQuery(uint32_t opcode, GLenum target, GLenum pname, const T *value) {
+    if (!commands() || !stateMap(target))
+        return;
+    if (!value || (pname != GL_BUFFER_ACCESS_FLAGS && pname != GL_BUFFER_MAPPED &&
+                   pname != GL_BUFFER_MAP_OFFSET && pname != GL_BUFFER_MAP_LENGTH &&
+                   pname != GL_BUFFER_SIZE && pname != GL_BUFFER_USAGE)) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(opcode, target, pname, token, noErrors);
+    packet.blob(value, 1, sizeof(T));
+}
+GL_EVENT(glGetBufferParameteriv, (GLenum target, GLenum pname, GLint *value),
+         (target, pname, value), recordBufferQuery(0x3b, target, pname, value))
+GL_EVENT(glGetBufferParameteri64v, (GLenum target, GLenum pname, GLint64 *value),
+         (target, pname, value), recordBufferQuery(0xb4, target, pname, value))
+GL_EVENT(glFlushMappedBufferRange, (GLenum target, GLintptr offset, GLsizeiptr size),
+         (target, offset, size), if (stateMap(target) && size) event(0xffffffffu))
+GL_EVENT(glGenBuffers, (GLsizei n, GLuint *ids), (n, ids), names(49, n, ids, true))
+GL_EVENT(glDeleteBuffers, (GLsizei n, const GLuint *ids), (n, ids), names(28, n, ids, false))
+GL_EVENT(glBindBuffer, (GLenum target, GLuint id), (target, id),
+         if (id || graphics || target == GL_ARRAY_BUFFER || target == GL_ELEMENT_ARRAY_BUFFER ||
+             target == GL_PIXEL_UNPACK_BUFFER || (pboBound && target == GL_PIXEL_PACK_BUFFER))
+             recordGL(3, target, id);
+         if (target == GL_PIXEL_PACK_BUFFER) pboBound = id != 0)
+GL_EVENT(glBindBufferBase, (GLenum target, GLuint slot, GLuint id), (target, slot, id),
+         if (id || graphics) recordGL(0x90, target, slot, id))
+GL_EVENT(glBindBufferRange,
+         (GLenum target, GLuint slot, GLuint id, GLintptr offset, GLsizeiptr length),
+         (target, slot, id, offset, length),
+         if (id || graphics) recordGL(0x91, target, slot, id, uint64_t(offset), uint64_t(length)))
+#define VECTOR(name, type, code, components)                                                       \
+    GL_EVENT(name, (GLint location, GLsizei count, const type *data), (location, count, data),     \
+             uniformArray(code, location, count, data, components))
+#define MATRIX(name, code, components)                                                             \
+    GL_EVENT(name, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *data),      \
+             (location, count, transpose, data),                                                   \
+             uniformArray(code, location, count, data, components, transpose))
+VECTOR(glUniform1fv, GLfloat, 0x70, 1)
+VECTOR(glUniform2fv, GLfloat, 0x74, 2)
+VECTOR(glUniform3fv, GLfloat, 0x78, 3)
+VECTOR(glUniform4fv, GLfloat, 0x7c, 4)
+VECTOR(glUniform1iv, GLint, 0x72, 1)
+VECTOR(glUniform2iv, GLint, 0x76, 2)
+VECTOR(glUniform3iv, GLint, 0x7a, 3)
+VECTOR(glUniform4iv, GLint, 0x7e, 4)
+VECTOR(glUniform1uiv, GLuint, 0xe0, 1)
+VECTOR(glUniform2uiv, GLuint, 0xe2, 2)
+VECTOR(glUniform3uiv, GLuint, 0xe4, 3)
+VECTOR(glUniform4uiv, GLuint, 0xe6, 4)
+MATRIX(glUniformMatrix2fv, 0x7f, 4)
+MATRIX(glUniformMatrix3fv, 0x80, 9)
+MATRIX(glUniformMatrix4fv, 0x81, 16)
+MATRIX(glUniformMatrix2x3fv, 0xe8, 6)
+MATRIX(glUniformMatrix2x4fv, 0xe9, 8)
+MATRIX(glUniformMatrix3x2fv, 0xea, 6)
+MATRIX(glUniformMatrix3x4fv, 0xeb, 12)
+MATRIX(glUniformMatrix4x2fv, 0xec, 8)
+MATRIX(glUniformMatrix4x3fv, 0xed, 12)
+#undef VECTOR
+#undef MATRIX
+GL_EVENT(glUniform1ui, (GLint location, GLuint value), (location, value),
+         recordGL(0xdf, location, value))
+GL_EVENT(glUniformBlockBinding, (GLuint program, GLuint index, GLuint slot), (program, index, slot),
+         recordGL(0xe7, program, index, slot))
+GL_EVENT(glMemoryBarrier, (GLbitfield flags), (flags), recordGL(0x10f, flags))
+GL_EVENT(glGenTextures, (GLsizei n, GLuint *ids), (n, ids), names(0x34, n, ids, true))
+GL_EVENT(glDeleteTextures, (GLsizei n, const GLuint *ids), (n, ids),
+         for (GLsizei i = 0; ids && i < n; ++i) textures2D.erase(ids[i]);
+         names(0x21, n, ids, false))
+GL_EVENT(
+    glBindTexture, (GLenum t, GLuint id), (t, id),
+    if (commands() && (id || graphics)) {
+        GLint unit = state(GL_ACTIVE_TEXTURE);
+        if (unit != activeTexture) {
+            recordGL(0, unit);
+            activeTexture = unit;
+        }
+    } if (id || textureBound || graphics) recordGL(6, t, id);
+    textureBound = id != 0)
+GL_EVENT(glTexStorage2D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h),
+         (t, levels, fmt, w, h),
+         if (t == GL_TEXTURE_2D && !trackStorage2D(levels, w, h)) event(0xffffffffu);
+         else recordGL(0x21e, t, levels, fmt, w, h))
+GL_EVENT(glTexParameteri, (GLenum t, GLenum key, GLint val), (t, key, val),
+         if (textureBound || graphics) recordGL(0x6c, t, key, val))
+GL_EVENT(glBindImageTexture,
+         (GLuint unit, GLuint tex, GLint level, GLboolean layered, GLint layer, GLenum access,
+          GLenum format),
+         (unit, tex, level, layered, layer, access, format),
+         if (tex) recordGL(0xf7, unit, tex, level, GLuint(layered), layer, access, format))
+GL_EVENT(glGenFramebuffers, (GLsizei n, GLuint *ids), (n, ids), names(0x32, n, ids, true))
+GL_EVENT(glDeleteFramebuffers, (GLsizei n, const GLuint *ids), (n, ids),
+         for (GLsizei i = 0; ids && i < n; ++i) attachments2D.erase(ids[i]);
+         names(0x1d, n, ids, false))
+GL_EVENT(glBindFramebuffer, (GLenum t, GLuint id), (t, id),
+         if (id || framebufferBound || graphics) recordGL(4, t, id);
+         framebufferBound = id != 0)
+GL_EVENT(glFramebufferTexture2D, (GLenum t, GLenum attach, GLenum tgt, GLuint tex, GLint level),
+         (t, attach, tgt, tex, level), attach2D(t, attach, tgt == GL_TEXTURE_2D ? tex : 0);
+         recordGL(0x2f, t, attach, tgt, tex, level))
+GL_EVENT(glReadBuffer, (GLenum src), (src), if (graphics || src == GL_COLOR_ATTACHMENT0) recordGL(0xd3, src))
+GL_EVENT(glReadPixels, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *dst),
+         (x, y, w, h, fmt, type, dst), recordRead(x, y, w, h, fmt, type, dst))
+GL_EVENT(glBlendColor, (GLfloat a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(7, a, b, c, d))
+GL_EVENT(glBlendEquation, (GLenum a), (a), recordGL(8, a))
+GL_EVENT(glBlendEquationSeparate, (GLenum a, GLenum b), (a, b), recordGL(9, a, b))
+GL_EVENT(glBlendFunc, (GLenum a, GLenum b), (a, b), recordGL(10, a, b))
+GL_EVENT(glBlendFuncSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(11, a, b, c, d))
+GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
+         recordGL(0x18b, origin, depth))
+GL_EVENT(glCullFace, (GLenum a), (a), recordGL(27, a))
+GL_EVENT(glFrontFace, (GLenum a), (a), recordGL(48, a))
+GL_EVENT(glGenerateMipmap, (GLenum a), (a), recordGL(53, a))
+GL_EVENT(glPixelStorei, (GLenum a, GLint b), (a, b), recordGL(90, a, b))
+GL_EVENT(glPolygonOffset, (GLfloat a, GLfloat b), (a, b), recordGL(91, a, b))
+GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d), recordGL(100, a, b, c, d))
+GL_EVENT(glStencilMaskSeparate, (GLenum a, GLuint b), (a, b), recordGL(102, a, b))
+GL_EVENT(glStencilOpSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(104, a, b, c, d))
+GL_EVENT(glTexParameterf, (GLenum a, GLenum b, GLfloat c), (a, b, c), recordGL(106, a, b, c))
+GL_EVENT(glUniform2f, (GLint a, GLfloat b, GLfloat c), (a, b, c), recordGL(115, a, b, c))
+GL_EVENT(glUniform2i, (GLint a, GLint b, GLint c), (a, b, c), recordGL(117, a, b, c))
+GL_EVENT(glUniform3f, (GLint a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(119, a, b, c, d))
+GL_EVENT(glUniform3i, (GLint a, GLint b, GLint c, GLint d), (a, b, c, d), recordGL(121, a, b, c, d))
+GL_EVENT(glUniform4i, (GLint a, GLint b, GLint c, GLint d, GLint e), (a, b, c, d, e), recordGL(125, a, b, c, d, e))
+GL_EVENT(glCompressedTexImage2D,
+         (GLenum t, GLint level, GLenum fmt, GLsizei w, GLsizei h, GLint border,
+          GLsizei size, const void *p),
+         (t, level, fmt, w, h, border, size, p),
+         if (commands()) {
+             if (!p || size <= 0 || size_t(size) > maxBuffer || state(GL_PIXEL_UNPACK_BUFFER_BINDING))
+                 event(0xffffffffu);
+             else {
+                 Packet record(21, t, level, fmt, w, h, border, size, token);
+                 record.blob(p, size);
+                 record.append(noErrors);
+             }
+         })
+
+GL_EVENT(glLineWidth, (GLfloat width), (width), recordGL(88, width))
+GL_EVENT(glGenSamplers, (GLsizei n, GLuint *p), (n,p), names(174,n,p,true))
+GL_EVENT(glDeleteSamplers, (GLsizei n, const GLuint *p), (n,p), names(160,n,p,false))
+GL_EVENT(glBindSampler, (GLuint unit, GLuint sampler), (unit,sampler), recordGL(146,unit,sampler))
+GL_EVENT(glSamplerParameteri, (GLuint id, GLenum key, GLint value), (id,key,value),
+         recordGL(216,id,key,value))
+GL_EVENT(glSamplerParameterf, (GLuint id, GLenum key, GLfloat value), (id,key,value),
+         recordGL(214,id,key,value))
+GL_EVENT(glFramebufferTextureLayer, (GLenum t, GLenum a, GLuint tex, GLint level, GLint layer),
+         (t,a,tex,level,layer), attach2D(t, a, 0); recordGL(172,t,a,tex,level,layer))
+GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
+         (t,levels,fmt,w,h,d),recordGL(220,t,levels,fmt,w,h,d))
+GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids), names(0xad, n, ids, true))
+GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids), names(0x9f, n, ids, false))
+GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id), recordGL(0x8e, target, id))
+GL_EVENT(glEndQuery, (GLenum target), (target), recordGL(0xa8, target))
+GL_EVENT(glGenTransformFeedbacks, (GLsizei n, GLuint *ids), (n, ids), names(0xaf, n, ids, true))
+GL_EVENT(glDeleteTransformFeedbacks, (GLsizei n, const GLuint *ids), (n, ids),
+         names(0xa2, n, ids, false))
+GL_EVENT(glBindTransformFeedback, (GLenum target, GLuint id), (target, id),
+         recordGL(0x93, target, id))
+GL_EVENT(glPauseTransformFeedback, (), (), recordGL(0xd0))
+GL_EVENT(glResumeTransformFeedback, (), (), recordGL(0xd5))
+GL_EVENT(glBeginTransformFeedback, (GLenum type), (type),recordGL(143,type))
+GL_EVENT(glEndTransformFeedback, (), (),recordGL(169))
+GL_EVENT(glTransformFeedbackVaryings,
+         (GLuint prg, GLsizei n, const GLchar *const *varyings, GLenum mode),
+         (prg,n,varyings,mode), if (commands()) {
+             if (!varyings || n < 1 || n > 128) { event(0xffffffffu); return; }
+             Packet rec(222,prg,n,token,uint64_t(n));
+             for (int i=0;i<n;++i) {
+                 rec.append(token);
+                 rec.blob(varyings[i],std::strlen(varyings[i]));
+             }
+             rec.fields(mode,noErrors);
+         })
+GL_EVENT(glDrawBuffers,(GLsizei n, const GLenum *p),(n,p), if (commands() && n) {
+    if (!p || n < 0 || n > 32) { event(0xffffffffu); return; }
+    Packet rec(165,n,token);
+    rec.blob(p,n,4);
+    rec.append(noErrors);
+})
+GL_EVENT(glBlitFramebuffer,(GLint ax,GLint ay,GLint bx,GLint by,GLint cx,GLint cy,GLint dx,GLint dy,
+                            GLbitfield mask, GLenum filter),
+         (ax,ay,bx,by,cx,cy,dx,dy,mask,filter),
+         recordGL(149,ax,ay,bx,by,cx,cy,dx,dy,mask,filter))
+GL_EVENT(glRenderbufferStorageMultisample,
+         (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h),
+         (t,samples,fmt,w,h),recordGL(212,t,samples,fmt,w,h))
+GL_EVENT(glCompressedTexSubImage2D,
+         (GLenum t, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt,
+          GLsizei size, const void *p),
+         (t,level,x,y,w,h,fmt,size,p), if(commands()) {
+             if (state(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
+                 Packet rec(22,t,level,x,y,w,h,fmt,size,uint64_t(p));
+                 if (p) rec.append(uint64_t(0));
+                 rec.append(noErrors);
+             } else if (!p || size <= 0 || size_t(size)>maxBuffer)
+                 event(0xffffffffu);
+             else {
+                 Packet rec(22,t,level,x,y,w,h,fmt,size,token);
+                 rec.blob(p,size);
+                 rec.append(noErrors);
+             }
+         })
+// The pointer in 3D texture packets is either an offset into the unpack
+// buffer or a presence flag followed by all slices of the client upload.
+static void texture3D(GLenum target, GLint level, GLint internal, GLint x, GLint y, GLint z,
+                      GLsizei w, GLsizei h, GLsizei d, GLint border, GLenum fmt, GLenum type,
+                      const void *data, bool subImage) {
+    if (!commands())
+        return;
+    if ((target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY) || level < 0 || border ||
+        w < 0 || h < 0 || d < 0 || w > 8192 || h > 8192 || d > 2048 ||
+        size_t(w) * h * d > maxBuffer) {
+        event(0xffffffffu);
+        return;
+    }
+    const bool pbo = state(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+    size_t bytes = 0;
+    if (!pbo && w && h && d && (subImage || data)) {
+        bytes = pixelBytes(w, h, fmt, type, d);
+        if (!data || !bytes || state(GL_UNPACK_ROW_LENGTH) || state(GL_UNPACK_SKIP_ROWS) ||
+            state(GL_UNPACK_SKIP_PIXELS) || state(GL_UNPACK_IMAGE_HEIGHT) ||
+            state(GL_UNPACK_SKIP_IMAGES)) {
+            event(0xffffffffu);
+            return;
+        }
+    }
+    Packet packet(subImage ? 0xdd : 0xda, target, level);
+    if (subImage)
+        packet.fields(x, y, z, w, h, d);
+    else
+        packet.fields(internal, w, h, d, border);
+    packet.fields(fmt, type, pbo ? uint64_t(data) : data ? token : uint64_t(0));
+    if (data) {
+        if (bytes)
+            packet.blob(data, bytes);
+        else
+            packet.append(uint64_t(0));
+    }
+    packet.append(noErrors);
+}
+GL_EVENT(glTexImage3D,
+         (GLenum t, GLint level, GLint internal, GLsizei w, GLsizei h, GLsizei d, GLint border,
+          GLenum fmt, GLenum type, const void *p),
+         (t, level, internal, w, h, d, border, fmt, type, p),
+         texture3D(t, level, internal, 0, 0, 0, w, h, d, border, fmt, type, p, false))
+GL_EVENT(glTexSubImage3D,
+         (GLenum t, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
+          GLenum fmt, GLenum type, const void *p),
+         (t, level, x, y, z, w, h, d, fmt, type, p),
+         texture3D(t, level, 0, x, y, z, w, h, d, 0, fmt, type, p, true))
+GL_EVENT(glActiveTexture, (GLenum t), (t), if (graphics) {
+             recordGL(0, t);
+             activeTexture = t;
+         })
+#undef GL_EVENT
+
+extern "C" EGLBoolean EGLAPIENTRY eglSwapBuffers(EGLDisplay d, EGLSurface s) {
+    if (dirty || !justRead)
+        shot(false);
+    justRead = false;
+    return host<decltype(&eglSwapBuffers)>("eglSwapBuffers")(d, s);
+}
+
+extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
+    auto fn = host<decltype(&eglGetProcAddress)>("eglGetProcAddress")(name);
+    if (!fn)
+        return nullptr;
+#define HOOK(f)                                                                                    \
+    if (!std::strcmp(name, #f))                                                                    \
+    return reinterpret_cast<Proc>(f)
+    HOOK(eglGetConfigs);
+    HOOK(eglChooseConfig);
+    HOOK(eglSwapBuffers);
+    HOOK(glBlendColor);
+    HOOK(glBlendEquation);
+    HOOK(glBlendEquationSeparate);
+    HOOK(glBlendFunc);
+    HOOK(glBlendFuncSeparate);
+    HOOK(glClipControlEXT);
+    HOOK(glCullFace);
+    HOOK(glFrontFace);
+    HOOK(glGenerateMipmap);
+    HOOK(glPixelStorei);
+    HOOK(glPolygonOffset);
+    HOOK(glStencilFuncSeparate);
+    HOOK(glStencilMaskSeparate);
+    HOOK(glStencilOpSeparate);
+    HOOK(glTexParameterf);
+    HOOK(glUniform2f);
+    HOOK(glUniform2i);
+    HOOK(glUniform3f);
+    HOOK(glUniform3i);
+    HOOK(glUniform4i);
+    HOOK(glCompressedTexImage2D);
+    HOOK(glLineWidth);
+    HOOK(glGenSamplers);
+    HOOK(glDeleteSamplers);
+    HOOK(glBindSampler);
+    HOOK(glSamplerParameteri);
+    HOOK(glSamplerParameterf);
+    HOOK(glFramebufferTextureLayer);
+    HOOK(glTexStorage3D);
+    HOOK(glGenQueries);
+    HOOK(glDeleteQueries);
+    HOOK(glBeginQuery);
+    HOOK(glEndQuery);
+    HOOK(glGenTransformFeedbacks);
+    HOOK(glDeleteTransformFeedbacks);
+    HOOK(glBindTransformFeedback);
+    HOOK(glPauseTransformFeedback);
+    HOOK(glResumeTransformFeedback);
+    HOOK(glBeginTransformFeedback);
+    HOOK(glEndTransformFeedback);
+    HOOK(glTransformFeedbackVaryings);
+    HOOK(glDrawBuffers);
+    HOOK(glBlitFramebuffer);
+    HOOK(glRenderbufferStorageMultisample);
+    HOOK(glCompressedTexSubImage2D);
+    HOOK(glTexImage3D);
+    HOOK(glTexSubImage3D);
+    HOOK(glActiveTexture);
+    HOOK(glTexImage2D);
+    HOOK(glGenRenderbuffers);
+    HOOK(glDeleteRenderbuffers);
+    HOOK(glBindRenderbuffer);
+    HOOK(glRenderbufferStorage);
+    HOOK(glFramebufferRenderbuffer);
+    HOOK(glClear);
+    HOOK(glClearBufferfi);
+    HOOK(glClearBufferfv);
+    HOOK(glClearBufferiv);
+    HOOK(glClearBufferuiv);
+    HOOK(glClearColor);
+    HOOK(glColorMask);
+    HOOK(glEnable);
+    HOOK(glDisable);
+    HOOK(glViewport);
+    HOOK(glScissor);
+
+    HOOK(glEnableVertexAttribArray);
+    HOOK(glDisableVertexAttribArray);
+    HOOK(glVertexAttribPointer);
+    HOOK(glVertexAttribIPointer);
+    HOOK(glVertexAttribI4i);
+    HOOK(glVertexAttribI4ui);
+    HOOK(glVertexAttribI4iv);
+    HOOK(glVertexAttribI4uiv);
+    HOOK(glVertexAttrib1f);
+    HOOK(glVertexAttrib2f);
+    HOOK(glVertexAttrib3f);
+    HOOK(glVertexAttrib4f);
+    HOOK(glVertexAttrib1fv);
+    HOOK(glVertexAttrib2fv);
+    HOOK(glVertexAttrib3fv);
+    HOOK(glVertexAttrib4fv);
+    HOOK(glVertexAttribDivisor);
+    HOOK(glUniform1f);
+    HOOK(glUniform1i);
+    HOOK(glUniform4f);
+    HOOK(glClearDepthf);
+    HOOK(glClearStencil);
+    HOOK(glDepthFunc);
+    HOOK(glDepthMask);
+    HOOK(glDepthRangef);
+    HOOK(glSampleCoverage);
+    HOOK(glStencilMask);
+    HOOK(glStencilFunc);
+    HOOK(glStencilOp);
+    HOOK(glBindVertexArray);
+    HOOK(glBindVertexArrayOES);
+    HOOK(glGenVertexArrays);
+    HOOK(glGenVertexArraysOES);
+    HOOK(glDeleteVertexArrays);
+    HOOK(glDeleteVertexArraysOES);
+    HOOK(glDrawRangeElements);
+    HOOK(glBufferSubData);
+    HOOK(glBindAttribLocation);
+    HOOK(glDrawArrays);
+    HOOK(glDrawElements);
+    HOOK(glDrawArraysIndirect);
+    HOOK(glDrawElementsIndirect);
+    HOOK(glDrawArraysInstanced);
+    HOOK(glDrawElementsInstanced);
+    HOOK(glDrawElementsBaseVertex);
+    HOOK(glDrawElementsBaseVertexEXT);
+    HOOK(glDrawElementsBaseVertexOES);
+    HOOK(glCreateProgram);
+    HOOK(glCreateShader);
+    HOOK(glShaderSource);
+    HOOK(glCompileShader);
+    HOOK(glLinkProgram);
+    HOOK(glBufferData);
+    HOOK(glGetBufferParameteriv);
+    HOOK(glGetBufferParameteri64v);
+    HOOK(glFlushMappedBufferRange);
+    HOOK(glMapBufferRange);
+    HOOK(glUnmapBuffer);
+    HOOK(glDispatchCompute);
+    HOOK(glTexSubImage2D);
+    HOOK(glAttachShader);
+    HOOK(glDetachShader);
+    HOOK(glUseProgram);
+    HOOK(glDeleteShader);
+    HOOK(glDeleteProgram);
+    HOOK(glGenBuffers);
+    HOOK(glDeleteBuffers);
+    HOOK(glBindBuffer);
+    HOOK(glBindBufferBase);
+    HOOK(glDispatchComputeIndirect);
+    HOOK(glBindBufferRange);
+    HOOK(glUniform1fv);
+    HOOK(glUniform2fv);
+    HOOK(glUniform3fv);
+    HOOK(glUniform4fv);
+    HOOK(glUniform1iv);
+    HOOK(glUniform2iv);
+    HOOK(glUniform3iv);
+    HOOK(glUniform4iv);
+    HOOK(glUniform1uiv);
+    HOOK(glUniform2uiv);
+    HOOK(glUniform3uiv);
+    HOOK(glUniform4uiv);
+    HOOK(glUniformMatrix2fv);
+    HOOK(glUniformMatrix3fv);
+    HOOK(glUniformMatrix4fv);
+    HOOK(glUniformMatrix2x3fv);
+    HOOK(glUniformMatrix2x4fv);
+    HOOK(glUniformMatrix3x2fv);
+    HOOK(glUniformMatrix3x4fv);
+    HOOK(glUniformMatrix4x2fv);
+    HOOK(glUniformMatrix4x3fv);
+    HOOK(glUniform1ui);
+    HOOK(glUniformBlockBinding);
+    HOOK(glMemoryBarrier);
+    HOOK(glGenTextures);
+    HOOK(glDeleteTextures);
+    HOOK(glBindTexture);
+    HOOK(glTexStorage2D);
+    HOOK(glTexParameteri);
+    HOOK(glBindImageTexture);
+    HOOK(glGenFramebuffers);
+    HOOK(glDeleteFramebuffers);
+    HOOK(glBindFramebuffer);
+    HOOK(glFramebufferTexture2D);
+    HOOK(glReadBuffer);
+    HOOK(glReadPixels);
+    if (!std::strcmp(name, "glUnmapBufferOES"))
+        return reinterpret_cast<Proc>(glUnmapBuffer);
+    if (!std::strcmp(name, "glTexStorage2DEXT"))
+        return reinterpret_cast<Proc>(glTexStorage2D);
+#undef HOOK
+    return fn;
+}

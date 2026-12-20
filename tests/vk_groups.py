@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Screen every top-level dEQP Vulkan family, then compare eligible host readbacks.
+
+The run is resumable. Use a fresh directory for a different build or case selection.
+Generate the case list from the same executable and matching vulkan/ data directory.
+"""
+
+import argparse
+from bisect import bisect_right
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import gzip
+from hashlib import sha256
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import full
+import full_stream
+
+LAYER = "VK_LAYER_MTK_compute_observer"
+OB = ROOT / "tests/deqp_cs"
+ORIGIN = "dEQP-VK."
+REV = "c9056165c920332b4a208142a567b50b7fe3ed51"
+BINARY_DIAGNOSTIC = (
+    "PVRCarbon|ERROR: Failed to parse shader: Invalid SPIRV format.. This may affect playback."
+)
+
+
+def catalogue(path, dest):
+    # Store each family separately to avoid materializing millions of rows.
+    dest.mkdir()
+    counts = Counter()
+    output = None
+    group = None
+    with gzip.open(path, "rb") as source:
+        for line in source:
+            if not line.startswith(b"TEST: dEQP-VK."):
+                continue
+            name = line[6:].strip()
+            current = name.split(b".", 2)[1].decode()
+            if not re.fullmatch("[a-zA-Z0-9_]+", current):
+                raise ValueError(current)
+            if current != group:
+                if output:
+                    output.close()
+                output = gzip.open(dest / (current + ".gz"), "ab", compresslevel=1)
+                group = current
+            output.write(name + b"\n")
+            counts[group] += 1
+    if output:
+        output.close()
+    (dest / "counts.json").write_text(json.dumps(counts, indent=2) + "\n")
+    print(len(counts), "families", sum(counts.values()), "tests")
+
+
+def batch_status(qpa, names):
+    text = qpa.read_text(errors="replace")
+    if "#sessionInfo releaseName " + REV not in text:
+        raise ValueError("CTS build mismatch")
+    found = re.findall(r"^#beginTestCaseResult (\S+)", text, re.M)
+    status = re.findall(r'<Result StatusCode="([^"]+)"', text)
+    if "#endSession" not in text or found != names or len(status) != len(names):
+        raise ValueError("missing or reordered native cases")
+    return status
+
+
+def groups(raw, counts):
+    p = 0
+    result = []
+    for n in counts:
+        pieces = []
+        for _ in range(n):
+            size = struct.unpack_from("<Q", raw, p)[0]
+            if not 0 < size <= len(raw) - p - 8:
+                raise ValueError("invalid range")
+            pieces.append(raw[p : p + 8 + size])
+            p += 8 + size
+        result.append(b"".join(pieces))
+    if p != len(raw):
+        raise ValueError("extra output ranges")
+    return result
+
+
+def readbacks(work, tag, names, counts=None):
+    idx = work / (tag + ".idx")
+    if counts is None:
+        log = (work / (tag + ".log")).read_bytes()
+        markers = list(re.finditer(rb"Test case '([^']+)'\.\.", log))
+        if [m[1].decode() for m in markers] != names:
+            raise ValueError("bad progress log")
+        positions = [m.end() for m in markers]
+        counts = [0] * len(names)
+        if idx.is_file():
+            for line in idx.read_text().splitlines():
+                pos, n = map(int, line.split())
+                index = bisect_right(positions, pos) - 1
+                if not 0 <= index < len(names) or n <= 0:
+                    raise ValueError("invalid test position")
+                counts[index] += n
+    path = work / (tag + ".raw")
+    return counts, groups(path.read_bytes() if path.is_file() else b"", counts)
+
+
+def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
+          initialize_host=False, disable_tcache=False):
+    use_amber = force_amber or all(n.startswith("dEQP-VK.graphicsfuzz.") for n in names)
+    kind = "amber" if use_amber else "observer"
+    rows = {name: dict(case=name, status="not_run", observer=kind) for name in names}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("VK_LAYER_", "VK_ADD_LAYER_", "MTK_", "VK_INSTANCE_LAYERS", "PVRCARBON_"))
+    }
+    env.update(
+        LP_NUM_THREADS="1",
+        OMP_NUM_THREADS="1",
+        VK_LAYER_PATH=str(args.out / kind),
+        VK_INSTANCE_LAYERS=LAYER,
+    )
+    if initialize_host:
+        # Use one nonzero glibc allocation pattern for every subprocess,
+        # including native dEQP. Hash the entire unmodified readback.
+        env["MALLOC_PERTURB_"] = "42"
+        for row in rows.values():
+            row["MALLOC_PERTURB_"] = env["MALLOC_PERTURB_"]
+        if disable_tcache:
+            # glibc normally bypasses MALLOC_PERTURB_ for small allocations
+            # served from the thread cache, including 256-byte X8_D24 uploads.
+            tunable = "glibc.malloc.tcache_count=0"
+            flags = [f for f in env.get("GLIBC_TUNABLES", "").split(":")
+                     if f and not f.startswith("glibc.malloc.tcache_count=")]
+            env["GLIBC_TUNABLES"] = ":".join([*flags, tunable])
+            for row in rows.values():
+                row["GLIBC_TUNABLES"] = tunable
+    (work / "vulkan").symlink_to(args.data, target_is_directory=True)
+
+    def invoke(tag, cmd, *, check_binary=False, **extra):
+        log = work / (tag + ".log")
+        with log.open("wb") as f:
+            proc = subprocess.run(
+                cmd,
+                cwd=work,
+                stdin=subprocess.DEVNULL,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+                env={
+                    **env,
+                    "MTK_CS_READBACK": str(work / (tag + ".raw")),
+                    **{k: str(v) for k, v in extra.items()},
+                },
+                timeout=args.timeout,
+            )
+        msg = log.read_text(errors="replace")
+        errors = [line for line in msg.splitlines() if "PVRCarbon|ERROR:" in line]
+        if proc.returncode or (errors and not (check_binary and set(errors) == {BINARY_DIAGNOSTIC})):
+            detail = next(
+                (
+                    line
+                    for line in msg.splitlines()
+                    if "PVRCarbon|ERROR:" in line or "MTKCarbon:" in line
+                ),
+                msg[-160:],
+            )
+            raise ValueError(f"{tag} exit {proc.returncode} {detail[:240]}")
+        return msg
+
+    def vendor_play(tag, path, check_binary):
+        text = invoke(
+            tag, [args.pvr / "Player/Linux_x86_64/PVRCarbonPlayer", "--offscreen", path],
+            check_binary=check_binary,
+        )
+        if "File loading has finished (0 errors" not in text or "PVRCarbon|Finished" not in text:
+            raise ValueError("playback incomplete")
+        return text.count(BINARY_DIAGNOSTIC)
+
+    def live(tag, selected, **extra):
+        roster = work / (tag + ".list")
+        roster.write_text("\n".join(selected) + "\n")
+        qpa = work / (tag + ".qpa")
+        cmd = [
+            args.deqp,
+            "--deqp-caselist-file=" + str(roster),
+            "--deqp-log-filename=" + str(qpa),
+            "--deqp-log-images=disable",
+        ]
+        invoke(tag, cmd, MTK_CS_OFFSETS=work / (tag + ".idx"), **extra)
+        return batch_status(qpa, selected)
+
+    def fail(items, status, exc):
+        for name in items:
+            rows[name].update(status=status, error=str(exc)[:300])
+
+    try:
+        outcomes = live("native", names)
+        for name, status in zip(names, outcomes, strict=True):
+            rows[name].update(
+                native=status,
+                status={"Pass": "eligible", "NotSupported": "skip"}.get(status, "native_failure"),
+            )
+        counts, data = readbacks(work, "native", names)
+        native = dict(zip(names, data, strict=True))
+        for name, n in zip(names, counts, strict=True):
+            if rows[name]["status"] != "eligible":
+                continue
+            if not n:
+                rows[name]["status"] = "no_readback"
+            else:
+                rows[name].update(readbacks=n, native_sha256=sha256(native[name]).hexdigest())
+    except Exception as exc:
+        fail(names, "native_error", exc)
+        return list(rows.values())
+    selected = [n for n in names if rows[n]["status"] == "eligible"]
+    if not selected:
+        return list(rows.values())
+    check_binary = check_vendor_binary and all(".shader_object_binary." in n for n in selected)
+    for tag, direction in [("pvr", "pvr_to_mtk"), ("mtk", "mtk_to_pvr")]:
+        trace = work / (tag + ".pvrcbn")
+        try:
+            extra = (
+                dict(
+                    VK_LAYER_PATH=f"{args.pvr}/Recorder/Vk/Linux_x86_64:{args.out}/{kind}",
+                    VK_INSTANCE_LAYERS="VK_LAYER_POWERVR_carbon:" + LAYER,
+                    PVRCARBON_filename=trace,
+                    PVRCARBON_frame_grab_enable="false",
+                    PVRCARBON_align_recommended="false",
+                    PVRCARBON_memory_tracking_mode="compare",
+                )
+                if tag == "pvr"
+                else dict(
+                    VK_LAYER_PATH=f"{ROOT}/native:{args.out}/{kind}",
+                    VK_INSTANCE_LAYERS="VK_LAYER_MTK_full:" + LAYER,
+                    MTK_FULL_LOG=work / "events",
+                )
+            )
+            if live(tag, selected, **extra) != ["Pass"] * len(selected):
+                raise ValueError("cases failed during recording")
+            if tag == "mtk":
+                full.write(trace, work / "events")
+            nr, frames = readbacks(work, tag, selected)
+            if not all(nr):
+                raise ValueError("missing capture output")
+            if tag == "pvr":
+                calls, external = full_stream.prepare(trace, work)
+                invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, "--offscreen"])
+            else:
+                diagnostics = vendor_play("pvrplay", trace, check_binary)
+                if diagnostics:
+                    # PVRCarbon 2026 R2 tries to parse Mesa's opaque BINARY_EXT
+                    # as SPIR-V. Require the same diagnostic on the vendor's
+                    # own recording and an independent bit-exact self replay.
+                    count = vendor_play("pvrself", work / "pvr.pvrcbn", check_binary)
+                    if count != diagnostics:
+                        raise ValueError(f"vendor binary diagnostics differ ({diagnostics}/{count})")
+                    _, control = readbacks(work, "pvrself", selected, nr)
+                    for name, data in zip(selected, control, strict=True):
+                        rows[name]["vendor_self"] = dict(
+                            diagnostic=BINARY_DIAGNOSTIC,
+                            batch_diagnostics=count,
+                            batch_size=len(selected),
+                            replay_sha256=sha256(data).hexdigest(),
+                            match=data == native[name],
+                        )
+                    if any(not rows[n]["vendor_self"]["match"] for n in selected):
+                        raise ValueError("vendor binary self replay mismatch")
+            _, actual = readbacks(work, "mtkplay" if tag == "pvr" else "pvrplay", selected, nr)
+            for name, a, b in zip(selected, frames, actual, strict=True):
+                rows[name][direction] = dict(
+                    match=a == b == native[name],
+                    capture_sha256=sha256(a).hexdigest(),
+                    replay_sha256=sha256(b).hexdigest(),
+                )
+        except Exception as exc:
+            for name in selected:
+                rows[name][direction] = dict(match=False, error=str(exc)[:300])
+    for name in selected:
+        row = rows[name]
+        row["status"] = (
+            "pass" if all(row[k]["match"] for k in ("mtk_to_pvr", "pvr_to_mtk")) else "failed"
+        )
+    return list(rows.values())
+
+
+def family(args, group):
+    dest = args.out / group
+    dest.mkdir(exist_ok=True)
+    with gzip.open(args.index / (group + ".gz"), "rt") as f:
+        names = (x.strip() for x in itertools.islice(f, args.limit or None))
+        if args.cases:
+            wanted = args.wanted[group]
+            selection = [name for name in names if name in wanted]
+            if set(selection) != wanted:
+                raise ValueError("case missing in current catalogue")
+            names = iter(selection)
+        start = 0
+        while selected := list(itertools.islice(names, 1 if group in args.isolate else args.batch)):
+            if shutil.disk_usage(args.out).free < 512 << 20:
+                raise OSError("less than 512 MiB available")
+            report = dest / (str(start) + ".json")
+            if report.exists() and not args.retry:
+                data = json.loads(report.read_text())
+                if [r["case"] for r in data] != selected:
+                    raise ValueError("selection changed, use new directory")
+            else:
+                with TemporaryDirectory(dir=dest) as t:
+                    data = probe(args, Path(t), selected)
+                    if args.keep and any(row["status"] == "failed" for row in data):
+                        shutil.copytree(t, dest / ("failure-" + str(start)), symlinks=True)
+                pending = report.with_suffix(".tmp")
+                pending.write_text(json.dumps(data, indent=2) + "\n")
+                pending.replace(report)
+            print(group, start, dict(Counter(x["status"] for x in data)), flush=True)
+            start += len(selected)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=["index", "run", "report"])
+    parser.add_argument("index", type=Path)
+    parser.add_argument("--listing", type=Path)
+    parser.add_argument("--deqp", type=Path)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--pvr", type=Path, default=os.getenv("PVR"))
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--limit", type=int, default=0, help="maximum cases per family (0 for all)")
+    parser.add_argument("--batch", type=int, default=1000)
+    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--group", nargs="+")
+    parser.add_argument("--cases", type=Path, help="additional cases in original catalogue order")
+    parser.add_argument(
+        "--isolate", nargs="+", default=[], help="families to execute one case per process"
+    )
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--retry", action="store_true")
+    args = parser.parse_args()
+    if args.stage == "index":
+        return catalogue(args.listing, args.index)
+    counts = json.loads((args.index / "counts.json").read_text())
+    if args.group and any(n not in counts for n in args.group):
+        parser.error("unknown group")
+    args.out = args.out.resolve()
+    if args.batch < 1 or args.limit < 0 or args.timeout < 1:
+        parser.error("invalid batch size, limit or timeout")
+    if args.cases:
+        roster = args.cases.read_text().splitlines()
+        if not roster or len(set(roster)) != len(roster):
+            parser.error("empty or duplicate cases")
+        args.wanted = {}
+        for name in roster:
+            parts = name.split(".", 2)
+            if len(parts) != 3 or not name.startswith(ORIGIN) or parts[1] not in counts:
+                parser.error("bad case")
+            args.wanted.setdefault(parts[1], set()).add(name)
+        args.group = list(args.wanted)
+    if args.stage == "run":
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        for k in ("deqp", "data", "pvr"):
+            setattr(args, k, getattr(args, k).resolve())
+        if not all((args.data.is_dir(), args.deqp.is_file(), args.pvr.is_dir())):
+            parser.error("missing environment")
+        for kind, extra in [("observer", []), ("amber", ["-DMTK_CS_AMBER"])]:
+            obs = args.out / kind
+            obs.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(OB / "observe.json", obs / "observe.json")
+            subprocess.run(
+                [
+                    "g++",
+                    "-std=c++17",
+                    "-shared",
+                    "-fPIC",
+                    "-Wl,-Bsymbolic",
+                    *extra,
+                    OB / "observe.cpp",
+                    "-o",
+                    obs / "libcscheck.so",
+                ],
+                check=True,
+            )
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            list(pool.map(lambda g: family(args, g), args.group or counts))
+    rows = []
+    for group, total in counts.items():
+        results = []
+        for path in sorted((args.out / group).glob("*.json")):
+            results.extend(json.loads(path.read_text()))
+        status = Counter(r["status"] for r in results)
+        rows.append(
+            dict(
+                group=group,
+                total=total,
+                attempted=len(results),
+                remaining=total - len(results),
+                status=dict(status),
+                results=results,
+            )
+        )
+    (args.out / "vk-groups.json").write_text(json.dumps(rows, indent=2) + "\n")
+    print(len(rows), "families", sum(counts.values()), "tests")
+    return int(any(set(r["status"]) - {"pass", "skip"} for r in rows))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

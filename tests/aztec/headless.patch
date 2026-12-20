@@ -1,0 +1,91 @@
+--- a/frameworks/ngl/src/v1.0.3/vk.cpp
++++ b/frameworks/ngl/src/v1.0.3/vk.cpp
+@@ -42,6 +42,7 @@
+ #include <assert.h>
+ #include <sstream>
+ #include <exception>
++#include <stdexcept>
+ 
+ #ifdef VK_USE_PLATFORM_SCREEN_QNX
+ #define VK_FORMAT_RANGE_SIZE (VK_FORMAT_ASTC_12x12_SRGB_BLOCK - VK_FORMAT_UNDEFINED + 1)
+@@ -5008,7 +5009,9 @@
+ #elif defined VK_USE_PLATFORM_WAYLAND_KHR
+ 	return fpGetPhysicalDeviceWaylandPresentationSupportKHR(m_gpu, queue_family,  (wl_display*)m_context_descriptor.m_user_data[0]);
+ #elif defined VK_USE_PLATFORM_XCB_KHR
+-	return vkGetPhysicalDeviceXcbPresentationSupportKHR(m_gpu, queue_family,  (xcb_connection_t*)m_context_descriptor.m_user_data[0],  (xcb_visualid_t)(size_t)m_context_descriptor.m_user_data[2]);
++	// The software test device has a single family. Check actual surface
++	// support below, once the headless surface has been created.
++	return queue_family == 0;
+ #elif defined VK_USE_PLATFORM_SCREEN_QNX
+ 	return vkGetPhysicalDeviceScreenPresentationSupportQNX(m_gpu, queue_family, (struct _screen_window*)m_context_descriptor.m_user_data[1]);
+ #elif defined VK_USE_KHR_DISPLAY
+@@ -5051,13 +5054,18 @@
+ 	_logf("vkCreateWaylandSurfaceKHR: %p, %x\n", createInfo.display, createInfo.surface);
+ 	err = fpCreateWaylandSurfaceKHR(m_instance, &createInfo, NULL, &m_surface);
+ #elif defined VK_USE_PLATFORM_XCB_KHR
+-	VkXcbSurfaceCreateInfoKHR surface_info = {};
+-	surface_info.sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR;
+-	surface_info.connection = (xcb_connection_t*)m_context_descriptor.m_user_data[0];
+-	surface_info.window = (xcb_window_t)(size_t)m_context_descriptor.m_user_data[1];
+-
+-	_logf("vkCreateXcbSurfaceKHR: %p, %x\n", surface_info.connection, surface_info.window);
+-	err = vkCreateXcbSurfaceKHR(m_instance, &surface_info, nullptr, &m_surface);
++	// The bundled Vulkan 1.0 headers predate VK_EXT_headless_surface.
++	struct HeadlessInfo { VkStructureType sType; const void *pNext; VkFlags flags; };
++	typedef VkResult (VKAPI_PTR *CreateHeadless)(VkInstance, const HeadlessInfo *,
++		const VkAllocationCallbacks *, VkSurfaceKHR *);
++	auto create = reinterpret_cast<CreateHeadless>(
++		vkGetInstanceProcAddr(m_instance, "vkCreateHeadlessSurfaceEXT"));
++	if (!create)
++		throw std::runtime_error("VK_EXT_headless_surface unavailable");
++	const HeadlessInfo info = { static_cast<VkStructureType>(1000256000), nullptr, 0 };
++	err = create(m_instance, &info, nullptr, &m_surface);
++	if (err != VK_SUCCESS)
++		throw std::runtime_error("vkCreateHeadlessSurfaceEXT failed");
+ #elif defined VK_USE_KHR_DISPLAY
+ 	struct Candidate
+ 	{
+@@ -5230,7 +5238,7 @@
+ 	_logf("vkGetPhysicalDeviceSurfaceCapabilitiesKHR\n");
+ 	err = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_gpu, m_surface, &caps);
+ 	LOGVKERROR(err);
+-	if (caps.minImageCount > caps.maxImageCount)
++	if (caps.maxImageCount && caps.minImageCount > caps.maxImageCount)
+ 	{
+ 		caps.maxImageCount = caps.minImageCount;
+ 	}
+@@ -5265,7 +5273,12 @@
+ 	//if (ctx_.extent.width == extent.width && ctx_.extent.height == extent.height)
+ 	//	return;
+ 
+-#if !defined(VK_USE_PLATFORM_SCREEN_QNX)
++#if defined(VK_USE_PLATFORM_XCB_KHR)
++	uint32_t image_count = 5;
++	if (caps.minImageCount > 5 || (caps.maxImageCount && caps.maxImageCount < 5) ||
++		!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
++		throw std::runtime_error("Headless capture requires five readable swapchain images");
++#elif !defined(VK_USE_PLATFORM_SCREEN_QNX)
+ 	uint32_t image_count = NUM_FRAMES;
+ #else /* VK_USE_PLATFORM_SCREEN_QNX */
+ 	uint32_t image_count = (int)(uintptr_t)m_context_descriptor.m_user_data[3];
+@@ -5344,6 +5357,9 @@
+ 	swapchain_info.imageExtent = extent;
+ 	swapchain_info.imageArrayLayers = 1;
+ 	swapchain_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | transfer_src_bit;
++#if defined(VK_USE_PLATFORM_XCB_KHR)
++	swapchain_info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++#endif
+ 	swapchain_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+ 	swapchain_info.preTransform = preTransform;
+ 	swapchain_info.compositeAlpha = composite_alpha;
+@@ -5460,8 +5476,8 @@
+ 		desired_instance_extension_names.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+ 		_logf("wayland surface");
+ #elif defined VK_USE_PLATFORM_XCB_KHR
+-		desired_instance_extension_names.push_back(VK_KHR_XCB_SURFACE_EXTENSION_NAME);
+-		_logf("xcb surface");
++		desired_instance_extension_names.push_back("VK_EXT_headless_surface");
++		_logf("headless surface");
+ #elif defined VK_USE_KHR_DISPLAY
+ 		desired_instance_extension_names.push_back(VK_KHR_DISPLAY_EXTENSION_NAME);
+ #elif defined VK_USE_PLATFORM_SCREEN_QNX

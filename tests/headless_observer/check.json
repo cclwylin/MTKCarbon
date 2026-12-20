@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_MTK_render_check",
+    "type": "GLOBAL",
+    "library_path": "./libRenderCheck.so",
+    "api_version": "1.3.0",
+    "implementation_version": "1",
+    "description": "Read the final mapped 1024x1024 RGBA8 renderheadless image"
+  }
+}

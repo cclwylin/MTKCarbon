@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_MTK_as_relocate",
+    "type": "GLOBAL",
+    "library_path": "./librelocate.so",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "Test-only relocation of AS address arrays in vkCmdUpdateBuffer"
+  }
+}

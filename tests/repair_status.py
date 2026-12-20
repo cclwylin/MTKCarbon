@@ -1,0 +1,158 @@
+"""Audit the exact cohort of 101 API errors and 2,924 API mismatches before resuming dEQP."""
+
+import argparse
+import csv
+import gzip
+import json
+import re
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+
+REPORTS = Path(__file__).resolve().parents[1] / "reports"
+BASELINE = REPORTS / "vk-repair-baseline.json.gz"
+DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
+# These CTS driver tests deliberately pass garbage pointers in ignored fields.
+# Keep the vendor error AND every independent result in the audit trail.
+DRIVER_CASES = {
+    "dEQP-VK.api.command_buffers.bad_inheritance_info_" + suffix
+    for suffix in ("invalid_type", "random", "random_cont", "random_data")
+}
+
+
+def exact(row, direction):
+    result = row.get(direction, {})
+    native = row.get("native_sha256", "")
+    return bool(
+        row.get("native") == "Pass"
+        and row.get("readbacks", 0) > 0
+        and result.get("match") is True
+        and not result.get("error")
+        and re.fullmatch("[a-f0-9]{64}", native)
+        and result.get("capture_sha256") == result.get("replay_sha256") == native
+    )
+
+
+def verdict(row, before):
+    if row["index"] != before["index"] or row["case"] != before["case"]:
+        raise ValueError("case identity changed")
+    if row == before:
+        return "pending"
+    if row["status"] == "pass" and all(exact(row, d) for d in DIRECTIONS):
+        return "both"
+    error = row.get("pvr_to_mtk", {}).get("error", "")
+    if (
+        row["case"] in DRIVER_CASES
+        and row["status"] == "cross_error"
+        and exact(row, "mtk_to_pvr")
+        and (error.startswith(("pvr exit -11 ", "pvr exit 0 PVRCarbon|ERROR: Invalid address")))
+    ):
+        return "driver_probe_vendor_record_error"
+    return "unresolved"
+
+
+def audit(cross):
+    original = json.loads(gzip.decompress(BASELINE.read_bytes()))
+    if Counter(r["status"] for r in original.values()) != {"mismatch": 2924, "cross_error": 101}:
+        raise ValueError("missing original failures")
+    results = {}
+    counts = {k: Counter() for k in ("cross_error", "mismatch")}
+    for file in sorted((cross / "batches/api").glob("*.json.gz")):
+        checkpoint = json.loads(gzip.decompress(file.read_bytes()))
+        for row in checkpoint["rows"]:
+            name = row["case"]
+            if name not in original:
+                continue
+            if name in results:
+                raise ValueError(f"duplicate record {name}")
+            before = original[name]
+            category = before["status"]
+            state = verdict(row, before)
+            counts[category][state] += 1
+            results[name] = {"initial": category, "verdict": state, "latest": row}
+    if results.keys() != original.keys():
+        raise ValueError("incomplete checkpoint set")
+    return {
+        "utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "results": results,
+        "counts": counts,
+        "ready": not any(c["unresolved"] + c["pending"] for c in counts.values()),
+    }
+
+
+def write_report(data):
+    lines = [
+        "# Vulkan API 錄放修復重測",
+        "",
+        (
+            f"更新時間 {data['utc']}。逐一核對原始測項名稱、索引與重測結果。"
+            "每例的原生讀回、兩份錄製時的讀回和兩份跨工具回放的 SHA-256 必須完全一致。"
+        ),
+        "",
+        "| 原始狀態 | 雙向相同 | 原廠錄製失敗的驅動測試 | 未解決 | 等待重測 |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for key, label in [("cross_error", "101 例技術錯誤"), ("mismatch", "2,924 例內容差異")]:
+        c = data["counts"][key]
+        lines.append(
+            f"| {label} | {c['both']:,} | {c['driver_probe_vendor_record_error']} | "
+            f"{c['unresolved']} | {c['pending']:,} |"
+        )
+    lines += [
+        "",
+        (
+            "依 dEQP-VK 原始碼 `vktApiCommandBuffersTests.cpp`，`bad_inheritance_info_*` "
+            "測試驅動是否忽略主要命令緩衝區的 `pInheritanceInfo`。其中四例含刻意無效的指標。"
+            "只有在原廠錄製發生已確認的指標錯誤，而且 MTK 錄製與原廠播放均符合原生讀回時，"
+            "才分開列為驅動測試。這些結果保留在全量進度的技術錯誤中，不計入雙向成功。"
+        ),
+        "",
+        "其中 12 個 X8_D24 blit 原本合批時讀回不一致。改為單獨執行後，[再測一次](vk-repair-x8.json)所有位元組仍相同，包含 X8。",
+        "",
+        "[101 例明細](vk-repair-101.csv) · [原始資料](vk-repair-baseline.json.gz) · [逐例重測資料](vk-repair.json.gz) · [全量進度](progress.md)",
+        "",
+    ]
+    with (REPORTS / "vk-repair-101.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(
+            [
+                "case",
+                "verdict",
+                "native_sha256",
+                "pvr_capture",
+                "mtk_replay",
+                "mtk_capture",
+                "pvr_replay",
+                "pvr_to_mtk_error",
+                "mtk_to_pvr_error",
+            ]
+        )
+        for name, entry in sorted(data["results"].items()):
+            if entry["initial"] != "cross_error":
+                continue
+            row = entry["latest"]
+            sides = [row.get(d, {}) for d in DIRECTIONS]
+            writer.writerow(
+                [
+                    name,
+                    entry["verdict"],
+                    row.get("native_sha256", ""),
+                    *(s.get(k, "") for s in sides for k in ("capture_sha256", "replay_sha256")),
+                    *(s.get("error", "").split("\n")[0] for s in sides),
+                ]
+            )
+    blob = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    (REPORTS / "vk-repair.json.gz").write_bytes(gzip.compress(blob, mtime=0))
+    (REPORTS / "vk-repair.md").write_text("\n".join(lines))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("cross", type=Path)
+    p.add_argument("--write", action="store_true")
+    args = p.parse_args()
+    data = audit(args.cross)
+    if args.write:
+        write_report(data)
+    print(json.dumps(data["counts"]))
+    raise SystemExit(0 if data["ready"] else 1)

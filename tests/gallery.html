@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>MTKCarbon · Sascha Willems 影像回歸測試</title>
+<style>
+:root{color-scheme:dark;--base:#0d121a;--panel:#151d28;--line:#2b3746;--text:#ecf1fa;--muted:#a7b6ca;--mint:#63e4bf;--red:#ff8993;--gold:#ffcc7c;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--text);font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,p{margin:0}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:7px 11px;min-width:0}
+button,select{cursor:pointer}
+button:hover,select:hover{border-color:var(--mint)}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+img{display:block;object-fit:contain;image-rendering:pixelated}
+header,.brand,.controls,.heading,.summary,.stats,.caption,.listitem,.mode,.row{display:flex;align-items:center;gap:10px}
+header,.heading,.caption,.row{justify-content:space-between}
+header{padding:18px 26px;border-bottom:1px solid var(--line);background:#121a25;flex-wrap:wrap}
+.brand{gap:14px}
+h1{font-size:18px;letter-spacing:.02em}
+.sub,.caption small,.hint{color:var(--muted);font-size:12px}
+.summary{gap:0}
+.summary button{display:flex;gap:9px;align-items:center;background:none;border:0;border-radius:0;padding:0 18px;color:var(--muted);white-space:nowrap}
+.summary button+button{border-left:1px solid var(--line)}
+.summary button:hover{color:var(--text)}
+.summary strong{font-size:23px;color:var(--text)}
+strong.ok,.ok{color:var(--mint)}
+strong.diff,.diff{color:var(--red)}
+strong.error,.error{color:var(--gold)}
+.layout{display:grid;grid-template-columns:clamp(275px,24vw,350px) minmax(0,1fr)}
+aside{align-self:start;position:sticky;top:0;display:flex;flex-direction:column;height:100vh;max-height:100dvh;border-right:1px solid var(--line);background:#101721}
+.filters{padding:16px 14px 10px}
+.filters input{flex:1;width:100%}
+.hint{margin-top:10px}
+#list{padding:0 9px 14px;overflow:auto;scrollbar-color:#405168 transparent}
+.listitem{background:none;justify-content:start;border:1px solid transparent;width:100%;padding:8px 7px;text-align:left}
+.listitem:hover{background:#1a2838}
+.listitem[aria-current=true]{background:#183535;border-color:#39746a}
+.listitem img,.thumb{width:54px;height:32px;border-radius:3px;background:#0a0e15;flex:none}
+.listitem b{font:12px/1.45 var(--mono);overflow-wrap:anywhere}
+.listitem span{font-size:11px;margin-left:auto;white-space:nowrap}
+main{width:100%;max-width:1250px;padding:24px 3%;margin:0 auto;min-width:0}
+.heading,.row,.controls{flex-wrap:wrap}
+h2{font:600 clamp(18px,2vw,28px)/1.35 var(--mono);overflow-wrap:anywhere}
+.badge{font-size:12px;border:1px solid currentColor;border-radius:20px;padding:2px 10px}
+.mode{border-radius:8px;background:#1f2a39;gap:0;padding:3px}
+.mode button{border:0;background:transparent;padding:5px 13px;font-weight:600;color:var(--muted)}
+.mode button[aria-pressed=true]{color:#062b25;background:var(--mint)}
+#diagnostic:not(:empty){padding:10px 14px;margin-top:12px;border-left:3px solid var(--gold);background:#302820;color:var(--gold);overflow-wrap:anywhere}
+.stats,article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.stats{gap:16px;margin:17px 0;padding:12px 16px}
+table{border-collapse:collapse;flex:1;text-align:right;font:13px/1.5 var(--mono)}
+th{font:12px system-ui;color:var(--muted)}
+td,th{padding:5px 6px}
+tbody tr{border-top:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left;font-family:system-ui}
+#native{display:flex;gap:10px;align-items:center;flex:none}
+#native>div{width:120px}
+#native img,#native .missing{height:68px}
+#native button{border-radius:6px}
+#native .sub{margin-top:4px;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.caption{padding:10px 13px;font-size:13px}
+.caption small{font-family:var(--mono)}
+.preview{cursor:zoom-in;width:100%;padding:0;border:0;border-radius:0;background:#070a10;display:block;position:relative}
+.preview:focus-visible{outline-offset:-3px}
+.preview img{width:100%}
+article img,.missing{aspect-ratio:16 / 9;max-height:340px}
+article img.square{aspect-ratio:1}
+.preview:hover:after{content:'放大 ⤢';position:absolute;bottom:8px;right:8px;font-size:11px;padding:3px 7px;border-radius:4px;background:#070a10bb}
+.missing{display:grid;place-items:center;color:var(--gold);background:#111821;width:100%}
+.line{padding:8px 13px;font-size:12px}
+footer{color:var(--muted);font-size:13px;margin-top:18px}
+footer p+p{margin-top:5px}
+dialog{width:min(95vw,1400px);border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:14px}
+dialog::backdrop{background:#060a11df}
+dialog img{margin:12px 0;width:100%;max-height:75vh}
+code{overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:1100px){.stats{gap:8px;padding:9px}#native>div{width:95px}#native img,#native .missing{height:54px} .stats{flex-wrap:wrap}.caption{flex-wrap:wrap}.summary button{padding:0 10px}td,th{padding:5px 3px}.line{padding:8px}.caption small{display:none}}
+@media(max-width:870px){.layout{display:block}aside{height:auto;position:static;border-right:0;border-bottom:1px solid var(--line)}#list{display:flex;gap:6px;padding:0 12px 9px}.listitem{width:auto;flex:none}.filters{padding:12px}.hint{margin-top:6px}main{padding:18px 12px}.controls{gap:6px}header{padding:15px}.summary button:first-child{padding-left:0}.stats{flex-wrap:wrap}}
+@media(max-width:575px){.grid{grid-template-columns:1fr}table{flex:auto;font-size:12px}th{font-size:11px}.stats{display:block}#native{justify-content:center;margin:0 auto 10px}#native>div{max-width:30%}.summary{width:100%;justify-content:space-between}.summary button{font-size:12px;gap:4px;padding:0 5px}.summary strong{font-size:19px}.brand svg{width:32px}h1{font-size:16px}.caption small{display:inline}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="42" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+      <path d="M4 12 22 2l18 10-18 10z" fill="#63e4bf"/>
+      <path d="M4 17 20 26v16L4 33z" fill="#359e94"/>
+      <path d="m24 26 16-9v16l-16 9z" fill="#a6f5de"/>
+    </svg>
+    <div><h1>MTKCarbon · 影像回歸測試</h1><p class="sub">Sascha Willems　/　Vulkan　/　RGBA8</p></div>
+  </div>
+  <div class="summary" id="summary" aria-label="按狀態篩選"></div>
+</header>
+<div class="layout">
+  <aside aria-label="範例清單">
+    <div class="filters">
+      <div class="controls">
+        <input id="query" type="search" aria-label="搜尋範例名稱" placeholder="搜尋範例名稱">
+        <select id="state" aria-label="測試結果"></select>
+      </div>
+      <p class="hint" id="hint"></p>
+    </div>
+    <div id="list"></div>
+  </aside>
+  <main>
+    <p hidden id="empty">沒有符合條件的範例。</p>
+    <div id="detail">
+      <div class="heading">
+        <div>
+          <div class="controls"><h2 id="name"></h2><span class="badge" id="status"></span></div>
+          <p class="sub" id="size"></p>
+        </div>
+        <div class="controls">
+          <div class="mode">
+            <button id="rgb">RGB</button>
+            <button id="alpha">Alpha</button>
+          </div>
+          <button id="prev" aria-label="上一個範例">←</button>
+          <button id="next" aria-label="下一個範例">→</button>
+        </div>
+      </div>
+      <div id="diagnostic"></div>
+      <div class="stats">
+        <div id="native"></div>
+        <table>
+          <thead><tr><th>左右差異</th><th>位元</th><th>位元組</th><th>像素</th><th>Alpha 位元組</th></tr></thead>
+          <tbody id="pairs"></tbody>
+        </table>
+      </div>
+      <div class="grid" id="frames"></div>
+      <footer>
+        <p id="method"></p>
+        <p>逐位元比較原始 RGBA8。RGB 顯示未與背景混合的色彩，Alpha 以黑色表示完全透明，白色表示完全不透明。切換顯示不會改變統計。</p>
+        <p>點選影像可放大並檢視原始 RGBA8 的 SHA-256。方向鍵 ← → 可切換範例。</p>
+      </footer>
+    </div>
+  </main>
+</div>
+<dialog id="zoom">
+  <div class="row"><b id="zoomTitle"></b><button id="close">關閉 ×</button></div>
+  <img id="large" alt="">
+  <code id="hash"></code>
+</dialog>
+<script type="application/json" id="dataset">@@DATA@@</script>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const {cases,assets} = JSON.parse(get('dataset').textContent);
+const labels = {all:'全部',ok:'一致',diff:'有差異',error:'未完成'};
+const display = n => n.toLocaleString('zh-TW');
+const source = (id,mode) => 'data:image/png;base64,' + assets[id][mode];
+function element(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+let selected = cases.find(c => c.name === location.hash.slice(1)) || cases[0];
+let visible = [], channel = 0;
+for (const [state,label] of Object.entries(labels)) {
+  const count = cases.filter(c => state === 'all' || c.state === state).length;
+  const button = element('button',label);
+  button.append(element('strong',count,state));
+  button.onclick = () => {get('state').value = state; get('query').value = ''; filter()};
+  get('summary').append(button);
+  get('state').add(new Option(label,state));
+}
+function photo(id,label) {
+  if (!id) return element('div','缺少影像','missing');
+  const button = element('button',undefined,'preview');
+  const img = element('img');
+  const desc = selected.name + ' · ' + label + ' · ' + (channel ? 'Alpha' : 'RGB');
+  img.src = source(id,channel);
+  img.alt = desc;
+  if (selected.size[0] === selected.size[1]) img.className = 'square';
+  button.append(img);
+  button.onclick = () => {
+    get('large').src = img.src;
+    get('large').alt = get('zoomTitle').textContent = desc;
+    get('hash').textContent = 'SHA-256　' + id;
+    get('zoom').showModal();
+  };
+  return button;
+}
+function render() {
+  get('detail').hidden = !visible.length;
+  get('empty').hidden = !!visible.length;
+  if (!visible.length) return;
+  const {name,ids,errors,size,state,native,pairs} = selected;
+  const headless = name === 'renderheadless';
+  const index = visible.indexOf(selected);
+  for (const [i,node] of Array.from(get('list').children).entries()) {
+    node.setAttribute('aria-current',i === index);
+  }
+  get('list').children[index].scrollIntoView({block:'nearest',inline:'nearest'});
+  get('name').textContent = name;
+  get('status').className = 'badge ' + state;
+  get('status').textContent = labels[state];
+  get('size').textContent = size.join(' × ') + ' px　·　' + (headless ? '離屏輸出' : '首個呈現畫面') + '　·　' + (index+1) + ' / ' + visible.length;
+  get('rgb').setAttribute('aria-pressed',!channel);
+  get('alpha').setAttribute('aria-pressed',!!channel);
+  get('prev').disabled = index === 0;
+  get('next').disabled = index === visible.length - 1;
+  get('diagnostic').replaceChildren(...errors.map(e => element('p',e)));
+  get('native').replaceChildren();
+  const controls = [[0,'原生基準'],[5,'PVR → PVR']];
+  if (headless) controls.push([6,'MTK → MTK']);
+  for (const [id,title] of controls) {
+    const frame = element('div');
+    frame.append(photo(ids[id],title),element('p',title,'sub'));
+    const delta = native[id-1];
+    if (delta && delta.bits) frame.append(element('small','與原生相差 ' + display(delta.bits) + ' 位元','diff'));
+    get('native').append(frame);
+  }
+  get('pairs').replaceChildren();
+  pairs.forEach((delta,i) => {
+    const tr = element('tr');
+    tr.append(element('td',i ? 'MTKCarbon 錄製' : 'PVRCarbon 錄製'));
+    for (const key of ['bits','bytes','pixels','alpha_bytes']) {
+      tr.append(element('td',delta ? display(delta[key]) : '—',!delta ? 'error' : delta[key] ? 'diff' : ''));
+    }
+    get('pairs').append(tr);
+  });
+  get('frames').replaceChildren();
+  const captions = ['PVRCarbon 錄製當下','PVRCarbon → MTKCarbon',
+                    'MTKCarbon 錄製當下','MTKCarbon → PVRCarbon'];
+  captions.forEach((title,i) => {
+    const card = element('article');
+    const cap = element('div',undefined,'caption');
+    cap.append(element('b',title),element('small',ids[i+1] ? ids[i+1].slice(0,10) : '—'));
+    const delta = native[i];
+    const line = delta ? '與原生相差 ' + display(delta.bits) + ' 位元　·　' + display(delta.pixels) +
+      ' 像素　·　Alpha ' + display(delta.alpha_bytes) + ' 位元組' : '無法與原生比較';
+    card.append(cap,photo(ids[i+1],title),element('p',line,'line ' + (!delta ? 'error' : delta.bits ? 'diff' : '')));
+    get('frames').append(card);
+  });
+  get('method').textContent = '每組左圖取自錄製當下，右圖為另一個播放器讀取該次錄製檔的結果。縮圖提供原生執行與同一工具錄放的對照。' +
+    (headless ? '此案例另驗證停用繪圖及變更背景透明度的結果。' : '');
+}
+function filter() {
+  const query = get('query').value.trim().toLowerCase();
+  const state = get('state').value;
+  visible = cases.filter(c => c.name.includes(query) && (state === 'all' || c.state === state));
+  get('hint').textContent = '顯示 ' + visible.length + ' / ' + cases.length + ' 個範例';
+  get('list').replaceChildren();
+  for (const c of visible) {
+    const button = element('button',undefined,'listitem');
+    const thumb = c.ids[0] ? element('img') : element('div',undefined,'thumb');
+    if (c.ids[0]) {thumb.alt = ''; thumb.src = source(c.ids[0],0)}
+    button.append(thumb,element('b',c.name),element('span',labels[c.state],c.state));
+    button.onclick = () => {selected = c; render()};
+    get('list').append(button);
+  }
+  if (!visible.includes(selected) && visible.length) selected = visible[0];
+  render();
+}
+get('query').oninput = filter;
+get('state').onchange = filter;
+get('rgb').onclick = () => {channel = 0; render()};
+get('alpha').onclick = () => {channel = 1; render()};
+get('prev').onclick = () => {selected = visible[visible.indexOf(selected)-1]; render()};
+get('next').onclick = () => {selected = visible[visible.indexOf(selected)+1]; render()};
+get('close').onclick = () => get('zoom').close();
+document.addEventListener('keydown', e => {
+  if (!visible.length || get('zoom').open || /^(INPUT|SELECT)$/.test(e.target.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'ArrowLeft') get('prev').click();
+  if (e.key === 'ArrowRight') get('next').click();
+});
+filter();
+</script>
+</body>
+</html>

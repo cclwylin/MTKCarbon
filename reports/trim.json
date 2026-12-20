@@ -1,0 +1,313 @@
+{
+  "fixture": "tests/trim_scene.cpp",
+  "fixture_sha256": "60b6af9d9efdee0cdb85142df631f1b87f19d8fbdf992a76669b0d15cac201bf",
+  "format": "160x90 RGBA8 including alpha, top row first",
+  "indexing": "zero-based inclusive, draws within one frame",
+  "inputs_sha256": {
+    "scene.gfxr": "1ee8bb771f157c3054242f6e1d17aa11694ba1740fcff6318ee8f93d3b5568fa",
+    "scene.pvrcbn": "6e7a4430460187cbcb445a73ab888d4faf6caee931ca272ded3d3a3b7e196341",
+    "original.pvrcbn": "b1a5ed1f4ba5b1abb890dd9df9a35aa80ccebf81b521e2d4fbc81b2055af1745"
+  },
+  "native_sha256": [
+    "c5e5fa462ec29e1451084be71ff79f0ff1465ba6a0bb3cadec50c207b3bd6f79",
+    "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+    "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+    "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+    "b737ee34d03a60ba2ba098db57cc8aa6dc0c15f9fb0d4c980a433f61f8011d97",
+    "658d7e5c72b663b6d365edd9fcfada00e63e7dbc754a71aa775226dbaecff96d"
+  ],
+  "native_draws_1_2_sha256": [
+    "aa59723402b6f7c841b80ae787a84316aa816876d23676d86b6819a5d66fa71c",
+    "4490bef9f7fca118d8d10726841d6bd343a82fd1867d08e14201cab94394aff5",
+    "6026d0cf10012693b1ffca8ad7db50d9ca393a3e19b08a4008372886bf2bb9fb",
+    "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+    "dd51411f5418b873bb1d0d5f31ea715c48972b1fa5929d45032ccae68e4de80b",
+    "1bd19aebf58de607fff5677d722394c0abf22584764695d65d7ed20481ffb005"
+  ],
+  "frames_per_player": 18,
+  "checks": [
+    {
+      "source": "scene.gfxr",
+      "operation": [
+        "convert"
+      ],
+      "output": "gfx_convert/output.pvrcbn",
+      "bytes": 3638,
+      "sha256": "87744e5e089574c033e942634fb40b143527c01206a1806293e8039bfb717e1d",
+      "verified_draws_per_frame": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "results": [
+        {
+          "frame": 0,
+          "reference_sha256": "c5e5fa462ec29e1451084be71ff79f0ff1465ba6a0bb3cadec50c207b3bd6f79",
+          "mtk_sha256": "c5e5fa462ec29e1451084be71ff79f0ff1465ba6a0bb3cadec50c207b3bd6f79",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "c5e5fa462ec29e1451084be71ff79f0ff1465ba6a0bb3cadec50c207b3bd6f79",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 1,
+          "reference_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 2,
+          "reference_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 3,
+          "reference_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 4,
+          "reference_sha256": "b737ee34d03a60ba2ba098db57cc8aa6dc0c15f9fb0d4c980a433f61f8011d97",
+          "mtk_sha256": "b737ee34d03a60ba2ba098db57cc8aa6dc0c15f9fb0d4c980a433f61f8011d97",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "b737ee34d03a60ba2ba098db57cc8aa6dc0c15f9fb0d4c980a433f61f8011d97",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 5,
+          "reference_sha256": "658d7e5c72b663b6d365edd9fcfada00e63e7dbc754a71aa775226dbaecff96d",
+          "mtk_sha256": "658d7e5c72b663b6d365edd9fcfada00e63e7dbc754a71aa775226dbaecff96d",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "658d7e5c72b663b6d365edd9fcfada00e63e7dbc754a71aa775226dbaecff96d",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "source": "scene.gfxr",
+      "operation": [
+        "trim",
+        "--frames",
+        "1-3"
+      ],
+      "output": "gfx_frames/output.pvrcbn",
+      "bytes": 7217,
+      "sha256": "a5cc0df4d0eb5e683b8080d5eb0e244defcf0aca1d8d9a60cdaa418cea8dd624",
+      "verified_draws_per_frame": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "results": [
+        {
+          "frame": 1,
+          "reference_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 2,
+          "reference_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 3,
+          "reference_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "source": "scene.gfxr",
+      "operation": [
+        "trim",
+        "--frame",
+        "3",
+        "--draws",
+        "1-2"
+      ],
+      "output": "gfx_draws/output.pvrcbn",
+      "bytes": 7033,
+      "sha256": "4a2ff46b0da279f83a285628b3bb2a8ad20dfbf12c17322f8157a704d97ce0c1",
+      "verified_draws_per_frame": [
+        1,
+        2
+      ],
+      "results": [
+        {
+          "frame": 3,
+          "reference_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "mtk_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "source": "scene.pvrcbn",
+      "operation": [
+        "trim",
+        "--frames",
+        "1-3"
+      ],
+      "output": "mtk_frames/output.pvrcbn",
+      "bytes": 3474,
+      "sha256": "705331c85a003aadd8f212c8d2b0b3a6ed88ffb9b4173d40cca63e9f948b8bde",
+      "verified_draws_per_frame": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "results": [
+        {
+          "frame": 1,
+          "reference_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 2,
+          "reference_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 3,
+          "reference_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "source": "scene.pvrcbn",
+      "operation": [
+        "trim",
+        "--frame",
+        "3",
+        "--draws",
+        "1-2"
+      ],
+      "output": "mtk_draws/output.pvrcbn",
+      "bytes": 3388,
+      "sha256": "f5cb1abdfa67ccc2fca040561e63578d027ca0d8abc321706c5dacc861141938",
+      "verified_draws_per_frame": [
+        1,
+        2
+      ],
+      "results": [
+        {
+          "frame": 3,
+          "reference_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "mtk_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "source": "original.pvrcbn",
+      "operation": [
+        "trim",
+        "--frames",
+        "1-3"
+      ],
+      "output": "pvr_frames/output.pvrcbn",
+      "bytes": 3480,
+      "sha256": "0d55b2b55d8fa64c2c8c71eb816b90cccc7bd9a72f69a5f347e377cbd8b3164f",
+      "verified_draws_per_frame": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "results": [
+        {
+          "frame": 1,
+          "reference_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "4183b5192e28a786a83955393ff2411ce070802072e57801b175277616c65357",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 2,
+          "reference_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "7f4b4f10af41f9eea1562cbf6968ec8f8ff8d6e9baf3060f36c00220b5c168bb",
+          "pvr_different_bits": 0
+        },
+        {
+          "frame": 3,
+          "reference_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "d26684663cc91d79830a8fcbf4af40c2e9dbd66b9df0aa338956e40f3e4a7e1b",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "source": "original.pvrcbn",
+      "operation": [
+        "trim",
+        "--frame",
+        "3",
+        "--draws",
+        "1-2"
+      ],
+      "output": "pvr_draws/output.pvrcbn",
+      "bytes": 3397,
+      "sha256": "801db6b6d850df86868d8f891df020acf5ccdcca5d8b8ae57758639d2222a83e",
+      "verified_draws_per_frame": [
+        1,
+        2
+      ],
+      "results": [
+        {
+          "frame": 3,
+          "reference_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "mtk_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "mtk_different_bits": 0,
+          "pvr_sha256": "48603f35ec6007d9a8e98cf2c77d7f7f431d79fc932fb02d547c8157b034839c",
+          "pvr_different_bits": 0
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "passed": true
+}

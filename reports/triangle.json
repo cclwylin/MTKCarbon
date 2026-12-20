@@ -1,0 +1,74 @@
+[
+  {
+    "test": "PVRCarbon_to_MTKCarbon",
+    "mode": "standalone",
+    "passed": true,
+    "bytes": 57600,
+    "different_bytes": 0,
+    "expected_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+    "actual_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386"
+  },
+  {
+    "test": "MTKCarbon_to_PVRCarbon_triangle",
+    "mode": "standalone",
+    "passed": true,
+    "bytes": 57600,
+    "different_bytes": 0,
+    "expected_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+    "actual_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386"
+  },
+  {
+    "test": "MTKCarbon_to_MTKCarbon_triangle",
+    "mode": "standalone",
+    "passed": true,
+    "bytes": 57600,
+    "different_bytes": 0,
+    "expected_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+    "actual_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386"
+  },
+  {
+    "test": "MTKCarbon_to_PVRCarbon_no_draw",
+    "mode": "standalone",
+    "passed": true,
+    "bytes": 57600,
+    "different_bytes": 0,
+    "expected_sha256": "9f469876eb47d119a766eed37e62929000ea5bda44bc5d03be3d42824d784286",
+    "actual_sha256": "9f469876eb47d119a766eed37e62929000ea5bda44bc5d03be3d42824d784286"
+  },
+  {
+    "test": "MTKCarbon_to_MTKCarbon_no_draw",
+    "mode": "standalone",
+    "passed": true,
+    "bytes": 57600,
+    "different_bytes": 0,
+    "expected_sha256": "9f469876eb47d119a766eed37e62929000ea5bda44bc5d03be3d42824d784286",
+    "actual_sha256": "9f469876eb47d119a766eed37e62929000ea5bda44bc5d03be3d42824d784286"
+  },
+  {
+    "test": "edit_record",
+    "mode": "source-assisted",
+    "passed": true,
+    "bytes": 43200,
+    "different_bytes": 0,
+    "expected_sha256": "e842115d732632d8fbc086f0857b5ee1f3a8ad686ae42d394b6a2435f86b5139",
+    "actual_sha256": "e842115d732632d8fbc086f0857b5ee1f3a8ad686ae42d394b6a2435f86b5139"
+  },
+  {
+    "test": "edit_play",
+    "mode": "source-assisted",
+    "passed": true,
+    "bytes": 43200,
+    "different_bytes": 0,
+    "expected_sha256": "e842115d732632d8fbc086f0857b5ee1f3a8ad686ae42d394b6a2435f86b5139",
+    "actual_sha256": "e842115d732632d8fbc086f0857b5ee1f3a8ad686ae42d394b6a2435f86b5139"
+  },
+  {
+    "test": "edit_vendor",
+    "mode": "source-assisted",
+    "passed": true,
+    "bytes": 43200,
+    "different_bytes": 0,
+    "expected_sha256": "e842115d732632d8fbc086f0857b5ee1f3a8ad686ae42d394b6a2435f86b5139",
+    "actual_sha256": "e842115d732632d8fbc086f0857b5ee1f3a8ad686ae42d394b6a2435f86b5139"
+  }
+]

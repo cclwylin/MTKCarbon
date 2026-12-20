@@ -1,0 +1,98 @@
+{
+  "conservativeraster": {
+    "native": {
+      "returncode": 249,
+      "one_frame": false,
+      "missing_extensions": [
+        "VK_EXT_conservative_rasterization"
+      ]
+    }
+  },
+  "descriptorbuffer": {
+    "native": {
+      "returncode": 0,
+      "one_frame": true
+    },
+    "player": {
+      "returncode": 1,
+      "saved_frame": false,
+      "first_error": "PVRCarbon|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT (Frame 0 Call 241): 'Unimplemented'"
+    }
+  },
+  "descriptorheap": {
+    "native": {
+      "returncode": 249,
+      "one_frame": false,
+      "missing_extensions": [
+        "VK_EXT_descriptor_heap"
+      ]
+    }
+  },
+  "descriptorheapuntyped": {
+    "native": {
+      "returncode": 249,
+      "one_frame": false,
+      "missing_extensions": [
+        "VK_EXT_descriptor_heap",
+        "VK_KHR_shader_untyped_pointers"
+      ]
+    }
+  },
+  "deviceaddresscommands": {
+    "native": {
+      "returncode": 249,
+      "one_frame": false,
+      "missing_extensions": [
+        "VK_KHR_device_address_commands"
+      ]
+    }
+  },
+  "fragmentshaderbarycentrics": {
+    "native": {
+      "returncode": 249,
+      "one_frame": false,
+      "missing_extensions": [
+        "VK_KHR_fragment_shader_barycentric"
+      ]
+    }
+  },
+  "hostimagecopy": {
+    "native": {
+      "returncode": 0,
+      "one_frame": true
+    },
+    "recorder": {
+      "returncode": -11,
+      "one_frame": false
+    }
+  },
+  "raytracinggltf": {
+    "native": {
+      "returncode": 0,
+      "one_frame": true
+    },
+    "player": {
+      "returncode": -11,
+      "saved_frame": false
+    }
+  },
+  "raytracingtextures": {
+    "native": {
+      "returncode": 0,
+      "one_frame": true
+    },
+    "player": {
+      "returncode": -11,
+      "saved_frame": false
+    }
+  },
+  "variablerateshading": {
+    "native": {
+      "returncode": 249,
+      "one_frame": false,
+      "missing_extensions": [
+        "VK_KHR_fragment_shading_rate"
+      ]
+    }
+  }
+}

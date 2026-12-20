@@ -1,0 +1,22 @@
+[
+  {
+    "case": "SNL Aster Basin v3.1",
+    "mode": "source-assisted",
+    "direction": "PVRCarbon_to_MTKCarbon",
+    "time_s": 29,
+    "passed": true,
+    "rgb_differences": 0,
+    "expected_sha256": "9020d3c64ac70fd5afa3eefe78d73ba4fd3539b4bb30e66f02729b30c0ce8319",
+    "actual_sha256": "9020d3c64ac70fd5afa3eefe78d73ba4fd3539b4bb30e66f02729b30c0ce8319"
+  },
+  {
+    "case": "SNL Aster Basin v3.1",
+    "mode": "source-assisted",
+    "direction": "MTKCarbon_to_PVRCarbon",
+    "time_s": 29.25,
+    "passed": true,
+    "rgb_differences": 0,
+    "expected_sha256": "b99cac64ed9cd17cdaabad1aad2544f42105b063b24c3cb43ab03e36ab3264e9",
+    "actual_sha256": "b99cac64ed9cd17cdaabad1aad2544f42105b063b24c3cb43ab03e36ab3264e9"
+  }
+]

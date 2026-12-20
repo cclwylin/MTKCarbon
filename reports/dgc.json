@@ -1,0 +1,238 @@
+{
+  "suite": "dEQP-VK.dgc.ext.compute.conditional_rendering.general",
+  "scope": "取清單前 8 例。4 例需要獨立的運算佇列，原生回報 NotSupported。另 4 例使用通用佇列，在兩個交叉錄放方向皆通過。",
+  "revision": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "platform": "Mesa llvmpipe Vulkan 1.4.305, Linux x86-64",
+  "tool": "PVRCarbon|PVRCarbonPlayer Version 0.17 Build Version 26.2@4801535a0756",
+  "cases": [
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_false_cq",
+      "status": "skip",
+      "native": "NotSupported"
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_false_inverted_flag_cq",
+      "status": "skip",
+      "native": "NotSupported"
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_false_inverted_flag_uq",
+      "status": "pass",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e",
+        "replay_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e",
+        "replay_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e"
+      }
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_false_uq",
+      "status": "pass",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c",
+        "replay_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c",
+        "replay_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c"
+      }
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_true_cq",
+      "status": "skip",
+      "native": "NotSupported"
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_true_inverted_flag_cq",
+      "status": "skip",
+      "native": "NotSupported"
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_true_inverted_flag_uq",
+      "status": "pass",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c",
+        "replay_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c",
+        "replay_sha256": "1acd855e4657b0c3f4e203d3452dbfd1cf66eff0101b0ac539f0570f06990f9c"
+      }
+    },
+    {
+      "case": "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_true_uq",
+      "status": "pass",
+      "native": "Pass",
+      "readbacks": 1,
+      "native_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e",
+      "pvr_to_mtk": {
+        "match": true,
+        "capture_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e",
+        "replay_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e"
+      },
+      "mtk_to_pvr": {
+        "match": true,
+        "capture_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e",
+        "replay_sha256": "97817834608ee8338c9bb3266665c461f7470099e89dd5218d502857f4235a4e"
+      }
+    }
+  ],
+  "bundles": {
+    "pvr.pvrcbn": {
+      "size": 10116,
+      "sha256": "c305bc8eb0b41aeba2b6e6888ee67cca969f0fb0ee7dd014339384586b24eff4"
+    },
+    "mtk.pvrcbn": {
+      "size": 6065,
+      "sha256": "80cc4a5963819729e1ded5e0473558858fbfac5c55fda74c4f3f134911fa409d"
+    }
+  },
+  "capture": {
+    "inputs": [
+      "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_false_inverted_flag_uq",
+      "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_false_uq",
+      "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_true_inverted_flag_uq",
+      "dEQP-VK.dgc.ext.compute.conditional_rendering.general.classic_bind_with_count_buffer_condition_true_uq"
+    ],
+    "pvr_parameters": {
+      "PVRCARBON_frame_grab_enable": "false",
+      "PVRCARBON_memory_tracking_mode": "compare"
+    },
+    "deqp_arguments": [
+      "--deqp-caselist-file=selected.list",
+      "--deqp-log-filename=record.qpa",
+      "--deqp-log-images=disable"
+    ]
+  },
+  "observer": "tests/deqp_cs，VK_LAYER_MTK_compute_observer。每例只有一筆讀回，依序為 8 位元組的小端序長度和 4 位元組的實際輸出。合計 48 位元組，其中 16 位元組為資料。雜湊涵蓋長度欄位。",
+  "readbacks": {
+    "native": {
+      "raw_size": 48,
+      "sha256": "f4d16bdb4583d3698d73f5b337aa81321adbc639cffe25323240a446aa9a50c3",
+      "uint32_values": [
+        777,
+        0,
+        0,
+        777
+      ]
+    },
+    "pvr_record": {
+      "raw_size": 48,
+      "sha256": "f4d16bdb4583d3698d73f5b337aa81321adbc639cffe25323240a446aa9a50c3",
+      "uint32_values": [
+        777,
+        0,
+        0,
+        777
+      ]
+    },
+    "mtk_record": {
+      "raw_size": 48,
+      "sha256": "f4d16bdb4583d3698d73f5b337aa81321adbc639cffe25323240a446aa9a50c3",
+      "uint32_values": [
+        777,
+        0,
+        0,
+        777
+      ]
+    },
+    "pvr_to_mtk": {
+      "raw_size": 48,
+      "sha256": "f4d16bdb4583d3698d73f5b337aa81321adbc639cffe25323240a446aa9a50c3",
+      "uint32_values": [
+        777,
+        0,
+        0,
+        777
+      ]
+    },
+    "mtk_to_pvr": {
+      "raw_size": 48,
+      "sha256": "f4d16bdb4583d3698d73f5b337aa81321adbc639cffe25323240a446aa9a50c3",
+      "uint32_values": [
+        777,
+        0,
+        0,
+        777
+      ]
+    },
+    "mtk_to_mtk": {
+      "raw_size": 48,
+      "sha256": "f4d16bdb4583d3698d73f5b337aa81321adbc639cffe25323240a446aa9a50c3",
+      "uint32_values": [
+        777,
+        0,
+        0,
+        777
+      ]
+    }
+  },
+  "vendor_control": {
+    "pvr_to_pvr": {
+      "command": [
+        "PVRCarbonPlayer",
+        "--offscreen",
+        "pvr.pvrcbn"
+      ],
+      "exit": 1,
+      "readbacks": 0,
+      "log_excerpt": [
+        "PVRCarbon|INFORMATION: Skipping call vkCreateIndirectCommandsLayoutEXT (Frame 0 Call 52) as it failed at record time",
+        "PVRCarbon|ERROR: File loading has finished (1 error, 0 warnings)",
+        "PVRCarbon|ERROR: * Unrecognised tag (Id: 0)",
+        "PVRCarbon|Finished"
+      ]
+    },
+    "export": {
+      "command": [
+        "PVRCarbonToTxt",
+        "--single-line",
+        "-o=pvr.txt",
+        "pvr.pvrcbn"
+      ],
+      "exit": 0,
+      "log_excerpt": [
+        "PVRCarbon|ERROR: File loading has finished (1 error, 0 warnings)",
+        "PVRCarbon|ERROR: * Unrecognised tag (Id: 0)"
+      ]
+    },
+    "mtk_to_pvr": {
+      "command": [
+        "PVRCarbonPlayer",
+        "--offscreen",
+        "mtk.pvrcbn"
+      ],
+      "exit": 0,
+      "log_excerpt": [
+        "PVRCarbon|File loading has finished (0 errors, 0 warnings)",
+        "PVRCarbon|Finished"
+      ]
+    }
+  },
+  "interpretation": "在這份原廠錄製中，0x0400029f 的 PUSH_CONSTANT token 後沒有讀取端所需的 union 內容。原廠工具在第 52 個呼叫後失去同步。MTK 播放器只在管線佈局有唯一一個 4 位元組的 compute push constant 範圍，且兩個 token 是零偏移 PUSH_CONSTANT 和緊接其後的 DISPATCH、stride 相符時，才由佈局還原缺失範圍。MTK 錄製時則寫入實際的指標存在記號和 VkPushConstantRange。這些觀察限於受測版本與此類型的佈局。",
+  "negative_control": {
+    "change": "將原廠呼叫串流第一個 vkCreatePipelineLayout 的唯一 push constant range 大小從 4 改為 8 位元組，其他欄位不變。原本缺少的 token 資訊不再能唯一決定。",
+    "exit": 1,
+    "readbacks": 0,
+    "log_excerpt": [
+      "MTKCarbon: call 18 0400029f vkCreateIndirectCommandsLayoutEXT, offset 8952, stopped at 9092: ambiguous indirect token"
+    ]
+  }
+}

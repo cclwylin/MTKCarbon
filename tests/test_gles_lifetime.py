@@ -1,0 +1,280 @@
+"""Verify captured glIs* packets against responses from the replay object namespace."""
+
+import ctypes as C
+import struct
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from gles_play import Player, Stream
+
+
+class GLESObjectLifetimeTests(unittest.TestCase):
+    def setUp(self):
+        self.player = Player.__new__(Player)
+        self.player.current = 1
+        # A single application name can refer to different objects in each namespace.
+        self.ctx = self.player.ctx = SimpleNamespace(
+            context=1,
+            buffers={},
+            fbos={},
+            objects={},
+            rbos={},
+            textures={},
+            queries={7: 101},
+            samplers={7: 102},
+            feedback_objects={7: 103},
+            vaos={7: 104},
+            check=Mock(),
+        )
+
+    def packet(self, result, *, key=7, errors=0):
+        packet = struct.pack("<IQII", key, errors, result, 0x0200009F)
+        with patch("gles_play._read", return_value=([packet], {})):
+            self.player.s = Stream("in-memory")
+
+    def test_namespace_and_return_value(self):
+        for op, name, live in (
+            (0xCA, "glIsQuery", 101),
+            (0xCB, "glIsSampler", 102),
+            (0xCD, "glIsTransformFeedback", 103),
+            (0x32A, "glIsVertexArray", 104),
+        ):
+            for actual in (0, 1):
+                with self.subTest(op=op, actual=actual):
+                    query = Mock(return_value=actual)
+                    self.ctx.fn = Mock(return_value=query)
+                    self.packet(actual)
+                    self.player.gl(op)
+                    self.ctx.fn.assert_called_once_with(name, "u", C.c_ubyte)
+                    query.assert_called_once_with(live)
+                    self.assertEqual(self.player.s.get(), 0x0200009F)
+                    self.packet(1 - actual)
+                    with self.assertRaisesRegex(ValueError, "expected tag"):
+                        self.player.gl(op)
+
+    def test_deleted_name_is_not_passed_to_driver(self):
+        self.ctx.queries.clear()
+        query = Mock(return_value=0)
+        self.ctx.fn = Mock(return_value=query)
+        self.packet(0)
+        self.player.gl(0xCA)
+        query.assert_called_once_with(0)
+
+    def test_array_buffer_first_bind_allocates_once(self):
+        key = 0x343A22C0
+        packet = struct.pack("<IIQ", 0x8892, key, 0)
+        for es3 in (False, True):
+            self.ctx.es3 = es3
+            self.ctx.bindings = {}
+            self.ctx.buffers = {}
+            bind = Mock()
+            generate = Mock(side_effect=lambda n, p: setattr(p._obj, "value", 42))
+            self.ctx.fn = lambda name, fmt: {"glGenBuffers": generate, "glBindBuffer": bind}[name]
+            with patch("gles_play._read", return_value=([packet * 2], {})):
+                self.player.s = Stream("in-memory")
+            self.player.gl(3)
+            self.player.gl(3)
+            self.assertEqual(self.ctx.buffers, {key: 42})
+            self.assertEqual(self.ctx.bindings[0x8892], key)
+            generate.assert_called_once()
+            self.assertEqual([call.args for call in bind.call_args_list], [(0x8892, 42)] * 2)
+
+    def test_implicit_binding_excludes_indexed_targets_and_recorded_errors(self):
+        self.ctx.fn = Mock()
+        for op, packet, error in (
+            (3, struct.pack("<IIQ", 0x8892, 7, 1), "binding error"),
+            (3, struct.pack("<IIQ", 0x8A11, 7, 0), "unbound GLES buffer"),
+            (0x90, struct.pack("<IIIQ", 0x8892, 1, 7, 0), "unbound GLES buffer"),
+        ):
+            with patch("gles_play._read", return_value=([packet], {})):
+                self.player.s = Stream("in-memory")
+            with self.assertRaisesRegex(ValueError, error):
+                self.player.gl(op)
+        self.ctx.fn.assert_not_called()
+
+    def test_error_list_rejected_before_dispatch(self):
+        self.ctx.fn = Mock()
+        self.packet(0, errors=1)
+        with self.assertRaisesRegex(ValueError, "object query error"):
+            self.player.gl(0xCA)
+        self.ctx.fn.assert_not_called()
+
+    def end_query(self, actual, *, target=0x8C2F, errors=(0x502,)):
+        packet = struct.pack("<IQ", target, len(errors))
+        packet += b"".join(struct.pack("<I", e) for e in errors)
+        with patch(
+            "gles_play._read",
+            return_value=([packet + struct.pack("<I", 0x020000CA)], {}),
+        ):
+            self.player.s = Stream("in-memory")
+        end, error = Mock(), Mock(return_value=actual)
+        self.ctx.fn = lambda name, *args: {"glEndQuery": end, "glGetError": error}[name]
+        self.player.gl(0xA8)
+        end.assert_called_once_with(target)
+        if errors:
+            error.assert_called_once_with()
+        else:
+            error.assert_not_called()
+        self.ctx.check.assert_called_once_with()
+        self.assertEqual(self.player.s.get(), 0x020000CA)
+
+    def test_end_query_after_active_query_deletion(self):
+        self.end_query(0x502)
+
+    def test_end_query_success(self):
+        self.end_query(0, errors=())
+
+    def test_end_query_requires_matching_driver_error(self):
+        for actual in (0, 0x500):
+            with (
+                self.subTest(actual=actual),
+                self.assertRaisesRegex(ValueError, "glEndQuery error mismatch"),
+            ):
+                self.end_query(actual)
+
+    def test_end_query_rejects_other_recorded_errors(self):
+        for target, errors in (
+            (0x8C2F, (0x500,)),
+            (0x8C2F, (0x502, 0x502)),
+            (0x1234, (0x502,)),
+        ):
+            with (
+                self.subTest(target=target, errors=errors),
+                self.assertRaisesRegex(ValueError, "recorded glEndQuery error"),
+            ):
+                self.end_query(errors[0], target=target, errors=errors)
+
+
+class UngeneratedNameTests(unittest.TestCase):
+    cases = (
+        (0x8E, "glBeginQuery", "queries", (0x8C2F,)),
+        (0x92, "glBindSampler", "samplers", (0,)),
+        (0x93, "glBindTransformFeedback", "feedback_objects", (0x8E22,)),
+        (0x327, "glBindVertexArray", "vaos", ()),
+    )
+
+    def setup_call(self, case, *, key=0xFFFFFFFE, errors=(0x502,), observed=0x502,
+                   recorded=0x502, prefix=None):
+        op, fn, namespace, args = case
+        if prefix is not None:
+            args = prefix
+        self.call = Mock()
+        self.is_obj = Mock(return_value=0)
+        self.get_error = Mock(return_value=observed)
+        functions = {fn: self.call, "glGetError": self.get_error,
+                     fn.replace("Begin", "Is").replace("Bind", "Is"): self.is_obj}
+        self.p = Player.__new__(Player)
+        self.p.current = 1
+        self.c = self.p.ctx = SimpleNamespace(
+            context=1, check=Mock(), bind_array=Mock(), feedback_queries={7},
+            fn=lambda name, *rest: functions[name],
+        )
+        self.objects = {7: 0xFFFFFFFF}
+        setattr(self.c, namespace, self.objects)
+        wire = struct.pack("<" + "I" * (len(args) + 1) + "Q", *args, key, len(errors))
+        wire += b"".join(struct.pack("<I", e) for e in errors)
+        wire += struct.pack("<IQI", 0x0200003C, 0, recorded)
+        with patch("gles_play._read", return_value=([wire], {})):
+            self.p.s = Stream("in-memory")
+
+    def test_invalid_name_preserves_bindings_and_command_alignment(self):
+        for case in self.cases:
+            with self.subTest(fn=case[1]):
+                self.setup_call(case)
+                self.p.gl(case[0])
+                self.call.assert_called_once_with(*case[3], 0xFFFFFFFD)
+                self.assertEqual(self.objects, {7: 0xFFFFFFFF})
+                self.assertEqual(self.c.feedback_queries, {7})
+                self.c.bind_array.assert_not_called()
+                self.assertEqual(self.c.check.call_count, 2)
+                self.get_error.assert_called_once_with()
+                self.assertEqual(self.p.s.get("IQI"), (0x0200003C, 0, 0x502))
+
+    def test_reject_unknown_names_without_matching_wire_error(self):
+        for change in (dict(errors=()), dict(errors=(0x501,)), dict(errors=(0x502, 0x502)),
+                       dict(recorded=0), dict(key=7), dict(key=0), dict(prefix=(0x8C88,))):
+            with self.subTest(change=change):
+                self.setup_call(self.cases[0], **change)
+                with self.assertRaises(ValueError):
+                    self.p.gl(0x8E)
+                self.call.assert_not_called()
+
+    def test_wrong_or_preexisting_driver_error_is_not_a_match(self):
+        for result in (0, 0x500):
+            self.setup_call(self.cases[0], observed=result)
+            with self.assertRaisesRegex(ValueError, "glBeginQuery error mismatch"):
+                self.p.gl(0x8E)
+        self.setup_call(self.cases[0])
+        self.c.check.side_effect = ValueError("prior error")
+        with self.assertRaisesRegex(ValueError, "prior error"):
+            self.p.gl(0x8E)
+        self.call.assert_not_called()
+
+    def test_valid_generated_names_use_the_live_mapping(self):
+        for case in self.cases:
+            with self.subTest(fn=case[1]):
+                self.setup_call(case, key=7, errors=(), recorded=0)
+                self.p.gl(case[0])
+                self.call.assert_called_once_with(*case[3], 0xFFFFFFFF)
+                self.is_obj.assert_not_called()
+                if case[0] == 0x327:
+                    self.c.bind_array.assert_called_once_with(7)
+                if case[0] == 0x8E:
+                    self.assertFalse(self.c.feedback_queries)
+
+
+class DeleteActiveFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self.p = Player.__new__(Player)
+        self.p.current = 1
+        self.deleted = []
+        self.error = Mock(return_value=0x502)
+        functions = {
+            "glDeleteTransformFeedbacks": lambda n, ids: self.deleted.append(list(ids)),
+            "glGetError": self.error,
+        }
+        self.c = self.p.ctx = SimpleNamespace(
+            context=1, check=Mock(), feedback_objects={7: 21, 8: 22},
+            feedback_slots={(21, 0): (5, 17), (22, 0): (6, 18)},
+            binding=Mock(side_effect={0x8E25: 21, 0x8E24: 1}.__getitem__),
+            fn=lambda name, *rest: functions[name],
+        )
+
+    def replay(self, key=7, errors=(0x502,), recorded=0x502):
+        wire = struct.pack("<IQQIQ", 1, 0x1234, 1, key, len(errors))
+        wire += b"".join(struct.pack("<I", e) for e in errors)
+        wire += struct.pack("<IQI", 0x0200003C, 0, recorded)
+        with patch("gles_play._read", return_value=([wire], {})):
+            self.p.s = Stream("in-memory")
+        self.p.gl(0xA2)
+        self.assertEqual(self.p.s.get("IQI"), (0x0200003C, 0, recorded))
+
+    def test_failed_then_successful_deletion(self):
+        self.replay()
+        self.assertEqual(self.c.feedback_objects, {7: 21, 8: 22})
+        self.assertEqual(self.c.feedback_slots[(21, 0)], (5, 17))
+        self.error.return_value = 0
+        self.replay(errors=(), recorded=0)
+        self.assertEqual(self.deleted, [[21], [21]])
+        self.assertEqual(self.c.feedback_objects, {8: 22})
+        self.assertEqual(self.c.feedback_slots, {(22, 0): (6, 18)})
+
+    def test_invalid_error_or_unbound_object(self):
+        for change in ({"errors": (0x501,)}, {"errors": (0x502, 0x502)},
+                       {"key": 8}, {"key": 9}, {"recorded": 0}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replay(**change)
+        self.assertEqual(self.deleted, [])
+
+    def test_failed_deletion_requires_driver_match(self):
+        self.error.return_value = 0
+        with self.assertRaisesRegex(ValueError, "glDeleteTransformFeedbacks error mismatch"):
+            self.replay()
+        self.assertEqual(self.c.feedback_objects[7], 21)
+        self.assertIn((21, 0), self.c.feedback_slots)
+
+    def test_deletion_must_preserve_active_binding(self):
+        self.c.binding.side_effect = [21, 1, 0]
+        with self.assertRaisesRegex(ValueError, "changed after failed deletion"):
+            self.replay()

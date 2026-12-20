@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_MTKCarbon_check",
+    "type": "GLOBAL",
+    "library_path": "./libcheck.so",
+    "api_version": "1.3.0",
+    "implementation_version": "1",
+    "description": "Read a single known coherent staging buffer after vkQueueWaitIdle"
+  }
+}

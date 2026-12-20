@@ -1,0 +1,52 @@
+"""Check readback layout and byte boundaries independently of the pixels."""
+
+import unittest
+
+from gles_coverage import direct_regions_match, replay_regions
+
+
+class ReadRegionsTests(unittest.TestCase):
+    def setUp(self):
+        self.rects = [(1, 1, 2, 2), (0, 0, 1, 2)]
+        self.full = [(0, 0, 4, 3), (0, 0, 2, 2)]
+        self.src = [(1, 4, 3, 0x1908), (1, 2, 2, 0x80E1)]
+        self.swaps = [(0, *s[1:]) for s in self.src]
+        self.raw = bytes(range(64))
+
+    def test_direct_needs_identical_rectangles_and_read_sources(self):
+        match = direct_regions_match
+        self.assertTrue(match(self.rects, self.rects, self.src, self.src))
+        self.assertFalse(match([], [], [], []))
+        self.assertFalse(match(self.rects, self.full, self.src, self.src))
+        self.assertFalse(match(self.rects, self.rects, self.src, self.swaps))
+        self.assertFalse(match(self.rects, self.rects, self.src, self.src[:1]))
+        other = [(1, 5, 3, 0x1908), self.src[1]]
+        self.assertFalse(match(self.rects, self.rects, self.src, other))
+
+    def test_identical_invalid_sources_and_out_of_bounds_are_rejected(self):
+        for rect, src in [((3, 1, 2, 1), self.src[0]), ((0, -1, 1, 1), self.src[0]),
+                          ((0, 0, 0, 1), self.src[0]), ((0, 1, 1), self.src[0]),
+                          (self.rects[0], (1, 4, 3, 0x1907)),
+                          (self.rects[0], (1, 4, 4097, 0x1908)),
+                          (self.rects[0], self.swaps[0])]:
+            with self.subTest(rect=rect, src=src):
+                self.assertFalse(direct_regions_match([rect], [rect], [src], [src]))
+                self.assertIsNone(replay_regions(self.raw[:48], [rect], self.full[:1],
+                                                 [src], self.swaps[:1]))
+
+    def test_swap_observations_use_each_source_stride_and_offset(self):
+        data = replay_regions(self.raw, self.rects, self.full, self.src, self.swaps)
+        self.assertEqual(data, self.raw[20:28] + self.raw[36:44] +
+                         self.raw[48:52] + self.raw[56:60])
+
+    def test_no_truncated_or_extra_data_and_no_guessing_layout(self):
+        for raw in (self.raw[:-1], self.raw + b"\x00"):
+            self.assertIsNone(replay_regions(raw, self.rects, self.full, self.src, self.swaps))
+        for rects, targets in [
+            (self.full[:1], self.swaps), (self.full, self.src), (self.full, []),
+            ([(1, 0, 4, 3), self.full[1]], self.swaps),
+            (self.full, [(0, 4, 3, 0x80E1), self.swaps[1]]),
+            (self.full, [(0, 3, 4, 0x1908), self.swaps[1]]),
+        ]:
+            with self.subTest(rects=rects, targets=targets):
+                self.assertIsNone(replay_regions(self.raw, self.rects, rects, self.src, targets))

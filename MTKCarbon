@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""MTKCarbon — independent, profile-specific PVRT.SLE recorder and player."""
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+import bundle
+import reader
+import transfer
+import writer
+
+
+def encode_log(path, output):
+    if not path.is_file() or not path.stat().st_size:
+        raise ValueError("no supported submissions observed. Check Vulkan layer loading and workload")
+    if path.stat().st_size > 272 * 1024**2:
+        raise ValueError("recording log too large")
+    rows = [line.split() for line in path.read_text("ascii").splitlines() if line]
+    names = [r[0] for r in rows]
+    if "unsupported" in names:
+        raise ValueError(
+            "unsupported submitted commands: "
+            + ", ".join(sorted({" ".join(row[1:]) for row in rows if row[0] == "unsupported"}))
+        )
+    if names == ["clear", "submit"]:
+        import clear_writer
+
+        _, w, h, *rgba = rows[0]
+        clear_writer.write(output, int(w), int(h), tuple(map(float, rgba)))
+        return "clear"
+    if names == ["buffer", "update", "buffer", "copy", "submit", "shader", "dispatch", "copy", "submit"]:
+        import compute_writer
+
+        a, b = rows[0][1], rows[2][1]
+        if (
+            rows[0][2:] != ["128"]
+            or rows[2][2:] != ["128"]
+            or rows[1][1:4] != [a, "0", "128"]
+            or rows[3][1:] != [a, b, "0", "0", "128"]
+            or rows[7][1:] != [b, a, "0", "0", "128"]
+        ):
+            raise ValueError("unexpected compute staging layout")
+        compute_writer.write(
+            output, bytes.fromhex(rows[5][1]), tuple(map(int, rows[6][1:])), bytes.fromhex(rows[1][4])
+        )
+        return "compute"
+    writer.write(output, *transfer.parse(rows))
+    return "transfer"
+
+
+def command(args):
+    cmd = args.command
+    if cmd[:1] == ["--"]:
+        cmd = cmd[1:]
+    if not cmd:
+        raise ValueError("provide the application after --")
+    return cmd
+
+
+def sample_profile(name):
+    """Classify the pinned binaries without consulting any reference capture."""
+    if name in ("deqp-gles2", "deqp-gles3", "deqp-gles31"):
+        return "gles"
+    if name == "renderheadless":
+        return "renderheadless"
+    cohort = Path(__file__).resolve().parent / "tests" / "sascha90.txt"
+    if name in cohort.read_text().split():
+        return "full"
+    return "auto"
+
+
+def record(args):
+    if args.profile == "auto":
+        args.profile = sample_profile(Path(command(args)[0]).name)
+    if args.frames != 1 and args.profile not in ("full", "gles"):
+        raise ValueError("multi-frame recording requires full or gles")
+    target = args.output.absolute()
+    if args.live_buffer and (
+        args.profile not in ("full", "gles") or args.rgba or target == args.live_buffer.absolute()
+    ):
+        raise ValueError(
+            "use --live-buffer with --profile full or gles and separate output paths, omit --rgba"
+        )
+    if args.rgba and target == args.rgba.absolute():
+        raise ValueError("use separate paths for the recording and RGBA output")
+    if target.exists():
+        raise ValueError(f"output already exists: {target}")
+    with tempfile.TemporaryDirectory(dir=target.parent) as t:
+        path = Path(t) / "events"
+        out = Path(t) / "out.pvrcbn"
+        env = dict(os.environ, VK_LAYER_PATH=str(transfer.NATIVE))
+        if args.rgba and args.profile not in ("full", "renderheadless", "gles"):
+            raise ValueError("--rgba requires --profile full, gles or renderheadless")
+        if args.profile == "gles":
+            import gles_record
+
+            dest = args.live_buffer or args.rgba
+            if dest and dest.exists():
+                raise ValueError("readback output already exists")
+            gles_record.record(command(args), out, rgba=dest, frames=args.frames)
+            profile = "gles"
+        elif args.profile == "full":
+            import full
+
+            full.record(
+                command(args),
+                path,
+                out,
+                env,
+                args.rgba,
+                args.live_buffer,
+                args.buffer_size,
+                args.ordinal,
+                args.frames,
+                args.skip_waits,
+                args.wait_stride,
+            )
+            profile = "full"
+        elif args.profile == "renderheadless":
+            import render_writer
+
+            env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTK_render", MTK_RENDER_LOG=str(path))
+            if args.rgba:
+                if args.rgba.exists():
+                    raise ValueError("RGBA output already exists")
+                observer = transfer.NATIVE.parent / "tests/headless_observer"
+                env.update(
+                    VK_INSTANCE_LAYERS="VK_LAYER_MTK_render:VK_LAYER_MTK_render_check",
+                    VK_LAYER_PATH=env["VK_LAYER_PATH"] + ":" + str(observer),
+                    MTK_RENDER_RAW=str(args.rgba.absolute()),
+                )
+            subprocess.run(command(args), check=True, env=env)
+            if args.rgba and (not args.rgba.is_file() or args.rgba.stat().st_size != 4194304):
+                raise ValueError("expected one 1024x1024 RGBA8 image")
+            if not path.is_file() or path.stat().st_size != 1848:
+                raise ValueError("expected a complete renderheadless capture")
+            render_writer.write(out, path.read_bytes())
+            profile = "renderheadless"
+        elif args.profile == "triangle":
+            import triangle_writer
+
+            env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTK_triangle", MTK_TRIANGLE_LOG=str(path))
+            subprocess.run(command(args), check=True, env=env)
+            if not path.is_file() or not 312 <= path.stat().st_size <= 65536:
+                raise ValueError("expected one complete Sascha triangle frame")
+            triangle_writer.write(out, path.read_bytes())
+            profile = "triangle"
+        else:
+            env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTKCARBON_record", MTKCARBON_LOG=str(path))
+            subprocess.run(command(args), check=True, env=env)
+            profile = encode_log(path, out)
+        # A hard link publishes only a completed file, without overwriting a prior run.
+        os.link(out, target)
+    print(f"MTKCarbon recorded {profile} -> {target}", file=sys.stderr)
+
+
+def inspect(args):
+    for number, (name, part) in enumerate(bundle.read_parts(args.input, max_calls=512 << 20)):
+        result = reader.index(part, allow_worker=number > 0)
+        result["member"] = name
+        result["counts"] = Counter(hit["name"] for hit in result["candidates"])
+        if not args.calls:
+            result.pop("candidates")
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+
+
+def play(args):
+    profile = args.profile
+    if profile not in ("full", "offscreen", "gles"):
+        parts = list(bundle.read_parts(args.input, max_calls=512 << 20))
+        part = parts[0][1]
+        if profile == "auto":
+            meta, spans = reader.blocks(part)
+            profile = sample_profile(meta["process"])
+            first = reader.u32(part, spans[0][0])
+            if first >> 24 in (1, 2):
+                profile = "gles"
+            elif args.buffer_size is not None:
+                profile = "offscreen"
+            elif meta["build"] == "MTKCarbon" and first == 0x04020007:
+                profile = "full"
+        if profile in ("full", "gles", "offscreen"):
+            del parts, part
+        elif len(parts) != 1:
+            raise ValueError("expected exactly one calls part")
+        elif profile == "auto":
+            counts = Counter(c["name"] for c in reader.index(part)["candidates"])
+            profile = (
+                "renderheadless"
+                if counts["vkCmdDrawIndexed"] == 3
+                else "triangle"
+                if counts["vkCmdDrawIndexed"]
+                else "compute"
+                if counts["vkCmdDispatch"]
+                else "clear"
+                if counts["vkCmdClearColorImage"]
+                else "transfer"
+            )
+    if args.frames != 1 and profile not in ("full", "offscreen", "gles"):
+        raise ValueError("multi-frame playback requires full, offscreen or gles")
+    report = {"profile": profile, "frames": args.frames}
+    if profile == "full":
+        import full
+
+        payload, width, height = full.play_with_extent(args.input, args.frames)
+        buffers = [payload]
+        report.update(width=width, height=height, format="RGBA8")
+    elif profile == "gles":
+        import gles_play
+
+        payload, kind = gles_play.play_with_format(args.input, frames=args.frames)
+        buffers = [payload]
+        report.update(format=kind)
+        if kind in ("RGBA8", "BGRA8"):
+            report.update(row_order="bottom-up")
+    elif profile == "offscreen":
+        if args.buffer_size is None or args.ordinal < 1:
+            raise ValueError("specify the coherent output --buffer-size and a positive --ordinal")
+        import benchmark_stream
+
+        buffers = [
+            benchmark_stream.play_buffer(
+                args.input,
+                args.buffer_size,
+                args.ordinal,
+                args.frames,
+                args.skip_waits,
+                args.wait_stride,
+            )
+        ]
+    elif profile == "compute":
+        import compute
+
+        buffers = [compute.run(part)]
+    elif profile in ("clear", "triangle", "renderheadless"):
+        if profile == "triangle":
+            import triangle as renderer
+        elif profile == "renderheadless":
+            import render_headless as renderer
+        else:
+            import clear as renderer
+        width, height, pixels = renderer.run(part)
+        buffers = [pixels]
+        report.update(width=width, height=height, format="RGBA8")
+    else:
+        buffers = transfer.run(part)
+    if args.output:
+        if len(buffers) == 1:
+            with args.output.open("xb") as f:
+                f.write(buffers[0])
+        else:
+            args.output.mkdir()
+            for index, data in enumerate(buffers):
+                (args.output / f"{index}.bin").write_bytes(data)
+    report["readback"] = [
+        dict(bytes=len(b), sha256=sha256(b).hexdigest(), first16=b[:16].hex()) for b in buffers
+    ]
+    print(json.dumps(report))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    subs = cli.add_subparsers(required=True)
+    p = subs.add_parser("record", help="run a supported application under our layer")
+    p.add_argument("-o", "--output", required=True, type=Path)
+    p.add_argument(
+        "--profile",
+        choices=("auto", "triangle", "renderheadless", "full", "gles"),
+        default="auto",
+        help="full for the 89 presented samples, renderheadless for offscreen rendering",
+    )
+    p.add_argument(
+        "--rgba", type=Path, help="save live RGBA8 when recording full, gles or renderheadless"
+    )
+    p.add_argument("--live-buffer", type=Path, help="save the selected coherent benchmark output")
+    p.add_argument("--frames", type=int, default=1, help="expected frame count (1 to 1000)")
+    p.add_argument(
+        "--skip-waits", type=int, default=0, help="initial offscreen vkQueueWaitIdle calls to skip"
+    )
+    p.add_argument("--wait-stride", type=int, default=1, help="offscreen vkQueueWaitIdle interval")
+    p.add_argument("--buffer-size", type=int, choices=(4096, 57600, 460800))
+    p.add_argument("--ordinal", type=int, default=1, help="1-based index of buffers matching the size")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    p.set_defaults(func=record)
+    p = subs.add_parser("inspect", help="metadata and partial opcode index (heuristic)")
+    p.add_argument("input", type=Path)
+    p.add_argument("--calls", action="store_true")
+    p.set_defaults(func=inspect)
+    p = subs.add_parser("play", help="execute a supported capture")
+    p.add_argument("input", type=Path)
+    p.add_argument(
+        "--profile",
+        default="auto",
+        choices=(
+            "auto",
+            "transfer",
+            "compute",
+            "clear",
+            "triangle",
+            "renderheadless",
+            "full",
+            "offscreen",
+            "gles",
+        ),
+    )
+    p.add_argument("--frames", type=int, default=1, help="expected frame count (1 to 1000)")
+    p.add_argument(
+        "--skip-waits", type=int, default=0, help="initial offscreen vkQueueWaitIdle calls to skip"
+    )
+    p.add_argument("--wait-stride", type=int, default=1, help="offscreen vkQueueWaitIdle interval")
+    p.add_argument("--buffer-size", type=int, choices=(4096, 57600, 460800))
+    p.add_argument("--ordinal", type=int, default=1, help="1-based index of buffers matching the size")
+    p.add_argument("-o", "--output", type=Path, help="new raw file or directory for several buffers")
+    p.set_defaults(func=play)
+    import trim
+
+    trim.register(subs)
+    import snl
+
+    snl.register(subs)
+    import sascha
+
+    sascha.register(subs)
+    if sys.argv[1:2] == ["sascha"] and "--" in sys.argv:
+        split = sys.argv.index("--")
+        args = cli.parse_args(sys.argv[1:split])
+        args.command = sys.argv[split + 1 :]
+    else:
+        args = cli.parse_args()
+    if hasattr(args, "frames") and (
+        not 1 <= args.frames <= 1000 or args.skip_waits < 0 or args.wait_stride < 1
+    ):
+        cli.error("require 1 to 1000 frames, nonnegative wait offset and positive stride")
+    args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+        sys.exit(f"MTKCarbon: {exc}")

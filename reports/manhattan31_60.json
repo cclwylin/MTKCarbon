@@ -1,0 +1,158 @@
+{
+  "workload": "gl_manhattan31",
+  "upstream": "89aa956f43836798d1eaaab8ec32d3dc8b02eead",
+  "format": "160x90 RGBA8, bottom row first, alpha preserved",
+  "time_ms": [
+    0,
+    1000,
+    2000,
+    3000,
+    4000,
+    5000,
+    6000,
+    7000,
+    8000,
+    9000,
+    10000,
+    11000,
+    12000,
+    13000,
+    14000,
+    15000,
+    16000,
+    17000,
+    18000,
+    19000,
+    20000,
+    21000,
+    22000,
+    23000,
+    24000,
+    25000,
+    26000,
+    27000,
+    28000,
+    29000,
+    30000,
+    31000,
+    32000,
+    33000,
+    34000,
+    35000,
+    36000,
+    37000,
+    38000,
+    39000,
+    40000,
+    41000,
+    42000,
+    43000,
+    44000,
+    45000,
+    46000,
+    47000,
+    48000,
+    49000,
+    50000,
+    51000,
+    52000,
+    53000,
+    54000,
+    55000,
+    56000,
+    57000,
+    58000,
+    59000
+  ],
+  "step_ms": 1000,
+  "scene_frames": 60,
+  "blank": [],
+  "streams": {
+    "native": {
+      "sha256": "308b1d288fa120b9090d9b9d661c816941ca3e5d7e515601c70bc48b6b203165",
+      "distinct": 60
+    },
+    "pvr_live": {
+      "sha256": "308b1d288fa120b9090d9b9d661c816941ca3e5d7e515601c70bc48b6b203165",
+      "distinct": 60
+    },
+    "mtk_live": {
+      "sha256": "308b1d288fa120b9090d9b9d661c816941ca3e5d7e515601c70bc48b6b203165",
+      "distinct": 60
+    },
+    "mtk_play": {
+      "sha256": "308b1d288fa120b9090d9b9d661c816941ca3e5d7e515601c70bc48b6b203165",
+      "distinct": 60
+    },
+    "pvr_play": {
+      "sha256": "308b1d288fa120b9090d9b9d661c816941ca3e5d7e515601c70bc48b6b203165",
+      "distinct": 60
+    }
+  },
+  "traces": {
+    "pvr": {
+      "bytes": 262346630,
+      "sha256": "ee074feea36ad35912e77b09ad93b2b955e582ee544fa36b7e457d934241d5e3",
+      "draw_dispatch_order_sha256": "e2cf22e46e429197247ff693d1df71071495df7aed975f848a4f90bbd214a63e",
+      "presents": 60,
+      "calls": {
+        "glDrawElements": 12117,
+        "glDrawElementsInstanced": 972,
+        "glDrawArrays": 1453,
+        "glDispatchCompute": 300,
+        "glDrawArraysIndirect": 60,
+        "glDrawArraysInstanced": 360
+      }
+    },
+    "mtk": {
+      "bytes": 93132853,
+      "sha256": "d03a3469ba48925bd7a2343e92032ba9b462d634172f6d4dd974bde12dcea5b0",
+      "draw_dispatch_order_sha256": "e2cf22e46e429197247ff693d1df71071495df7aed975f848a4f90bbd214a63e",
+      "presents": 60,
+      "calls": {
+        "glDrawElements": 12117,
+        "glDrawElementsInstanced": 972,
+        "glDrawArrays": 1453,
+        "glDispatchCompute": 300,
+        "glDrawArraysIndirect": 60,
+        "glDrawArraysInstanced": 360
+      }
+    }
+  },
+  "comparisons": {
+    "native_vs_pvr_live": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_mtk_live": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_mtk_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "native_vs_pvr_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "pvr_live_vs_mtk_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    },
+    "mtk_live_vs_pvr_play": {
+      "exact": 60,
+      "bits": 0,
+      "differences": {}
+    }
+  },
+  "png_matches_raw": true,
+  "same_draw_dispatch_counts": true,
+  "same_draw_dispatch_order": true,
+  "passed": true
+}

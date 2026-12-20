@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MTKCarbon · dEQP 群組結果</title>
+<style>
+:root{color-scheme:dark;--back:#0c121b;--panel:#141f2e;--edge:#2a394c;--light:#ebf4ff;--muted:#a7b8cd;--mint:#61e7ba;--peach:#ffbd8a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--back);color:var(--light);font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1152px;margin:0 auto;padding:22px 4vw 60px}
+header,nav,.filter,.cards{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--edge);padding-bottom:16px}
+.brand{font:700 19px ui-monospace,monospace;letter-spacing:.04em}
+.brand b,a{color:var(--mint)} a{text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:clamp(23px,3.6vw,34px);margin:22px 0 4px}
+p,small{color:var(--muted);margin:8px 0 20px}
+.cards{gap:10px;align-items:stretch}
+.cards div{border:1px solid var(--edge);background:var(--panel);flex:1 1 180px;border-radius:9px;padding:14px 16px;color:var(--muted);font-size:14px}
+.cards b{color:var(--light);display:block;font:600 25px/1.6 ui-monospace,monospace}
+.cards .pass b,.yes{color:var(--mint)}.cards .attention b,.limited{color:var(--peach)}
+.filter{margin:24px 0 12px;gap:9px}
+button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--edge);padding:7px 12px;border-radius:6px}
+button,select{cursor:pointer}
+button[aria-pressed=true]{background:var(--mint);color:#0c2420;border-color:var(--mint);font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--mint)}
+input{flex:1;min-width:144px}input::placeholder{color:var(--muted)}
+.frame{max-height:62vh;overflow:auto;border-radius:8px;border:1px solid var(--edge)}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+tr{border-bottom:1px solid var(--edge)}
+tr:last-child{border-bottom:none}
+tbody tr:hover{background:var(--panel)}
+th,td{text-align:right;padding:9px 13px}
+th{color:var(--muted);font-size:13px;background:#1a283b;position:sticky;top:0}
+td{font:14px/1.5 ui-monospace,monospace}
+td:first-child,th:first-child,td:last-child,th:last-child{text-align:left}
+td:last-child{font:14px system-ui,sans-serif}
+.muted{color:var(--muted)}
+output{display:block;color:var(--muted);margin:10px 0 8px;font-size:14px}
+aside{border-left:3px solid var(--peach);padding:5px 14px;margin:18px 0;background:#171e28}
+aside p{margin:6px 0}
+@media(max-width:650px){.cards div{flex-basis:42%;padding:10px}.cards b{font-size:19px}th,td{padding:8px}nav{font-size:14px;gap:11px}}
+</style></head>
+<body><main>
+<header><div class="brand"><b>MTK</b>Carbon</div><nav><a href="gallery.html">Sascha 90</a><a href="sequences.html">逐幀比對</a><a href="coverage.md">驗證方法</a></nav></header>
+<h1>dEQP 群組結果</h1>
+<p>Linux x86-64　·　Mesa 軟體繪圖　·　PVRCarbon 2026 R2　·　原始位元組比對，容許差異為 0 bit</p>
+<div class="cards" id="cards"></div>
+<div class="filter">
+<button id="vk" aria-pressed="true">Vulkan</button>
+<button id="gl" aria-pressed="false">OpenGL ES</button>
+<input id="q" aria-label="搜尋群組" placeholder="搜尋群組" type="search">
+<select id="mode" aria-label="篩選結果">
+<option value="all">全部結果</option><option value="yes">有雙向相符</option>
+<option value="limited">需輔助或未通過</option><option value="muted">無可比對輸出</option>
+</select>
+</div>
+<output id="count"></output>
+<div class="frame"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+<p id="caption"></p>
+<aside id="note"></aside>
+<nav><a href="vk-summary.csv">Vulkan 統計 CSV</a><a href="vk-by-case.csv.gz">逐案索引 CSV.GZ</a><a href="gles-coverage.csv">GLES 統計 CSV</a></nav>
+</main>
+<script>
+const data=@@DATA@@;
+const el=id=>document.getElementById(id);
+const fmt=n=>Number(n).toLocaleString('en-US');
+let vk=true;
+function card(label,value,cls=''){
+ const item=document.createElement('div'),big=document.createElement('b');
+ item.className=cls;item.append(label,big);big.textContent=value;return item;
+}
+function line(node,arr,type,cls=''){
+ const tr=document.createElement('tr');
+ for(const [i,value] of arr.entries()){
+  const c=document.createElement(type);
+  c.textContent=typeof value==='number'?fmt(value):value;
+  if(i===arr.length-1)c.className=cls;
+  tr.append(c);
+ }
+ node.append(tr);
+}
+function render(){
+ const a=vk?data.vk:data.gles,s=vk?data.summary:data.gl;
+ const n=vk?s.compared:s.cross_attempts-s.no_reference;
+ const both=s.both;
+ el('vk').setAttribute('aria-pressed',String(vk));
+ el('gl').setAttribute('aria-pressed',String(!vk));
+ el('cards').replaceChildren(
+  card('分組抽測',fmt(a.length)+' 組'),
+  card('完整清單',fmt(s.catalog)+' 例'),
+  card('有讀回且雙向相符',fmt(both)+' / '+fmt(n),'pass'),
+  card(vk?'需轉換層或改寫':'未雙向通過',fmt(n-both)+' 例',n===both?'pass':'attention')
+ );
+ const head=el('head'),body=el('body');
+ head.replaceChildren();body.replaceChildren();
+ line(head,['群組','清單',vk?'原生抽測 Pass':'原生 Pass','可比對','原廠 → MTK','MTK → 原廠','雙向相符','結果'],'th');
+ const needle=el('q').value.toLowerCase().trim();
+ for(const r of a){
+  if(!r.group.toLowerCase().includes(needle))continue;
+  const m=vk?r.compared:+r.cross_attempts-r.no_reference;
+  const b=+r.both,good=vk?(r.screen.Pass||0):+r.passed;
+  const cls=!m?'muted':b===m?'yes':'limited';
+  if(el('mode').value!=='all' && (el('mode').value==='yes'?b===0:cls!==el('mode').value))continue;
+  const status=!m?(good?'無可比對輸出':'本輪無原生 Pass'):b===m?'測得相符':vk?'另有 '+r.assisted+' 例需輔助':'尚有 '+(m-b)+' 例未通過';
+  line(body,[r.group,+r.catalog,good,m,m?+r.pvr_to_mtk:'—',m?+r.mtk_to_pvr:'—',m?b:'—',status],'td',cls);
+ }
+ el('count').textContent='顯示 '+body.children.length+' / '+a.length+' 組　·　各列均為測例數，未測者不計入通過';
+ el('caption').textContent=vk?'原生抽測 Pass 來自獨立的能力檢查。可比對欄合併分組測試、緩衝區、計算及影像批次，以完整名稱去重。兩者取樣不同。':'此表只計分組探測。額外的清屏與計算專項另有報告，請勿相加。未成功錄製、播放或取得讀回均不算相符。';
+ el('note').innerHTML=vk?'<p>反向直接播放仍有兩類限制。<a href="as-relocate.json">3 個光線查詢案例</a>與<a href="binding-model.md"> 6 個裝置位址案例</a>加入輔助處理後均相符。上述相符欄僅計直接播放。</p>':'<p>專項驗證涵蓋 <a href="gles-ssbo.md">GLES 3.1 全部 195 個計算測例</a>與<a href="gles-suite.md"> 41 個清屏測例</a>，兩方向各比對 202 次計算讀回與 562 張清屏影像。<a href="gles-coverage.md">查看分組方法</a></p>';
+}
+function choose(v){vk=v;el('q').value='';el('mode').value='all';render()}
+el('vk').onclick=()=>choose(true);el('gl').onclick=()=>choose(false);
+el('q').oninput=render;el('mode').onchange=render;render();
+</script></body></html>

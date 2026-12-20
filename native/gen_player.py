@@ -1,0 +1,354 @@
+"""Generate the matching headless player from the same registry and opcode list."""
+
+from gen_full import (
+    canonical,
+    commands,
+    decl,
+    extensions,
+    fields,
+    length,
+    opcodes,
+    shapes,
+    skip_record,
+    special,
+    types,
+)
+
+names = [
+    n
+    for n in opcodes
+    if (not skip_record(n) or "DebugUtils" in n)
+    and n not in ("vkCreateInstance", "vkEnumeratePhysicalDevices")
+]
+# Vulkan output queries are consumed but never submitted. Walk the serialized
+# pNext chain with the same bounded object decoder as command inputs.
+extensions.extend(
+    """
+VkPhysicalDeviceProtectedMemoryFeatures
+VkMemoryDedicatedRequirements
+VkSamplerYcbcrConversionImageFormatProperties
+VkPhysicalDevicePointClippingProperties
+VkPhysicalDeviceDescriptorIndexingProperties
+VkPhysicalDeviceRobustness2PropertiesEXT
+VkPhysicalDeviceSubgroupProperties
+VkPhysicalDeviceSubgroupSizeControlProperties
+VkPhysicalDeviceMaintenance3Properties
+VkPhysicalDeviceMaintenance4Properties
+VkPhysicalDeviceMaintenance5Properties
+VkPhysicalDeviceMaintenance6Properties
+VkPhysicalDeviceDepthStencilResolveProperties
+VkPhysicalDeviceAccelerationStructurePropertiesKHR
+VkPhysicalDeviceTransformFeedbackPropertiesEXT
+VkPhysicalDeviceInlineUniformBlockProperties
+VkPhysicalDeviceFloatControlsProperties
+VkPhysicalDeviceIDProperties
+VkPhysicalDeviceDriverProperties
+VkPhysicalDeviceVulkan11Properties
+VkPhysicalDeviceVulkan12Properties
+VkPhysicalDeviceVulkan13Properties
+VkPhysicalDeviceMeshShaderPropertiesEXT
+VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT
+VkPhysicalDeviceConservativeRasterizationPropertiesEXT
+VkPhysicalDeviceSampleLocationsPropertiesEXT
+VkPhysicalDeviceDescriptorBufferPropertiesEXT
+VkPhysicalDeviceLineRasterizationProperties
+VkPhysicalDeviceFragmentShadingRatePropertiesKHR
+VkPhysicalDeviceShaderObjectPropertiesEXT
+""".split()
+)
+structures = shapes(
+    names
+    + [
+        "vkGetPhysicalDeviceProperties2",
+        "vkCreateInstance",
+        "vkGetPhysicalDeviceImageFormatProperties2",
+        "vkGetBufferMemoryRequirements2",
+    ]
+)
+
+
+def read_member(m, prefix=""):
+    n, t = m.findtext("name"), m.findtext("type")
+    v = prefix + n
+    if n == "lineStipplePattern":  # uint16_t occupying a four-byte wire slot
+        return f"{v} = uint16_t(s.get<uint32_t>());"
+    if t == "VkIndirectCommandsTokenDataEXT":
+        # The original recorder can omit data for a zero-offset push token.
+        # Accept this only when the next token header follows it immediately;
+        # recoverToken() subsequently requires a unique matching pipeline range.
+        return """if (a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT &&
+      (s.peek<uint32_t>() != 0 || s.peek<uint32_t>(4) != VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT)) {
+    s.require(s.get<uint64_t>(), "missing indirect push range");
+    auto token = s.alloc<VkIndirectCommandsPushConstantTokenEXT>();
+    unpack(s,token->updateRange);
+    a.data.pPushConstant = token;
+  }"""
+    if n == "pNext":
+        return f"{v}=read_chain(s);"
+    if t == "VkAllocationCallbacks" or n in ("ppGeometries", "pShaderGroupCaptureReplayHandle"):
+        return f's.require(!s.get<uint64_t>(), "unexpected {n}");'
+    if t == "VkAccelerationStructureGeometryDataKHR":
+        return "read_geometry(s,a);"
+    d = decl(m)
+    if "*" not in d:
+        if "[" in (m.find("name").tail or ""):
+            return f"read_fixed(s,{v});"
+        if t == "VkDeviceAddress" or special(m):
+            return f"{v}{special(m)}=s.addresses.translate(s.get<uint64_t>());"
+        return f"unpack(s,{v});"
+    if n == "pQueueFamilyIndices":
+        # On dEQP, the pointer is nonnull but ignored under EXCLUSIVE.
+        # Carbon serializes a zero-length array even with queueFamilyIndexCount=1.
+        return f"{v}=read_families(s,a);"
+    if n == "ppBuildRangeInfos":
+        return f"{v}=read_ranges(s,infoCount,pInfos);"
+    size = length(m, prefix)
+    if t == "char":
+        if d.count("*") == 2:
+            return f"{v}=s.strings({size});"
+        return f"{v}=s.string();"
+    if t == "void":
+        return f"{v}=s.blob({size},{str(n == 'pValues' or (n == 'pData' and not prefix)).lower()});"
+    assert d.count("*") == 1, (d, n)
+    return f"{v}=read_pointer<{t}>(s,{size or '-1'});"
+
+
+def command(n):
+    c = commands[canonical(commands, n)]
+    ret = c.findtext("proto/type")
+    params = fields(c)
+    args = ", ".join(m.findtext("name") for m in params)
+    print(f"case {opcodes[n]:#x}: {{")
+    print(f'  s.name="{n}";')
+    out = []
+    for m in params:
+        d = decl(m)
+        key = m.findtext("name")
+        if n == "vkCmdPushDescriptorSetWithTemplate" and key == "pData":
+            print("  auto pData=read_push(s,descriptorUpdateTemplate,layout,set);")
+            continue
+        if n == "vkBeginCommandBuffer" and key == "pBeginInfo":
+            print("  auto pBeginInfo=read_begin(s,commandBuffer);")
+            continue
+        if n == "vkCmdSetBlendConstants" and key == "blendConstants":
+            print('  s.require(s.get<uint64_t>(), "missing blend constants");')
+            print("  float blendConstants[4]; for (auto &v : blendConstants) unpack(s,v);")
+            continue
+        if "*" in d and "const" not in d:
+            print(f"  bool has_{key}=s.get<uint64_t>()!=0;")
+            out.append(m)
+        else:
+            print(f"  {d}{{}}; " + read_member(m))
+    if ret != "void":
+        print(f"  auto recorded=s.get<{ret}>();")
+    for m in out:
+        key, t = m.findtext("name"), m.findtext("type")
+        if key == "pData":
+            print('  s.require(has_pData && dataSize<=1048576, "shader group size");')
+            print("  auto expected=s.bytes(dataSize); auto pData=s.alloc<unsigned char>(dataSize);")
+            continue
+        if key == "ppData":
+            print(
+                '  s.require(has_ppData, "missing mapped pointer"); void* mapped=nullptr; auto ppData=&mapped;'
+            )
+            print("  auto mappedToken=s.get<uint64_t>();")
+            continue
+        length_expr = length(m)
+        elem_count = length_expr or "1"
+        print(f"  auto {key}=has_{key}?s.alloc<{t}>({elem_count}):nullptr;")
+        if length_expr:
+            print(f"  if({key}) s.count({elem_count});")
+        if t == "uint32_t":
+            print(f'  s.require({key}!=nullptr,"missing result"); *{key}=s.get<uint32_t>();')
+            print(f"  auto original_{key}=*{key};")
+        else:
+            print(f"  auto tokens_{key}=s.handles({key}?{elem_count}:0);")
+    if n in (
+        "vkCreateBuffer",
+        "vkAllocateMemory",
+        "vkCreateAccelerationStructureKHR",
+        "vkCreateRayTracingPipelinesKHR",
+    ):
+        print("  s.skip(8);")
+    if n == "vkCreateSwapchainKHR":
+        print('  const auto expectedImages = s.get<uint32_t>();')
+        print('  s.require(expectedImages && expectedImages <= 32, "invalid swapchain image count");')
+    if "DebugUtils" in n:
+        for m in params:
+            print("  (void)" + m.findtext("name") + ";")
+        if ret != "void":
+            print("  (void)recorded;")
+        print("  break; }")
+        return
+    if n == "vkCreateDevice":
+        print('  s.require(pCreateInfo && pDevice, "missing logical device");')
+        # PVRCarbon advertises debugging extensions that the bare ICD does not.
+        # The generated replay ignores debug events and has its own instance.
+        print("""
+  VkDeviceCreateInfo ci=*pCreateInfo;
+  if(ci.enabledExtensionCount) {
+    s.require(ci.ppEnabledExtensionNames && ci.enabledExtensionCount<4096, "missing device extension list");
+    auto extensions=s.alloc<const char*>(ci.enabledExtensionCount);
+    uint32_t count=0;
+    for(uint32_t i=0;i<ci.enabledExtensionCount;++i){
+      auto name=ci.ppEnabledExtensionNames[i];
+      s.require(name!=nullptr,"empty extension name");
+      if(std::strcmp(name,"VK_EXT_debug_marker") && std::strcmp(name,"VK_EXT_debug_utils"))
+        extensions[count++]=name;
+    }
+    ci.enabledExtensionCount=count;
+    ci.ppEnabledExtensionNames=extensions;
+  }
+  pCreateInfo=&ci;
+""")
+    if n == "vkQueuePresentKHR":
+        print('  s.require(++s.presents<=1000, "too many presents");')
+    if n == "vkCreateSwapchainKHR":
+        print(
+            '  s.require(pCreateInfo && pCreateInfo->imageExtent.width && pCreateInfo->imageExtent.height && pCreateInfo->imageExtent.width<=4096 && pCreateInfo->imageExtent.height<=4096, "unsupported dimensions");'
+        )
+    if n == "vkAllocateMemory":
+        print(
+            '  s.require(pAllocateInfo && pAllocateInfo->allocationSize<=(1ull<<30), "memory allocation size");'
+        )
+    if n == "vkCreateDescriptorUpdateTemplate":
+        print('  s.require(pDescriptorUpdateTemplate && PushTemplates::supported(pCreateInfo), "unsupported descriptor template");')
+    if n == "vkCreateIndirectCommandsLayoutEXT":
+        print("  s.recoverToken(pCreateInfo);")
+    if n in ("vkWaitForFences", "vkWaitSemaphoresKHR", "vkAcquireNextImageKHR"):
+        print("  timeout=std::min<uint64_t>(timeout,120000000000ull);")
+    print(f'  auto fn=s.proc<PFN_{n}>("{n}",{params[0].findtext("name")});')
+    print(f"  {'auto result=' if ret != 'void' else ''}fn({args});")
+    if ret == "VkResult":
+        print('  s.require(result==recorded && result>=0,"Vulkan result mismatch");')
+    if n == "vkCreateSwapchainKHR":
+        print("""
+  uint32_t imageCount = 0;
+  auto countImages = s.proc<PFN_vkGetSwapchainImagesKHR>("vkGetSwapchainImagesKHR", device);
+  s.require(countImages(device, *pSwapchain, &imageCount, nullptr) == VK_SUCCESS &&
+            imageCount == expectedImages, "driver swapchain image count mismatch");
+""")
+    if ret == "VkDeviceAddress":
+        member = (
+            "buffer"
+            if n in ("vkGetBufferDeviceAddress", "vkGetBufferDeviceAddressKHR")
+            else "accelerationStructure"
+        )
+        print(f"  s.originalAddress[uint64_t(pInfo->{member})]=recorded;")
+        print(f"  s.addresses.remember(recorded,result,s.sizes.at(uint64_t(pInfo->{member})));")
+    for m in out:
+        key, t = m.findtext("name"), m.findtext("type")
+        if key == "ppData":
+            print("  s.map(mappedToken,memory,offset,size,mapped);")
+        elif key == "pData":
+            print('  s.require(!memcmp(pData,expected,dataSize),"different opaque shader groups");')
+        elif t == "uint32_t":
+            print(f'  s.require(original_{key}==*{key},"swapchain image count/index mismatch");')
+        else:
+            print(f"  s.bind(tokens_{key},{key});")
+    post = {
+        "vkCreateDescriptorUpdateTemplate": "s.pushTemplates.layouts[*pDescriptorUpdateTemplate]=pCreateInfo->pipelineLayout;",
+        "vkDestroyDescriptorUpdateTemplate": "s.pushTemplates.layouts.erase(descriptorUpdateTemplate);",
+        "vkCreatePipelineLayout": "s.saveRange(*pPipelineLayout, pCreateInfo);",
+        "vkDestroyPipelineLayout": "s.singlePushRange.erase(pipelineLayout);",
+        "vkCreateDevice": "s.owners[uint64_t(*pDevice)]=*pDevice;",
+        "vkGetDeviceQueue": "s.owners[uint64_t(*pQueue)]=device;",
+        "vkAllocateCommandBuffers": """for(auto i=0u;i<tokens_pCommandBuffers.size();++i) {
+    s.owners[uint64_t(pCommandBuffers[i])]=device;
+    if(pAllocateInfo->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+      s.primaryBuffers[pCommandBuffers[i]]=pAllocateInfo->commandPool;
+  }""",
+        "vkFreeCommandBuffers": """for(auto i=0u;i<commandBufferCount;++i) {
+    s.owners.erase(uint64_t(pCommandBuffers[i]));
+    s.primaryBuffers.erase(pCommandBuffers[i]);
+  }""",
+        "vkDestroyCommandPool": "s.forgetPrimaries(device,commandPool);",
+        "vkDestroyDevice": "s.retire(device);",
+        "vkDestroyBuffer": "s.forgetAddress(uint64_t(buffer));",
+        "vkDestroyAccelerationStructureKHR": "s.forgetAddress(uint64_t(accelerationStructure));",
+        "vkDestroyInstance": "s.retire(instance);",
+        "vkAllocateMemory": "s.sizes[uint64_t(*pMemory)]=pAllocateInfo->allocationSize;",
+        "vkCreateBuffer": "s.sizes[uint64_t(*pBuffer)]=pCreateInfo->size;",
+        "vkCreateAccelerationStructureKHR": "s.sizes[uint64_t(*pAccelerationStructure)]=pCreateInfo->size;",
+        "vkUnmapMemory": "s.unmap(memory);",
+        "vkFreeMemory": "s.unmap(memory);",
+    }
+    if n in post:
+        print("  " + post[n])
+    print("  break; }")
+
+
+print('#include "stream.hpp"')
+for t in structures:
+    print(f"static void unpack(Stream&, {t}&);")
+print('#include "unpack.hpp"')
+for t in structures:
+    print(f"static void unpack(Stream& s, {t}& a) {{")
+    for m in fields(types[t]):
+        print("  " + read_member(m, "a."))
+    print("}")
+print("static void* read_chain(Stream& s) { if(!s.get<uint64_t>()) return nullptr;")
+print('  s.require(++s.depth<128,"extension chain too deep"); void* result=nullptr;')
+print("  switch(s.peek<uint32_t>()) {")
+print("  case 47: case 48: s.skip(4); break;")
+for t in extensions:
+    tag = fields(types[t])[0].get("values")
+    print(f"  case {tag}: result=read_object<{t}>(s); break;")
+print('  default: throw std::runtime_error("unhandled pNext "+std::to_string(s.peek<uint32_t>())); }')
+print("  --s.depth; return result; }")
+print("static void replay(Stream& s, uint32_t op) { switch(op) {")
+for n in names:
+    command(n)
+print("""
+case 0x04000000: {
+    s.name="vkCreateInstance";
+    auto ci=read_pointer<VkInstanceCreateInfo>(s);
+    s.require(ci && ci->sType==VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO &&
+              !s.get<uint64_t>() && s.get<uint64_t>() && s.get<VkResult>()==VK_SUCCESS,
+              "invalid additional instance");
+    auto id=s.get<uint64_t>();
+    s.require(id && s.get<uint32_t>()==0x04020000 && s.get<uint64_t>()==id &&
+              s.get<uint64_t>()==1, "expected single physical device");
+    auto physical=s.get<uint64_t>();
+    s.require(physical && s.instanceOf.size()<32, "additional instance limit");
+    s.create(id, physical, ci->pApplicationInfo ? ci->pApplicationInfo->apiVersion : VK_API_VERSION_1_0);
+    // Skip the per-instance ICD manifest, anchored to the new instance token
+    // and the first enumeration. As for the initial instance, limit to 1 MiB.
+    auto start=s.position;
+    while(true) {
+        auto next=s.peek<uint32_t>();
+        if ((next==0x0400010e || next==0x04000002) && s.peek<uint64_t>(4)==id) break;
+        s.require(s.position-start < (1u<<20), "missing instance enumeration");
+        s.skip(4);
+    }
+    break;
+}
+case 0x0400010f:
+    s.name="vkGetBufferMemoryRequirements2";
+    s.skip(8);
+    s.require(read_pointer<VkBufferMemoryRequirementsInfo2>(s), "missing buffer info");
+    s.require(read_pointer<VkMemoryRequirements2>(s), "missing memory requirements");
+    break;
+case 0x0400011a:
+    s.name="vkGetPhysicalDeviceImageFormatProperties2";
+    s.skip(8);
+    s.require(read_pointer<VkPhysicalDeviceImageFormatInfo2>(s), "missing format info");
+    s.require(s.get<uint64_t>(), "missing image properties");
+    s.skip(sizeof(VkResult));
+    read_object<VkImageFormatProperties2>(s);
+    break;
+case 0x040000bf:
+case 0x04000118:
+    s.name="vkGetPhysicalDeviceFeatures2";
+    s.skip(8);
+    s.require(read_pointer<VkPhysicalDeviceFeatures2>(s), "missing features");
+    break;
+case 0x040000c0:
+case 0x0400011c:
+    s.name="vkGetPhysicalDeviceProperties2";
+    s.skip(8);
+    s.require(read_pointer<VkPhysicalDeviceProperties2>(s), "missing properties");
+    break;
+default: s.other(op); } }
+""")
+print('#include "play_main.hpp"')

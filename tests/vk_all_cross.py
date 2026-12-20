@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Cross-play clean Pass rows from vk_all.py, using one low priority worker.
+
+The source directory is read-only. Run with --follow to pick up new atomic
+checkpoints while the native job continues. Restart the same command to
+resume. Use --retry-errors after fixing a recorder or player. Each output
+batches/<family>/<start>.json.gz contains rows keyed by catalogue index
+and full name, with SHA-256s of the length-prefixed ranges from vk_groups.probe.
+Temporary recordings are deleted after each probe. Binary shader cases
+with a verified vendor diagnostic carry an additional vendor_self control.
+Progress displays this subset separately in vendor_binary_diagnostic_cases.
+"""
+
+import argparse
+import fcntl
+import gzip
+import json
+import os
+import re
+import resource
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+
+import vk_groups as vk
+from vk_all import COMPUTE, atomic, batch_length, digest, disposition
+from regression_pause import paused, request_pause
+
+DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
+RETRYABLE = {"cross_error", "native_error", "missing_capture", "missing_replay", "storage_limit"}
+MIB = 1 << 20
+AMBER = set((vk.OB / "amber.txt").read_text().splitlines())
+AMBER.discard("dEQP-VK.compute.pipeline.basic.empty_shader")
+
+
+class StorageLimit(BaseException):
+    """Interrupt subprocess.run before a large trace consumes the workspace."""
+
+
+def needs_initialization(name):
+    # In these image-copy dimensions the original destination upload can
+    # retain non-deterministic X8 values even in a fresh dEQP process.
+    if ".image_to_image" in name and "x8_d24_unorm_pack32" in name:
+        return any(d in name for d in (
+            ".1d_to_1d.", ".1d_to_3d.", ".2d_to_1d.", ".2d_to_2d.", ".3d_to_1d.",
+        ))
+    # These copies write a stencil plane before the packed D24 plane.
+    # Some X8 lanes in the row gaps retain the original host allocation.
+    return ".depthstencil_to_buffer" in name and name.endswith((
+        ".buffer_offset_d24_unorm_s8_uint_SD",
+        ".buffer_offset_d24_unorm_s8_uint_SD_combined",
+    ))
+
+
+def isolated(name):
+    # An invalid ignored pointer may abort a recorder for the entire batch.
+    # X8_D24 image copies and blits can retain batch-dependent X8 values.
+    # Run these in fresh processes. Keep all bytes, including the unused X8.
+    if name.startswith("dEQP-VK.api.command_buffers."):
+        return True
+    if "x8_d24_unorm_pack32" in name:
+        return any(
+            op in name
+            for op in (".blit_image.", ".image_to_image", ".buffer_to_depthstencil", ".depthstencil_to_buffer")
+        )
+    return ".depthstencil_to_buffer" in name and (
+        "d24_unorm_s8_uint" in name or "buffer_offset_d32_sfloat_s8_uint" in name
+    )
+
+
+def allocated(folder):
+    # Vendor scratch parts are sparse files. Ignore logical lengths and
+    # never follow the Vulkan data symlink into the source directory.
+    size = 0
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            size += entry.stat(follow_symlinks=False).st_blocks * 512
+            if entry.is_dir(follow_symlinks=False):
+                size += allocated(entry.path)
+    return size
+
+
+def setup(args):
+    native = args.native / "index.json"
+    manifest = json.loads(native.read_text())
+    config = manifest["config"]
+    if config["revision"] != vk.REV or config["deqp_sha256"] != digest(args.deqp):
+        raise ValueError("native dEQP build mismatch")
+    args.data = Path(config["data"])
+    if not args.data.is_dir():
+        raise ValueError("native Vulkan data unavailable")
+    if config["driver"] != os.getenv("VK_DRIVER_FILES", os.getenv("VK_ICD_FILENAMES")):
+        raise ValueError("native Vulkan driver selection mismatch")
+    if not all(re.fullmatch("[a-zA-Z0-9_]+", g) for g in manifest["families"]):
+        raise ValueError("invalid family")
+    identity = {
+        "native_index_sha256": digest(native),
+        "revision": vk.REV,
+        "deqp_sha256": config["deqp_sha256"],
+        "driver": config["driver"],
+        "pvr_player_sha256": digest(args.pvr / "Player/Linux_x86_64/PVRCarbonPlayer"),
+        "pvr_layer_sha256": digest(args.pvr / "Recorder/Vk/Linux_x86_64/libVkLayer_PowerVR_carbon.so"),
+    }
+    index = args.out / "index.json"
+    work = args.out / "work"
+    if index.exists():
+        if json.loads(index.read_text()) != identity:
+            raise ValueError("native index or environment changed, use a new output directory")
+        # Only remove interrupted probe directories owned by this run.
+        if not work.is_symlink():
+            for stale in work.glob("tmp????????"):
+                if stale.is_dir() and not stale.is_symlink():
+                    shutil.rmtree(stale)
+    elif work.exists() or (args.out / "batches").exists():
+        raise ValueError("choose a new cross-play output directory")
+    if work.is_symlink():
+        raise ValueError("work directory cannot be a symlink")
+    atomic(index, identity)
+    work.mkdir(exist_ok=True)
+    for kind, opts in (("observer", []), ("amber", ["-DMTK_CS_AMBER"])):
+        obs = args.out / kind
+        obs.mkdir(exist_ok=True)
+        shutil.copyfile(vk.OB / "observe.json", obs / "observe.json")
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++17",
+                "-shared",
+                "-fPIC",
+                "-Wl,-Bsymbolic",
+                *opts,
+                vk.OB / "observe.cpp",
+                "-o",
+                obs / "libcscheck.so",
+            ],
+            check=True,
+        )
+    return manifest
+
+
+def clean_rows(path, group, total):
+    data = json.loads(gzip.decompress(path.read_bytes()))
+    names = {}
+    last = -1
+    for index, name, status, reason in data["rows"]:
+        if not (
+            last < index < total
+            and name.startswith("dEQP-VK." + group + ".")
+            and not re.search(r"[\s*?]", name)
+        ):
+            raise ValueError(f"invalid native row in {path}")
+        last = index
+        if status == "Pass" and not reason and not disposition(name):
+            names[index] = name
+    if len(set(names.values())) != len(names):
+        raise ValueError(f"duplicate native pass in {path}")
+    return names
+
+
+def classify(row):
+    if row["status"] == "skip":
+        row["status"] = "observer_unsupported"
+    if row["status"] != "failed":
+        return
+    if any("error" not in row[d] and not row[d]["match"] for d in DIRECTIONS):
+        row["status"] = "mismatch"
+    elif any("missing capture output" in row[d].get("error", "") for d in DIRECTIONS):
+        row["status"] = "missing_capture"
+    elif any("unpack_from requires a buffer" in row[d].get("error", "") for d in DIRECTIONS):
+        row["status"] = "missing_replay"
+    else:
+        row["status"] = "cross_error"
+
+
+def probe(args, names, amber, allowance):
+    with tempfile.TemporaryDirectory(dir=args.out / "work") as folder:
+        work = Path(folder)
+
+        def guard(*_):
+            try:
+                used = allocated(work)
+            except FileNotFoundError:
+                return  # A transient recorder part was just removed.
+            if used > allowance or shutil.disk_usage(work).free < 640 * MIB:
+                raise StorageLimit
+
+        # BaseException escapes the per-direction Exception handlers. The
+        # subprocess context kills/waits for its child before cleanup.
+        old = signal.signal(signal.SIGALRM, guard)
+        signal.setitimer(signal.ITIMER_REAL, 0.12, 0.12)
+        try:
+            initialize = len(names) == 1 and needs_initialization(names[0])
+            return vk.probe(
+                args, work, names, force_amber=amber, check_vendor_binary=True,
+                initialize_host=initialize,
+                disable_tcache=initialize and ".image_to_image" in names[0],
+            )
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+
+
+def summary(counts, cs):
+    return {"checked": counts.total(), "status": dict(counts), "cs_by_name": dict(cs)}
+
+
+def run(args, manifest):
+    families = manifest["families"]
+    statuses = {g: Counter() for g in families}
+    cs = Counter()
+    vendor_self = Counter()
+    directions = {d: Counter() for d in DIRECTIONS}
+    seen = {}
+    reserved = allocated(args.out)
+    last_update = 0.0
+
+    def update(rows, group, delta=1):
+        for row in rows:
+            key = row["status"]
+            statuses[group][key] += delta
+            if COMPUTE.search(row["case"].lower()):
+                cs[key] += delta
+            if "vendor_self" in row:
+                vendor_self[key] += delta
+            for d in DIRECTIONS:
+                if d in row:
+                    side = row[d]
+                    result = "error" if "error" in side else ("pass" if side["match"] else "mismatch")
+                    directions[d][result] += delta
+
+    # Seed the totals before any selective retry, including later groups.
+    for dest in (args.out / "batches").glob("*/*.json.gz"):
+        group = dest.parent.name
+        if group not in families or not (args.native / "batches" / group / dest.name).is_file():
+            raise ValueError(f"missing native checkpoint for {dest}")
+        update(json.loads(gzip.decompress(dest.read_bytes()))["rows"], group)
+
+    def save(current=None):
+        nonlocal last_update
+        last_update = time.monotonic()
+        source = json.loads((args.native / "progress.json").read_text())
+        counts = sum(statuses.values(), Counter())
+        total = source["all"]["native"].get("Pass", 0)
+        state = dict(
+            updated_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            current=current,
+            native_pass=total,
+            pending=max(0, total - counts.total()),
+            **summary(counts, +cs),
+            vendor_binary_diagnostic_cases=dict(+vendor_self),
+            directions={d: dict(+c) for d, c in directions.items()},
+            families={
+                g: {
+                    "native_pass": source["families"][g]["native"].get("Pass", 0),
+                    "checked": c.total(),
+                    "status": dict(+c),
+                }
+                for g, c in statuses.items()
+            },
+        )
+        atomic(args.out / "progress.json", state)
+        print(state["updated_utc"], current or "caught up", counts.total(), dict(counts), flush=True)
+
+    # Resolve outstanding technical failures first, before the longer queue
+    # of mismatches or fresh cases. Run this pass just once per invocation.
+    errors_only = args.retry_errors
+    while True:
+        for group in ("compute", *(g for g in families if g != "compute")):
+            source = args.native / "batches" / group
+            checkpoints = (args.out / "batches" / group) if errors_only or args.retry_only else source
+            for checkpoint in sorted(checkpoints.glob("*.json.gz"), reverse=errors_only):
+                path = source / checkpoint.name
+                stat = path.stat()
+                stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+                if seen.get(path) == stamp:
+                    continue
+                clean = clean_rows(path, group, manifest["counts"][group])
+                dest = args.out / "batches" / group / path.name
+                saved = json.loads(gzip.decompress(dest.read_bytes())) if dest.exists() else {}
+                rows = saved.get("rows", [])
+                done = {r["index"]: r for r in rows}
+                if len(done) != len(rows) or any(clean.get(i) != r["case"] for i, r in done.items()):
+                    raise ValueError(f"stale cross checkpoint: {dest}")
+                retry = set()
+                if errors_only:
+                    retry = {i for i, r in done.items() if r["status"] in RETRYABLE}
+                else:
+                    if path not in seen and args.retry_mismatches:
+                        retry = {i for i, r in done.items() if r["status"] == "mismatch"}
+                    seen[path] = stamp
+                todo = [
+                    (i, n)
+                    for i, n in clean.items()
+                    if (not errors_only and not args.retry_only and i not in done) or i in retry
+                ]
+                for amber in (False, True):
+                    pending = [
+                        (i, n) for i, n in todo if (n in AMBER or group == "graphicsfuzz") == amber
+                    ]
+                    size = args.batch
+                    while pending:
+                        if not args.retry_only and paused():
+                            save(group)
+                            return
+                        if shutil.disk_usage(args.out).free < 768 * MIB or reserved > 320 * MIB:
+                            save(group)
+                            raise OSError("cross-play disk budget low, stopping before next batch")
+                        # Do not attribute a binary-shader driver diagnostic
+                        # to neighboring SPIR-V cases. Retry in isolation by
+                        # default, optionally grouping known related errors.
+                        again = pending[0][0] in retry
+                        binary = ".shader_object_binary." in pending[0][1]
+                        limit = min(size, args.retry_batch) if again else size
+                        if isolated(pending[0][1]):
+                            limit = 1
+                        limit = batch_length(pending[:limit], cross=True)
+                        selection = []
+                        for item in pending[:limit]:
+                            if (
+                                (item[0] in retry) != again
+                                or (".shader_object_binary." in item[1]) != binary
+                                or (selection and isolated(item[1]))
+                            ):
+                                break
+                            selection.append(item)
+                        names = [name for _, name in selection]
+                        start = time.monotonic()
+                        try:
+                            result = probe(args, names, amber, min(192 * MIB, 384 * MIB - reserved))
+                        except StorageLimit:
+                            if shutil.disk_usage(args.out).free < 768 * MIB:
+                                save(group)
+                                raise OSError("disk space low, resume when available") from None
+                            if len(names) > 1:
+                                size = len(names) // 2
+                                continue
+                            result = [{"case": names[0], "status": "storage_limit"}]
+                        for (i, name), row in zip(selection, result, strict=True):
+                            if row["case"] != name:
+                                raise ValueError("unexpected probe row")
+                            row["index"] = i
+                            classify(row)
+                            if i in retry:
+                                update([done[i]], group, -1)
+                                saved.setdefault("previous", []).append(done[i])
+                            done[i] = row
+                        update(result, group)
+                        saved["rows"] = [done[i] for i in sorted(done)]
+                        saved["group"] = group
+                        saved["seconds"] = round(saved.get("seconds", 0) + time.monotonic() - start, 3)
+                        dest.parent.mkdir(exist_ok=True, parents=True)
+                        previous = dest.stat().st_blocks if dest.exists() else 0
+                        atomic(dest, saved)
+                        reserved += (dest.stat().st_blocks - previous) * 512
+                        pending = pending[len(selection) :]
+                        save(group)
+                        if not args.retry_only:
+                            for row in result:
+                                if row["status"] not in ("pass", "no_readback"):
+                                    request_pause(row["case"], row["status"])
+                if time.monotonic() - last_update > 30:
+                    save(group)
+        if errors_only:
+            errors_only = False
+            continue
+        save()
+        state = json.loads((args.native / "progress.json").read_text())
+        if not args.follow or (state["current"] is None and len(seen) == state["batches"]):
+            return
+        time.sleep(15)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("--deqp", type=Path, required=True)
+    parser.add_argument("--pvr", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--batch", type=int, default=48)
+    parser.add_argument("--timeout", type=int, default=360)
+    parser.add_argument("--follow", action="store_true")
+    parser.add_argument(
+        "--retry-only",
+        action="store_true",
+        help="only recheck previously saved failures, then stop without running new cases",
+    )
+    parser.add_argument(
+        "--retry-errors",
+        action="store_true",
+        help="retry technical errors, retaining prior results",
+    )
+    parser.add_argument("--retry-batch", type=int, default=1, help="maximum retry batch size")
+    parser.add_argument(
+        "--retry-mismatches",
+        action="store_true",
+        help="re-record and compare prior mismatches, retaining their hashes and diagnostics",
+    )
+    args = parser.parse_args()
+    if args.retry_only and (args.follow or not (args.retry_errors or args.retry_mismatches)):
+        parser.error("--retry-only requires retry selection and precludes --follow")
+    if not (1 <= args.batch <= 512 and args.timeout > 0 and 1 <= args.retry_batch <= args.batch):
+        parser.error("invalid batch or timeout")
+    for k in ("native", "deqp", "pvr", "out"):
+        setattr(args, k, getattr(args, k).resolve())
+    if args.native == args.out:
+        parser.error("choose an independent output directory")
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.nice(0) < 15:
+            os.nice(15 - os.nice(0))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        os.environ.pop("LD_PRELOAD", None)
+        os.environ.update(
+            LP_NUM_THREADS="1",
+            OMP_NUM_THREADS="1",
+            OPENBLAS_NUM_THREADS="1",
+            MESA_SHADER_CACHE_DIR=str(args.out / "cache"),
+            MESA_SHADER_CACHE_MAX_SIZE="16M",
+        )
+        if shutil.disk_usage(args.out).free < 768 * MIB:
+            raise OSError("less than 768 MiB available")
+        manifest = setup(args)
+        run(args, manifest)
+
+
+if __name__ == "__main__":
+    main()

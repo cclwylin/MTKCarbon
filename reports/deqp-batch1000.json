@@ -1,0 +1,46 @@
+{
+  "revision": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "stock_cts": true,
+  "batch_sha256": "41eef51c296c84993c4e110de9aa572ef79334f5fe90f208e5cd68666893ffb9",
+  "frames": 1000,
+  "native_screen": {
+    "checked": 296,
+    "skipped": 296,
+    "native_failures": 0
+  },
+  "definition": "one 32x32 raw VkImage transfer per CTS result, QPA order, no presentation",
+  "formats": {
+    "a2b10g10r10_unorm_pack32": 296,
+    "r16g16_sfloat": 112,
+    "r8g8b8a8_srgb": 296,
+    "r8g8b8a8_unorm": 296
+  },
+  "width": 32,
+  "height": 32,
+  "frame_bytes": 4096,
+  "qpa_passes_per_run": 1000,
+  "passed": 1000,
+  "independent_images": 689,
+  "native_matches": 1000,
+  "traces": {
+    "pvrbatch": "e4425999093f97eb78449f9a2e6079ba18e40eb6b84a8d3418abdba4e5eb2d34",
+    "mtkbatch": "7ebd3e446d3357b9d9ea447b7325b742a0fe50b45bdbe6ea7b17533f34583675"
+  },
+  "stream_sha256": {
+    "nativebatch": "8402bd319dac82caac61bce198f311ced5cb49f6f856fd57f68a5100b80c011b",
+    "pvrbatch": "8402bd319dac82caac61bce198f311ced5cb49f6f856fd57f68a5100b80c011b",
+    "mtkplay": "8402bd319dac82caac61bce198f311ced5cb49f6f856fd57f68a5100b80c011b",
+    "mtkbatch": "8402bd319dac82caac61bce198f311ced5cb49f6f856fd57f68a5100b80c011b",
+    "pvrplay": "8402bd319dac82caac61bce198f311ced5cb49f6f856fd57f68a5100b80c011b"
+  },
+  "directions": {
+    "pvr_to_mtk": {
+      "matches": 1000,
+      "different_bits": 0
+    },
+    "mtk_to_pvr": {
+      "matches": 1000,
+      "different_bits": 0
+    }
+  }
+}

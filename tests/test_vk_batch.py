@@ -1,0 +1,120 @@
+"""Keep slow device-address probes bounded without dropping a pending suffix."""
+import gzip
+import json
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import vk_all
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.args = SimpleNamespace(out=self.work, index=self.work, batch=32, retry_incomplete=False)
+        self.names = [
+            f"dEQP-VK.compute.case{i}" if i < 9 else
+            f"dEQP-VK.binding_model.buffer_device_address.set3.depth3.case{i}"
+            for i in range(25)
+        ]
+        self.info = {"families": {}, "counts": {}}
+        for group, cases in (("compute", self.names[:9]), ("binding_model", self.names[9:])):
+            self.info["counts"][group] = len(cases)
+            self.info["families"][group] = dict(workloads=len(cases), workloads_cs_by_name=0, excluded={})
+            (self.work / (group + ".gz")).write_bytes(gzip.compress("\n".join(cases).encode()))
+        env = patch.dict(os.environ, MTK_DEQP_PAUSE=str(self.work / "pause"))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_sparse_descriptor_trace_boundaries_are_native_only(self):
+        prefix = "dEQP-VK.binding_model.descriptor_buffer."
+        sparse = [(1, prefix + "sparse_binding_buffer.a"),
+                  (2, prefix + "sparse_residency_buffer.b")]
+        normal = [(0, prefix + "traditional_buffer.c")]
+        self.assertEqual(vk_all.batch_length(normal + sparse), 1)
+        self.assertEqual(vk_all.batch_length(sparse + normal), 2)
+        self.assertEqual(vk_all.batch_length(sparse * 24), 32)
+        self.assertEqual(vk_all.batch_length(sparse * 24 + normal, cross=True), 49)
+        self.args.data = self.work
+        self.args.deqp = self.work / "deqp-vk"
+        with self.assertRaisesRegex(ValueError, "mixed native trace modes"):
+            vk_all.probe(self.args, sparse + normal, {})
+
+    def test_batch_boundaries(self):
+        cases = list(enumerate(self.names))
+        self.assertEqual(vk_all.batch_length(cases), 9)
+        self.assertEqual(vk_all.batch_length(cases[9:]), 4)
+        self.assertEqual(vk_all.batch_length(cases[9:], cross=True), 2)
+        shallow = [(i, n.replace("depth3", "depth2")) for i, n in cases[9:]] * 4
+        self.assertEqual(vk_all.batch_length(shallow), 32)
+        self.assertEqual(vk_all.batch_length(shallow, cross=True), 16)
+        self.assertEqual(vk_all.batch_length(cases[:6]), 6)
+
+    def test_multiple_descriptor_sets_get_individual_process_budgets(self):
+        base = "dEQP-VK.binding_model.descriptor_buffer."
+        for variant in ("sparse_binding_buffer", "sparse_residency_buffer", "traditional_buffer"):
+            prefix = base + variant + "."
+            slow = [(2, prefix + "multiple.graphics_ahit_buffers2_sets4")]
+            before = [(0, prefix + "max.a"), (1, prefix + "max.b")]
+            for cross in (True, False):
+                self.assertEqual(vk_all.batch_length(before + slow, cross=cross), 2)
+                self.assertEqual(vk_all.batch_length(slow + before, cross=cross), 1)
+
+    @patch("builtins.print")
+    def test_draw_timeout_preserves_prefix_and_resubmits_suffix(self, _):
+        entered = []
+
+        def probe(args, roster, env):
+            rows = []
+            for i, name in roster:
+                entered.append(name)
+                if name == self.names[10]:
+                    rows.append([i, name, "SlowTimeout", "call 10, 5000000001 ns"])
+                    return dict(rows=rows, seconds=6, cause="draw timeout")
+                rows.append([i, name, "Pass", ""])
+            return dict(rows=rows, seconds=12, cause="")
+
+        with patch.object(vk_all, "probe", probe):
+            vk_all.run(self.args, self.info)
+            self.assertEqual(entered, self.names)
+            self.args.retry_incomplete = True
+            vk_all.run(self.args, self.info)
+        self.assertEqual(entered, self.names)
+        summary = json.loads((self.work / "progress.json").read_text())["all"]
+        self.assertEqual(summary["completed"], len(self.names) - 1)
+        self.assertEqual(summary["native"], {"Pass": len(self.names) - 1, "SlowTimeout": 1})
+        self.assertEqual(summary["unentered"], 0)
+
+    @patch("builtins.print")
+    def test_single_retry_during_pause_then_resume(self, _):
+        seen = []
+
+        def probe(args, roster, env):
+            rows = []
+            for i, name in roster:
+                seen.append(name)
+                if len(seen) == 11:
+                    rows.append([i, name, "Interrupted", "timeout"])
+                    break
+                rows.append([i, name, "Pass", ""])
+            return dict(rows=rows, seconds=1, cause="")
+
+        with patch.object(vk_all, "probe", probe):
+            vk_all.run(self.args, self.info)
+            self.assertEqual(seen, self.names[:11])
+            self.args.retry_incomplete = True
+            vk_all.run(self.args, self.info)
+            summary = json.loads((self.work / "progress.json").read_text())
+            self.assertEqual(summary["all"]["completed"], 11)
+            self.assertEqual(seen, self.names[:11] + self.names[10:11])
+            self.args.retry_incomplete = False
+            (self.work / "pause").unlink()
+            vk_all.run(self.args, self.info)
+            self.assertEqual(seen, self.names[:11] + self.names[10:])
+            summary = json.loads((self.work / "progress.json").read_text())
+            self.assertEqual(summary["all"]["native"], {"Pass": len(self.names)})

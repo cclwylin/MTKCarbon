@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_MTK_compute_observer",
+    "type": "GLOBAL",
+    "library_path": "./libcscheck.so",
+    "api_version": "1.3.0",
+    "implementation_version": "1",
+    "description": "Read invalidate ranges from compute shader tests"
+  }
+}

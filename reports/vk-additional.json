@@ -1,0 +1,968 @@
+[
+  {
+    "group": "api",
+    "total": 268164,
+    "attempted": 1,
+    "remaining": 268163,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.api.copy_and_blit.core.buffer_to_buffer_with_offset.0_0",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "5c11a8a30888850f5debc16de212b062d83ed08012ff3a01e698225966855443",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "5c11a8a30888850f5debc16de212b062d83ed08012ff3a01e698225966855443",
+          "replay_sha256": "5c11a8a30888850f5debc16de212b062d83ed08012ff3a01e698225966855443"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "5c11a8a30888850f5debc16de212b062d83ed08012ff3a01e698225966855443",
+          "replay_sha256": "5c11a8a30888850f5debc16de212b062d83ed08012ff3a01e698225966855443"
+        }
+      }
+    ]
+  },
+  {
+    "group": "binding_model",
+    "total": 152559,
+    "attempted": 2,
+    "remaining": 152557,
+    "status": {
+      "failed": 1,
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.vert",
+        "status": "failed",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087",
+          "replay_sha256": "8969fb41a3b2a5e3e4626b7e925583dc412d5648138cc7bc603659d12e04d087"
+        },
+        "mtk_to_pvr": {
+          "match": false,
+          "error": "pvrplay exit -11 sion '0.0.1 (0x1)', Playback driverVersion '0.0.1 (0x1)'\nPVRCarbon|PVRCarbon v0.17 (26.2@4801535a0756)\nPVRCarbon|Segmentation fault caught. Signal 11 (SIGSEGV)\n"
+        }
+      },
+      {
+        "case": "dEQP-VK.binding_model.descriptor_copy.graphics.storage_buffer_0",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "fd52c5d872dd86ab599d360c7edf9c7f6e2ded52a44f628df6564eb2a813a8ac",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "fd52c5d872dd86ab599d360c7edf9c7f6e2ded52a44f628df6564eb2a813a8ac",
+          "replay_sha256": "fd52c5d872dd86ab599d360c7edf9c7f6e2ded52a44f628df6564eb2a813a8ac"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "fd52c5d872dd86ab599d360c7edf9c7f6e2ded52a44f628df6564eb2a813a8ac",
+          "replay_sha256": "fd52c5d872dd86ab599d360c7edf9c7f6e2ded52a44f628df6564eb2a813a8ac"
+        }
+      }
+    ]
+  },
+  {
+    "group": "clipping",
+    "total": 308,
+    "attempted": 0,
+    "remaining": 308,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "compute",
+    "total": 68064,
+    "attempted": 1,
+    "remaining": 68063,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.compute.pipeline.basic.copy_image_to_ssbo_large",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "f7e7e723f20485c6719c653a7181150c9cf1b8202874213af60f9aa4c11b9343",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "f7e7e723f20485c6719c653a7181150c9cf1b8202874213af60f9aa4c11b9343",
+          "replay_sha256": "f7e7e723f20485c6719c653a7181150c9cf1b8202874213af60f9aa4c11b9343"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "f7e7e723f20485c6719c653a7181150c9cf1b8202874213af60f9aa4c11b9343",
+          "replay_sha256": "f7e7e723f20485c6719c653a7181150c9cf1b8202874213af60f9aa4c11b9343"
+        }
+      }
+    ]
+  },
+  {
+    "group": "conditional_rendering",
+    "total": 1059,
+    "attempted": 0,
+    "remaining": 1059,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "cooperative_vector",
+    "total": 53562,
+    "attempted": 0,
+    "remaining": 53562,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "data_graph",
+    "total": 12632,
+    "attempted": 0,
+    "remaining": 12632,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "depth",
+    "total": 8,
+    "attempted": 0,
+    "remaining": 8,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "descriptor_indexing",
+    "total": 191,
+    "attempted": 0,
+    "remaining": 191,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "device_group",
+    "total": 21,
+    "attempted": 0,
+    "remaining": 21,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "dgc",
+    "total": 4743,
+    "attempted": 0,
+    "remaining": 4743,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "draw",
+    "total": 29919,
+    "attempted": 1,
+    "remaining": 29918,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.draw.renderpass.basic_draw.draw_indexed_indirect.line_strip_with_adjacency.45_multi_command_multi_draw",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "68c589278926bd454edea48d7572a221400d3419501ee2b3099ad77b82bd29b4",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "68c589278926bd454edea48d7572a221400d3419501ee2b3099ad77b82bd29b4",
+          "replay_sha256": "68c589278926bd454edea48d7572a221400d3419501ee2b3099ad77b82bd29b4"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "68c589278926bd454edea48d7572a221400d3419501ee2b3099ad77b82bd29b4",
+          "replay_sha256": "68c589278926bd454edea48d7572a221400d3419501ee2b3099ad77b82bd29b4"
+        }
+      }
+    ]
+  },
+  {
+    "group": "drm_format_modifiers",
+    "total": 1572,
+    "attempted": 0,
+    "remaining": 1572,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "dynamic_state",
+    "total": 671,
+    "attempted": 0,
+    "remaining": 671,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "fragment_operations",
+    "total": 151,
+    "attempted": 0,
+    "remaining": 151,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "fragment_shader_interlock",
+    "total": 576,
+    "attempted": 0,
+    "remaining": 576,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "fragment_shading_barycentric",
+    "total": 20991,
+    "attempted": 0,
+    "remaining": 20991,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "fragment_shading_rate",
+    "total": 110923,
+    "attempted": 0,
+    "remaining": 110923,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "geometry",
+    "total": 200,
+    "attempted": 0,
+    "remaining": 200,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "glsl",
+    "total": 27771,
+    "attempted": 0,
+    "remaining": 27771,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "graphicsfuzz",
+    "total": 757,
+    "attempted": 0,
+    "remaining": 757,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "image",
+    "total": 112270,
+    "attempted": 1,
+    "remaining": 112269,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.image.mutable.2d.r16g16_uint_r32_uint_clear_copy",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "1cbd0dbdf62c482df28ad5c98c4c89769e8374a477812bf7f7ca17d0f7c08866",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "1cbd0dbdf62c482df28ad5c98c4c89769e8374a477812bf7f7ca17d0f7c08866",
+          "replay_sha256": "1cbd0dbdf62c482df28ad5c98c4c89769e8374a477812bf7f7ca17d0f7c08866"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "1cbd0dbdf62c482df28ad5c98c4c89769e8374a477812bf7f7ca17d0f7c08866",
+          "replay_sha256": "1cbd0dbdf62c482df28ad5c98c4c89769e8374a477812bf7f7ca17d0f7c08866"
+        }
+      }
+    ]
+  },
+  {
+    "group": "image_processing",
+    "total": 1211,
+    "attempted": 0,
+    "remaining": 1211,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "imageless_framebuffer",
+    "total": 14,
+    "attempted": 0,
+    "remaining": 14,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "info",
+    "total": 23,
+    "attempted": 1,
+    "remaining": 22,
+    "status": {
+      "no_readback": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.info.device_memory_properties",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      }
+    ]
+  },
+  {
+    "group": "memory",
+    "total": 6402,
+    "attempted": 6,
+    "remaining": 6396,
+    "status": {
+      "pass": 5,
+      "no_readback": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.1048577.invalidate",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "4ec99b2510345041fd52d21c83439edf9921203cd3292646a3ebf323f6bd4620",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "4ec99b2510345041fd52d21c83439edf9921203cd3292646a3ebf323f6bd4620",
+          "replay_sha256": "4ec99b2510345041fd52d21c83439edf9921203cd3292646a3ebf323f6bd4620"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "4ec99b2510345041fd52d21c83439edf9921203cd3292646a3ebf323f6bd4620",
+          "replay_sha256": "4ec99b2510345041fd52d21c83439edf9921203cd3292646a3ebf323f6bd4620"
+        }
+      },
+      {
+        "case": "dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.257.invalidate",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "aaa6716e0f0e6f7d89d616a20b2d7dff5043a87f8adbc1ab1d707ce65e4e5190",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "aaa6716e0f0e6f7d89d616a20b2d7dff5043a87f8adbc1ab1d707ce65e4e5190",
+          "replay_sha256": "aaa6716e0f0e6f7d89d616a20b2d7dff5043a87f8adbc1ab1d707ce65e4e5190"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "aaa6716e0f0e6f7d89d616a20b2d7dff5043a87f8adbc1ab1d707ce65e4e5190",
+          "replay_sha256": "aaa6716e0f0e6f7d89d616a20b2d7dff5043a87f8adbc1ab1d707ce65e4e5190"
+        }
+      },
+      {
+        "case": "dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.33.invalidate",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "cf5c7ddc1ebc8e94f4613e2047a03e25bfba222b345180c816f195747f0e75a0",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "cf5c7ddc1ebc8e94f4613e2047a03e25bfba222b345180c816f195747f0e75a0",
+          "replay_sha256": "cf5c7ddc1ebc8e94f4613e2047a03e25bfba222b345180c816f195747f0e75a0"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "cf5c7ddc1ebc8e94f4613e2047a03e25bfba222b345180c816f195747f0e75a0",
+          "replay_sha256": "cf5c7ddc1ebc8e94f4613e2047a03e25bfba222b345180c816f195747f0e75a0"
+        }
+      },
+      {
+        "case": "dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.4087.invalidate",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "95b742de22a352a2fbac2ee10df3a208b92e3ebbb33c6c6113dcc764f0936cc0",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "95b742de22a352a2fbac2ee10df3a208b92e3ebbb33c6c6113dcc764f0936cc0",
+          "replay_sha256": "95b742de22a352a2fbac2ee10df3a208b92e3ebbb33c6c6113dcc764f0936cc0"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "95b742de22a352a2fbac2ee10df3a208b92e3ebbb33c6c6113dcc764f0936cc0",
+          "replay_sha256": "95b742de22a352a2fbac2ee10df3a208b92e3ebbb33c6c6113dcc764f0936cc0"
+        }
+      },
+      {
+        "case": "dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.8095.invalidate",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "29186f04e5faf7e160d55410e62b147c0405ace94823772f4680fd779ce3b058",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "29186f04e5faf7e160d55410e62b147c0405ace94823772f4680fd779ce3b058",
+          "replay_sha256": "29186f04e5faf7e160d55410e62b147c0405ace94823772f4680fd779ce3b058"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "29186f04e5faf7e160d55410e62b147c0405ace94823772f4680fd779ce3b058",
+          "replay_sha256": "29186f04e5faf7e160d55410e62b147c0405ace94823772f4680fd779ce3b058"
+        }
+      },
+      {
+        "case": "dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.8095.subflush_separate",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      }
+    ]
+  },
+  {
+    "group": "memory_model",
+    "total": 18284,
+    "attempted": 1,
+    "remaining": 18283,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.memory_model.shared.16bit.nested_structs.4",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "5e1e6953392a754529f526353e272a7fbf2648ed8d9e6861ed87c4df349df5b3",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "5e1e6953392a754529f526353e272a7fbf2648ed8d9e6861ed87c4df349df5b3",
+          "replay_sha256": "5e1e6953392a754529f526353e272a7fbf2648ed8d9e6861ed87c4df349df5b3"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "5e1e6953392a754529f526353e272a7fbf2648ed8d9e6861ed87c4df349df5b3",
+          "replay_sha256": "5e1e6953392a754529f526353e272a7fbf2648ed8d9e6861ed87c4df349df5b3"
+        }
+      }
+    ]
+  },
+  {
+    "group": "mesh_shader",
+    "total": 28068,
+    "attempted": 0,
+    "remaining": 28068,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "multiview",
+    "total": 838,
+    "attempted": 0,
+    "remaining": 838,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "pipeline",
+    "total": 1177445,
+    "attempted": 0,
+    "remaining": 1177445,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "postmortem",
+    "total": 23,
+    "attempted": 0,
+    "remaining": 23,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "protected_memory",
+    "total": 6000,
+    "attempted": 0,
+    "remaining": 6000,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "query_pool",
+    "total": 19552,
+    "attempted": 1,
+    "remaining": 19551,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.query_pool.statistics_query.clipping_invocations.secondary.64bits_cmdcopyquerypoolresults_point_list_geometry",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 2,
+        "native_sha256": "fc240c6239b688c92646d369fa2d779354bd924b0b4d921304abc22837c672fa",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "fc240c6239b688c92646d369fa2d779354bd924b0b4d921304abc22837c672fa",
+          "replay_sha256": "fc240c6239b688c92646d369fa2d779354bd924b0b4d921304abc22837c672fa"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "fc240c6239b688c92646d369fa2d779354bd924b0b4d921304abc22837c672fa",
+          "replay_sha256": "fc240c6239b688c92646d369fa2d779354bd924b0b4d921304abc22837c672fa"
+        }
+      }
+    ]
+  },
+  {
+    "group": "rasterization",
+    "total": 15019,
+    "attempted": 2,
+    "remaining": 15017,
+    "status": {
+      "pass": 2
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.rasterization.culling.front_triangles_reverse",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "7a324645a14fa450efabfb23885baf3a9d6a50f3af6d05f13ea4d71640c104e4",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "7a324645a14fa450efabfb23885baf3a9d6a50f3af6d05f13ea4d71640c104e4",
+          "replay_sha256": "7a324645a14fa450efabfb23885baf3a9d6a50f3af6d05f13ea4d71640c104e4"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "7a324645a14fa450efabfb23885baf3a9d6a50f3af6d05f13ea4d71640c104e4",
+          "replay_sha256": "7a324645a14fa450efabfb23885baf3a9d6a50f3af6d05f13ea4d71640c104e4"
+        }
+      },
+      {
+        "case": "dEQP-VK.rasterization.interpolation.basic.lines",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 3,
+        "native_sha256": "4df3714f975d6bdb6a2031c94a7e01476a4b3d80b4a3185275a5e81654650989",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "4df3714f975d6bdb6a2031c94a7e01476a4b3d80b4a3185275a5e81654650989",
+          "replay_sha256": "4df3714f975d6bdb6a2031c94a7e01476a4b3d80b4a3185275a5e81654650989"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "4df3714f975d6bdb6a2031c94a7e01476a4b3d80b4a3185275a5e81654650989",
+          "replay_sha256": "4df3714f975d6bdb6a2031c94a7e01476a4b3d80b4a3185275a5e81654650989"
+        }
+      }
+    ]
+  },
+  {
+    "group": "ray_query",
+    "total": 49447,
+    "attempted": 0,
+    "remaining": 49447,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "ray_tracing_pipeline",
+    "total": 22711,
+    "attempted": 1,
+    "remaining": 22710,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.ray_tracing_pipeline.callable_shader.callable_shader_invoked_via_closest_hit_multiple_invocations",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "e9beaf72e0fab7258a589c20152d7b3103fdd3e6b420e38ff2159f64438a89db",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "e9beaf72e0fab7258a589c20152d7b3103fdd3e6b420e38ff2159f64438a89db",
+          "replay_sha256": "e9beaf72e0fab7258a589c20152d7b3103fdd3e6b420e38ff2159f64438a89db"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "e9beaf72e0fab7258a589c20152d7b3103fdd3e6b420e38ff2159f64438a89db",
+          "replay_sha256": "e9beaf72e0fab7258a589c20152d7b3103fdd3e6b420e38ff2159f64438a89db"
+        }
+      }
+    ]
+  },
+  {
+    "group": "reconvergence",
+    "total": 6253,
+    "attempted": 0,
+    "remaining": 6253,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "renderpasses",
+    "total": 80572,
+    "attempted": 0,
+    "remaining": 80572,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "robustness",
+    "total": 98453,
+    "attempted": 0,
+    "remaining": 98453,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "shader_abort",
+    "total": 8,
+    "attempted": 0,
+    "remaining": 8,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "shader_object",
+    "total": 244008,
+    "attempted": 1,
+    "remaining": 244007,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.shader_object.rendering.color_attachment_count_1.none.extra_output_before_1.none.same_color_formats.before.gl_frag_write.r8_unorm",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "d35fadc1d3189a4c2dfbd5215e49dcca3ebf6129e16dd5cc94665d8bc7cb7e2e",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "d35fadc1d3189a4c2dfbd5215e49dcca3ebf6129e16dd5cc94665d8bc7cb7e2e",
+          "replay_sha256": "d35fadc1d3189a4c2dfbd5215e49dcca3ebf6129e16dd5cc94665d8bc7cb7e2e"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "d35fadc1d3189a4c2dfbd5215e49dcca3ebf6129e16dd5cc94665d8bc7cb7e2e",
+          "replay_sha256": "d35fadc1d3189a4c2dfbd5215e49dcca3ebf6129e16dd5cc94665d8bc7cb7e2e"
+        }
+      }
+    ]
+  },
+  {
+    "group": "sparse_resources",
+    "total": 19402,
+    "attempted": 1,
+    "remaining": 19401,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.sparse_resources.image_sparse_binding.multiple_bind_sparse_info.cube.rg8_snorm.256_256_1",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "db68c8ee36f7fcd09c54bb7c2655e397012fbca1d48a5a24e146d14e9565ac84",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "db68c8ee36f7fcd09c54bb7c2655e397012fbca1d48a5a24e146d14e9565ac84",
+          "replay_sha256": "db68c8ee36f7fcd09c54bb7c2655e397012fbca1d48a5a24e146d14e9565ac84"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "db68c8ee36f7fcd09c54bb7c2655e397012fbca1d48a5a24e146d14e9565ac84",
+          "replay_sha256": "db68c8ee36f7fcd09c54bb7c2655e397012fbca1d48a5a24e146d14e9565ac84"
+        }
+      }
+    ]
+  },
+  {
+    "group": "spirv_assembly",
+    "total": 70522,
+    "attempted": 1,
+    "remaining": 70521,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.spirv_assembly.instruction.compute.opsdotkhr.all_packed_ss_v4i8_out16",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "24ec8306a3001a9f29b120470063c9c6165e9be1beb8c911d674af42f505f22d",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "24ec8306a3001a9f29b120470063c9c6165e9be1beb8c911d674af42f505f22d",
+          "replay_sha256": "24ec8306a3001a9f29b120470063c9c6165e9be1beb8c911d674af42f505f22d"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "24ec8306a3001a9f29b120470063c9c6165e9be1beb8c911d674af42f505f22d",
+          "replay_sha256": "24ec8306a3001a9f29b120470063c9c6165e9be1beb8c911d674af42f505f22d"
+        }
+      }
+    ]
+  },
+  {
+    "group": "ssbo",
+    "total": 12225,
+    "attempted": 0,
+    "remaining": 12225,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "subgroups",
+    "total": 48705,
+    "attempted": 0,
+    "remaining": 48705,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "synchronization",
+    "total": 64660,
+    "attempted": 2,
+    "remaining": 64658,
+    "status": {
+      "pass": 2
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.synchronization.op.single_queue.fence.write_copy_image_read_image_geometry.image_128x128_r8g8b8a8_unorm",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 2,
+        "native_sha256": "02c9d8b0a1ae70719b7d624017732ee3726b62067ec71ce62bbdb10d086abf25",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "02c9d8b0a1ae70719b7d624017732ee3726b62067ec71ce62bbdb10d086abf25",
+          "replay_sha256": "02c9d8b0a1ae70719b7d624017732ee3726b62067ec71ce62bbdb10d086abf25"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "02c9d8b0a1ae70719b7d624017732ee3726b62067ec71ce62bbdb10d086abf25",
+          "replay_sha256": "02c9d8b0a1ae70719b7d624017732ee3726b62067ec71ce62bbdb10d086abf25"
+        }
+      },
+      {
+        "case": "dEQP-VK.synchronization.op.single_queue.fence.write_fill_buffer_read_copy_buffer.buffer_262144",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "bf0b91fbddcb60c37261807b3dbdf7e379e7c29ae74d6f23c307eebe3fd83fcd",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "bf0b91fbddcb60c37261807b3dbdf7e379e7c29ae74d6f23c307eebe3fd83fcd",
+          "replay_sha256": "bf0b91fbddcb60c37261807b3dbdf7e379e7c29ae74d6f23c307eebe3fd83fcd"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "bf0b91fbddcb60c37261807b3dbdf7e379e7c29ae74d6f23c307eebe3fd83fcd",
+          "replay_sha256": "bf0b91fbddcb60c37261807b3dbdf7e379e7c29ae74d6f23c307eebe3fd83fcd"
+        }
+      }
+    ]
+  },
+  {
+    "group": "synchronization2",
+    "total": 81412,
+    "attempted": 1,
+    "remaining": 81411,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.synchronization2.op.single_queue.event.write_ssbo_vertex_read_ssbo_compute.buffer_16384",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 2,
+        "native_sha256": "1730b62f541e4af037f094da1a575d70765c0a96856091ec9199ee5210d01d30",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "1730b62f541e4af037f094da1a575d70765c0a96856091ec9199ee5210d01d30",
+          "replay_sha256": "1730b62f541e4af037f094da1a575d70765c0a96856091ec9199ee5210d01d30"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "1730b62f541e4af037f094da1a575d70765c0a96856091ec9199ee5210d01d30",
+          "replay_sha256": "1730b62f541e4af037f094da1a575d70765c0a96856091ec9199ee5210d01d30"
+        }
+      }
+    ]
+  },
+  {
+    "group": "tensor",
+    "total": 3085,
+    "attempted": 0,
+    "remaining": 3085,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "tessellation",
+    "total": 1114,
+    "attempted": 0,
+    "remaining": 1114,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "texture",
+    "total": 25669,
+    "attempted": 2,
+    "remaining": 25667,
+    "status": {
+      "pass": 2
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.texture.compressed.bc6h_ufloat_block_2d_npot",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "e6f372d6d746ff8cf9eb27ca9d13edd8ed5c34e1e452176604eb6db5a9ef5701",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "e6f372d6d746ff8cf9eb27ca9d13edd8ed5c34e1e452176604eb6db5a9ef5701",
+          "replay_sha256": "e6f372d6d746ff8cf9eb27ca9d13edd8ed5c34e1e452176604eb6db5a9ef5701"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "e6f372d6d746ff8cf9eb27ca9d13edd8ed5c34e1e452176604eb6db5a9ef5701",
+          "replay_sha256": "e6f372d6d746ff8cf9eb27ca9d13edd8ed5c34e1e452176604eb6db5a9ef5701"
+        }
+      },
+      {
+        "case": "dEQP-VK.texture.filtering.2d.sizes.32x64.nearest",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 4,
+        "native_sha256": "87e0c8ad438421a48f52fc58cb5709dd35a4fcbf8758469806bfaff37a1e2853",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "87e0c8ad438421a48f52fc58cb5709dd35a4fcbf8758469806bfaff37a1e2853",
+          "replay_sha256": "87e0c8ad438421a48f52fc58cb5709dd35a4fcbf8758469806bfaff37a1e2853"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "87e0c8ad438421a48f52fc58cb5709dd35a4fcbf8758469806bfaff37a1e2853",
+          "replay_sha256": "87e0c8ad438421a48f52fc58cb5709dd35a4fcbf8758469806bfaff37a1e2853"
+        }
+      }
+    ]
+  },
+  {
+    "group": "transform_feedback",
+    "total": 133719,
+    "attempted": 0,
+    "remaining": 133719,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "ubo",
+    "total": 13240,
+    "attempted": 0,
+    "remaining": 13240,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "video",
+    "total": 9519,
+    "attempted": 0,
+    "remaining": 9519,
+    "status": {},
+    "results": []
+  },
+  {
+    "group": "wsi",
+    "total": 36889,
+    "attempted": 1,
+    "remaining": 36888,
+    "status": {
+      "no_readback": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.wsi.xcb.surface.destroy_null_handle",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      }
+    ]
+  },
+  {
+    "group": "ycbcr",
+    "total": 68160,
+    "attempted": 1,
+    "remaining": 68159,
+    "status": {
+      "pass": 1
+    },
+    "results": [
+      {
+        "case": "dEQP-VK.ycbcr.copy.g16_b16_r16_3plane_444_unorm.r5g5b5a1_unorm_pack16.linear_optimal",
+        "status": "pass",
+        "observer": "observer",
+        "native": "Pass",
+        "readbacks": 1,
+        "native_sha256": "d9232438777d9f244378846c8d6fb8a2dd4f6bb4b3a04369ec6053afc26a6715",
+        "pvr_to_mtk": {
+          "match": true,
+          "capture_sha256": "d9232438777d9f244378846c8d6fb8a2dd4f6bb4b3a04369ec6053afc26a6715",
+          "replay_sha256": "d9232438777d9f244378846c8d6fb8a2dd4f6bb4b3a04369ec6053afc26a6715"
+        },
+        "mtk_to_pvr": {
+          "match": true,
+          "capture_sha256": "d9232438777d9f244378846c8d6fb8a2dd4f6bb4b3a04369ec6053afc26a6715",
+          "replay_sha256": "d9232438777d9f244378846c8d6fb8a2dd4f6bb4b3a04369ec6053afc26a6715"
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,157 @@
+--- a/frameworks/testfw/graphics/eglgraphicscontext.cpp
++++ b/frameworks/testfw/graphics/eglgraphicscontext.cpp
+@@ -10,6 +10,9 @@
+ #include "ng/log.h"
+ #include "eglgraphicscontext.h"
+ #include <vector>
++#include <cstdio>
++#include <cstdlib>
++#include <dlfcn.h>
+ #include "ng/macro_utils.h"
+ #ifdef HAVE_EPOXY
+ #include <epoxy/gl.h>
+@@ -317,20 +320,19 @@
+         return false;
+     }
+ 
+-    initContextAttribs();
+-    NGLOG_INFO("Display is %s, EGL version: %s.%s", display_, eglVersionMajor_, eglVersionMinor_);
+-
+-    static const EGLint renderableTypes[] =
+-    {
+-        EGL_NONE,
+-        EGL_OPENGL_ES_BIT,
+-        EGL_OPENGL_ES2_BIT,
+-        EGL_OPENGL_ES2_BIT,
+-    };
++    if (!eglBindAPI(EGL_OPENGL_ES_API))
++        return false;
++    // The Manhattan pair requests ES 3.0 and ES 3.1 respectively.
++    if (versionMajor_ < 3)
++        setContextVersion(3, 0);
++    contextAttribs_ = { EGL_CONTEXT_MAJOR_VERSION_KHR, versionMajor_,
++                        EGL_CONTEXT_MINOR_VERSION_KHR, versionMinor_, EGL_NONE };
+     const EGLint default_pbuffer_attribs[] =
+     {
+         EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+-        EGL_RENDERABLE_TYPE, renderableTypes[versionMajor_],
++        EGL_RENDERABLE_TYPE, 0x0040, // EGL_OPENGL_ES3_BIT
++        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
++        EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_SAMPLE_BUFFERS, 0,
+         EGL_NONE
+     };
+ 
+@@ -339,11 +341,17 @@
+         destroy();
+         return false;
+     }
+-    if (verboseLogging_)
+-    {
+-        logAllEglConfigs(display_);
+-        NGLOG_INFO("Selected EGL cofiguration");
+-        logEglConfig(display_, config_);
++    const EGLint checks[] = { EGL_RED_SIZE, EGL_GREEN_SIZE, EGL_BLUE_SIZE, EGL_ALPHA_SIZE,
++                              EGL_DEPTH_SIZE, EGL_STENCIL_SIZE, EGL_SAMPLE_BUFFERS };
++    for (EGLint key : checks)
++    {
++        EGLint value = 0;
++        EGLint expected = key == EGL_DEPTH_SIZE ? 24 : key == EGL_SAMPLE_BUFFERS ? 0 : 8;
++        if (!eglGetConfigAttrib(display_, config_, key, &value) || value != expected)
++        {
++            destroy();
++            return false;
++        }
+     }
+     int pbuffer_attribs[] = { EGL_WIDTH, width, EGL_HEIGHT, height, EGL_NONE };
+ 
+@@ -660,18 +668,71 @@
+ }
+ 
+ #include <fstream>
++// Optional single-threaded readback of the onscreen pbuffer before each
++// present. Use the real Mesa library, even while a recorder proxies GLES,
++// so the comparison pixels never become an input to the command stream.
++static bool captureManhattanFrame(int width, int height)
++{
++    const char *out = std::getenv("MANHATTAN_RGBA");
++    if (!out || !*out)
++        return true;
++    if (width != 160 || height != 90)
++        return false;
++
++    const char *host = std::getenv("MANHATTAN_GLES");
++    static void *lib = dlopen(host && *host ? host : "libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
++    if (!lib)
++        return false;
++    typedef void (GL_APIENTRY *ReadBuffer)(GLenum);
++    static const auto get = reinterpret_cast<decltype(&glGetIntegerv)>(dlsym(lib, "glGetIntegerv"));
++    static const auto framebuffer = reinterpret_cast<decltype(&glBindFramebuffer)>(dlsym(lib, "glBindFramebuffer"));
++    static const auto readBuffer = reinterpret_cast<ReadBuffer>(dlsym(lib, "glReadBuffer"));
++    static const auto buffer = reinterpret_cast<decltype(&glBindBuffer)>(dlsym(lib, "glBindBuffer"));
++    static const auto store = reinterpret_cast<decltype(&glPixelStorei)>(dlsym(lib, "glPixelStorei"));
++    static const auto read = reinterpret_cast<decltype(&glReadPixels)>(dlsym(lib, "glReadPixels"));
++    if (!get || !framebuffer || !readBuffer || !buffer || !store || !read)
++        return false;
++
++    // The original framework includes GLES2 headers. These are the standard
++    // GLES3 read framebuffer, read buffer and pixel pack state enumerants.
++    constexpr GLenum readTarget = 0x8ca8, readBinding = 0x8caa, readSource = 0x0c02;
++    constexpr GLenum packTarget = 0x88eb, packBinding = 0x88ed;
++    constexpr GLenum layout[] = {0x0d02, 0x0d03, 0x0d04};
++    GLint fb = 0, pbo = 0, source = 0, saved[3] = {};
++    get(readBinding, &fb);
++    get(packBinding, &pbo);
++    if (fb) framebuffer(readTarget, 0);
++    if (pbo) buffer(packTarget, 0);
++    get(readSource, &source);
++    if (source != GL_BACK) readBuffer(GL_BACK);
++    for (int i = 0; i < 3; ++i)
++    {
++        get(layout[i], &saved[i]);
++        if (saved[i]) store(layout[i], 0);
++    }
++    // A 640-byte row is aligned for every legal GL_PACK_ALIGNMENT.
++    static unsigned char pixels[160 * 90 * 4];
++    read(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++    for (int i = 0; i < 3; ++i)
++        if (saved[i]) store(layout[i], saved[i]);
++    if (source != GL_BACK) readBuffer(source);
++    if (pbo) buffer(packTarget, pbo);
++    if (fb) framebuffer(readTarget, fb);
++
++    static std::FILE *file = std::fopen(out, "wbx");
++    return file && std::fwrite(pixels, 1, sizeof pixels, file) == sizeof pixels && std::fflush(file) == 0;
++}
++
+ bool EGLGraphicsContext::swapBuffers()
+ {
+     if (ispbuffer_)
+     {
+-#if 0
+-        std::vector<char> buf(4*surfaceWidth_*surfaceHeight_);
+-        glReadPixels(0, 0, surfaceWidth_, surfaceHeight_, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+-        std::ofstream f("/data/local/tmp/eglpb.rgba", std::ofstream::out|std::ofstream::binary);
+-        f.write(buf.data(), buf.size());
+-#endif
+-        glFlush();
+-        return true;
++        if (!captureManhattanFrame(surfaceWidth_, surfaceHeight_))
++        {
++            NGLOG_ERROR("Manhattan RGBA readback failed");
++            return false;
++        }
++        return eglSwapBuffers(display_, surface_) == EGL_TRUE;
+     }
+     if(vulkan_)
+     {
+--- a/frameworks/testfw/graphics/windowfactory.cpp
++++ b/frameworks/testfw/graphics/windowfactory.cpp
+@@ -136,7 +136,7 @@
+     egl->setUseDefaultChooseConfig(true);
+     setEGLContextVersionIfFoundInApidef(api_defs, egl.get());
+     egl->setFormat(format_);
+-    egl->initPBufferSurface(width_, height_);
++    requireex(egl->initPBufferSurface(width_, height_));
+     return new Wnd(wnd.release(), 0, egl.release());
+ }
+ 

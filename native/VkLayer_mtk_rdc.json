@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_MTK_rdc",
+    "type": "GLOBAL",
+    "library_path": "./librdc_shim.so",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "Present live Vulkan color target from RenderDoc"
+  }
+}

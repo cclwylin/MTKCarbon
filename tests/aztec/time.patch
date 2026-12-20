@@ -1,0 +1,45 @@
+--- a/gfxbench50/src/testbase/test_base_gfx.cpp
++++ b/gfxbench50/src/testbase/test_base_gfx.cpp
+@@ -21,6 +21,7 @@
+ #include <ng/log.h>
+ #include <sstream>
+ #include <cstdarg>
++#include <cstdio>
+ 
+ #include "ngl.h"
+ #include "gfxb_barrier.h"
+@@ -287,6 +288,7 @@
+ 
+ 	nglCustomAction(0, NGL_CUSTOM_ACTION_SWAPBUFFERS);
+ 	require(ctx_->swapBuffers());
++	std::fprintf(stderr, "MTK_AZTEC_WARMUP\n");
+ 
+ #if GLB_USE_SYSTEM_MESSAGER
+ 	m_system_messager->Send(SystemMessager::LOAD_END);
+@@ -343,6 +345,8 @@
+ 		{
+ 			nglCustomAction(0, NGL_CUSTOM_ACTION_SWAPBUFFERS);
+ 			require(ctx_->swapBuffers());
++			std::fprintf(stderr, "MTK_AZTEC_PRESENT frame=%u time_ms=%u\n",
++			             unsigned(GetFrameCount()), unsigned(GetAnimationTime()));
+ 		}
+ 
+ 		m_frames++;
+--- a/gfxbench50/src/common/gfxb_scene_test_base.cpp
++++ b/gfxbench50/src/common/gfxb_scene_test_base.cpp
+@@ -6,6 +6,7 @@
+ #include "gfxb_scene_test_base.h"
+ 
+ #include <ngl.h>
++#include <cstdio>
+ #include <components/time_component.h>
+ #include <components/input_component.h>
+ 
+@@ -163,6 +164,7 @@
+ 
+ 	m_last_animation_time = GetAnimationTime();
+ 
++	std::fprintf(stderr, "MTK_AZTEC_SCENE time_ms=%u\n", unsigned(m_scene->m_animation_time));
+ 	m_scene->Animate();
+ }
+ 

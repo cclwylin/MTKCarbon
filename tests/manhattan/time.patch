@@ -1,0 +1,49 @@
+--- a/gfxbench40/src/gfxbench/gfxbench.cpp
++++ b/gfxbench40/src/gfxbench/gfxbench.cpp
+@@ -12,6 +12,7 @@
+ #include "testfw.h"
+ #include "ng/log.h"
+ #include <cstdlib>
++#include <cstdio>
+ #include "ng/json.h"
+ #include "kcl_os.h"
+ #if USE_ANY_GL
+@@ -507,7 +508,10 @@
+         std::unique_ptr<GLB::NewNotificationManager> nnm(GLB::NewNotificationManager::NewInstance());
+         nnm->ShowLoadingLogo();
+ 
+-        require(ctx_->swapBuffers());
++        // Preserve the original pbuffer flush for the loading screen.
++        // Only measured scene frames need an EGL presentation boundary.
++        glFlush();
++        std::fprintf(stderr, "MTK_MANHATTAN_LOADING\n");
+ 
+ 		err = glb_->init0();
+ 		if(err == KCL::KCL_TESTERROR_NOERROR)
+@@ -1159,6 +1163,8 @@
+ 		{
+ #ifndef SIGNIFICANT_FRAME_MODE
+ 			require(ctx_->swapBuffers());
++			std::fprintf(stderr, "MTK_MANHATTAN_PRESENT count=%u time_ms=%u\n",
++			             unsigned(glb_->getFrames()), unsigned(animationTimeMilliseconds));
+ #else
+ 			glFinish();
+ #endif
+--- a/gfxbench40/src/gfx3_0/high_level_tests_3/engine.cpp
++++ b/gfxbench40/src/gfx3_0/high_level_tests_3/engine.cpp
+@@ -4,6 +4,7 @@
+  * This file is part of GFXBench. See the top-level LICENSE file for details.
+  */
+ #include "engine.h"
++#include <cstdio>
+ #include "platform.h"
+ #include "../gfxbench/global_test_environment.h"
+ 
+@@ -611,6 +612,7 @@
+ 
+ 	m_scene->m_animation_time = GetAnimationTime();
+ 	m_scene->m_is_warmup = m_is_warmup;
++	std::fprintf(stderr, "MTK_MANHATTAN_SCENE time_ms=%u\n", unsigned(m_scene->m_animation_time));
+ 
+ 	m_scene->Animate();
+ 

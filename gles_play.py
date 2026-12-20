@@ -1,0 +1,2647 @@
+"""Standalone replay of trusted GLES 2/3 pbuffer captures on Mesa EGL.
+
+Input is a 0.17 Linux capture with one active GL context at a time. GL objects are recreated locally.
+Captured addresses are presence flags and identities, never native pointers.
+Output is RGBA8 in glReadPixels order (bottom row first), or an ordered
+sequence of raw SSBO, atomic-counter and RGBA32F/I/UI readbacks.
+"""
+
+import ctypes as C
+import heapq
+import os
+import struct
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+from full_stream import _read
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+@cache
+def packet_layout(fmt):
+    # Formats are static in this decoder. A shared dEQP suite can contain
+    # millions of repeated scalar state resets between test cases.
+    return struct.Struct("<" + fmt)
+
+
+class Stream:
+    def __init__(self, path):
+        threads, external = _read(Path(path))
+        require(threads, "missing GLES calls")
+        self.data = threads[0]
+        # A context can move between EGL threads. Queue the first run of
+        # each worker and resume by global UID at decoded command boundaries.
+        self.pending = []
+        self.uid = 0
+        self.thread = 0
+        for idx, worker in enumerate(threads[1:], 1):
+            require(len(worker) > 8, "empty GLES worker thread")
+            marker, uid = struct.unpack_from("<II", worker)
+            require(marker == 1 and uid, "invalid GLES worker header")
+            heapq.heappush(self.pending, (uid, idx, 8, worker))
+        # GLES stores large payloads in monotonically numbered external
+        # records. Calls use a 64-bit all-ones length at those positions.
+        self.external = [external[k] for k in sorted(external, reverse=True)]
+        self.pos = 0
+
+    def ready(self):
+        if self.pos < len(self.data):
+            require(self.pos + 4 <= len(self.data), "truncated GLES command")
+            if struct.unpack_from("<I", self.data, self.pos)[0] != 1:
+                return True
+            self.tag(1)
+            uid = self.get()
+            require(
+                uid > self.uid and self.pos < len(self.data),
+                "invalid GLES thread switch",
+            )
+            heapq.heappush(self.pending, (uid, self.thread, self.pos, self.data))
+        if not self.pending:
+            return False
+        uid, self.thread, self.pos, self.data = heapq.heappop(self.pending)
+        require(uid > self.uid, "unordered GLES thread switch")
+        self.uid = uid
+        return True
+
+    def take(self, n):
+        end = self.pos + n
+        require(0 <= n and end <= len(self.data), "truncated GLES packet")
+        start, self.pos = self.pos, end
+        return self.data[start:end]
+
+    def get(self, fmt="I"):
+        s = packet_layout(fmt)
+        end = self.pos + s.size
+        require(end <= len(self.data), "truncated GLES packet")
+        values = s.unpack_from(self.data, self.pos)
+        self.pos = end
+        return values[0] if len(values) == 1 else values
+
+    def blob(self, unit=1, limit=16 << 20):
+        length = self.get("Q")
+        if length == 0xFFFFFFFFFFFFFFFF:
+            require(self.external, "missing external array")
+            view = self.external.pop()
+            require(
+                0 <= len(view) - 4 <= limit and (len(view) - 4) % unit == 0,
+                "invalid external GLES array size",
+            )
+            return bytes(view[4:])
+        n = length * unit
+        require(n <= limit, "oversized GLES array")
+        return self.take((n + 3) & ~3)[:n]
+
+    def attrs(self, pointer=True):
+        if pointer and not self.get("Q"):
+            return {}
+        v = self.blob(4, 16384)
+        require(len(v) % 8 == 0, "odd EGL attribute list")
+        return dict(struct.iter_unpack("<II", v))
+
+    def tag(self, expected):
+        require(self.get() == expected, f"expected tag 0x{expected:x}")
+
+    def manifest(self, gl):
+        if not gl:
+            self.take(8)
+        self.tag(0x41D)
+        while self.get():
+            self.blob()
+        if not gl:
+            self.tag(0)
+            return
+        # 0x41a encodes driver capabilities with version-specific scalar,
+        # array and 64-bit values. The surface size trailer ends that section.
+        self.tag(0x41A)
+        for pos in range(self.pos, min(len(self.data) - 27, self.pos + 65536), 4):
+            if struct.unpack_from("<I", self.data, pos)[0] != 0x41B:
+                continue
+            w, h, tag, w2, h2, end = struct.unpack_from("<6I", self.data, pos + 4)
+            if (tag, w2, h2, end) == (0x41C, w, h, 0):
+                self.pos = pos + 28
+                return
+        raise ValueError("missing GL capabilities trailer")
+
+
+I, U, P, F, B = C.c_int32, C.c_uint32, C.c_void_p, C.c_float, C.c_ubyte
+TYPES = {"i": I, "u": U, "p": P, "f": F, "b": B, "q": C.c_ssize_t, "Q": C.c_uint64}
+
+
+@dataclass(frozen=True)
+class PixelPack:
+    """Layout of written pixels within the pack destination, in bytes."""
+
+    start: int
+    stride: int
+    row: int
+    rows: int
+
+    @property
+    def extent(self):
+        return self.start + (self.rows - 1) * self.stride + self.row
+
+    def pixels(self, data):
+        require(len(data) >= self.extent, "short pixel pack destination")
+        if self.stride == self.row:
+            return data[self.start : self.extent]
+        return b"".join(
+            data[i : i + self.row] for i in range(self.start, self.extent, self.stride)
+        )
+
+
+def pixel_pack(c, w, h, unit):
+    alignment = c.binding(0xD05)
+    require(alignment in (1, 2, 4, 8), "invalid pack alignment")
+    row_length = skip_rows = skip_pixels = 0
+    if getattr(c, "es3", False):
+        row_length = c.binding(0xD02)
+        skip_rows = c.binding(0xD03)
+        skip_pixels = c.binding(0xD04)
+    require(
+        0 < w <= 4096
+        and 0 < h <= 4096
+        and unit in (4, 16)
+        and (not row_length or row_length >= w)
+        and min(skip_rows, skip_pixels) >= 0,
+        "invalid or overlapping pixel pack rows",
+    )
+    stride = ((row_length or w) * unit + alignment - 1) & -alignment
+    layout = PixelPack(skip_rows * stride + skip_pixels * unit, stride, w * unit, h)
+    require(max(stride, layout.extent) <= 64 << 20, "pixel pack extent exceeds limit")
+    return layout
+
+
+def client_pixels(c, layout, unit):
+    require(not c.bindings.get(0x88EB), "readback while pixel pack buffer bound")
+    packing = pixel_pack(c, layout[2], layout[3], unit)
+    dst = C.create_string_buffer(packing.extent)
+    c.fn("glReadPixels", "iiiiuup")(*layout, dst)
+    c.check()
+    return packing.pixels(dst.raw)
+
+
+@dataclass
+class PackRead:
+    """One pixel-pack transfer, followed by a mapped and a direct read."""
+
+    buffer: int
+    layout: tuple
+    target: tuple
+    packing: PixelPack
+    data: bytes | None = None
+    compared: bool = False
+    unmapped: bool = False
+
+
+class Context:
+    def __init__(self):
+        self.display = self.surface = self.context = None
+        self.functions = {}
+        self.egl = C.CDLL("libEGL.so.1")
+        self.egl.eglGetProcAddress.argtypes = [C.c_char_p]
+        self.egl.eglGetProcAddress.restype = P
+        self.objects = {}
+        self.vaos = {}
+        self.samplers = {}
+        self.queries = {}
+        self.syncs = {}
+        self.feedback_objects = {}
+        self.feedback_slots = {}
+        self.feedback_queries = set()
+        self.unpack_alignment = 4
+        self.unpack_offsets = set()
+        self.bound_program = 0
+        self.divisors = {}
+        self.index_bounds = {}
+        self.buffers = {}
+        self.textures = {}
+        self.levels_2d = {}
+        self.attachments_2d = {}
+        self.fbos = {}
+        self.rbos = {}
+        self.uniform_locations = {}
+        self.program_binary = None
+        self.mapped = None
+        self.arrays = {}
+        self.enabled = set()
+        self.vao = 0
+        self.vertex_state = {}
+        self.bindings = {}
+        self.buffer_data = {}
+        self.buffer_sizes = {}
+        self.restart = False
+        self.pack_read = None
+
+    def bind_array(self, key):
+        self.vertex_state[self.vao] = (
+            self.arrays,
+            self.enabled,
+            self.divisors,
+            self.bindings.get(0x8893, 0),
+        )
+        self.vao = key
+        self.arrays, self.enabled, self.divisors, elements = self.vertex_state.get(
+            key, ({}, set(), {}, 0)
+        )
+        self.bindings[0x8893] = elements
+
+    def fn(self, name, fmt, result=None):
+        key = name, fmt, result
+        if key not in self.functions:
+            ptr = self.egl.eglGetProcAddress(name.encode())
+            require(ptr, "missing Mesa entry point " + name)
+            self.functions[key] = C.CFUNCTYPE(result, *(TYPES[k] for k in fmt))(ptr)
+        return self.functions[key]
+
+    def start(self, width, height, version, attrs):
+        require(
+            0 < width <= 4096 and 0 < height <= 4096 and version in (2, 3),
+            "unsupported pbuffer dimensions/version",
+        )
+        self.width, self.height = width, height
+        self.es3 = version >= 3
+        fn = self.fn
+        self.display = d = fn("eglGetPlatformDisplay", "upp", P)(0x31DD, None, None)
+        require(
+            d and fn("eglInitialize", "ppp", U)(d, None, None),
+            "Mesa surfaceless EGL initialization failed",
+        )
+        require(fn("eglBindAPI", "u", U)(0x30A0), "cannot bind EGL_OPENGL_ES_API")
+        config = P()
+        count = I()
+        values = [0x3033, 1, 0x3040, 4 if version == 2 else 0x40]
+        for tag in (0x3024, 0x3023, 0x3022, 0x3021, 0x3025, 0x3026, 0x3031):
+            values.extend(
+                (
+                    tag,
+                    attrs.get(tag, 8 if tag in (0x3021, 0x3022, 0x3023, 0x3024) else 0),
+                )
+            )
+        options = (I * (len(values) + 1))(*values, 0x3038)
+        require(
+            fn("eglChooseConfig", "pppip", U)(
+                d, options, C.byref(config), 1, C.byref(count)
+            )
+            and count.value == 1,
+            "no compatible pbuffer configuration",
+        )
+        self.surface = fn("eglCreatePbufferSurface", "ppp", P)(
+            d, config, (I * 5)(0x3057, width, 0x3056, height, 0x3038)
+        )
+        self.context = fn("eglCreateContext", "pppp", P)(
+            d, config, None, (I * 3)(0x3098, version, 0x3038)
+        )
+        require(
+            self.surface
+            and self.context
+            and fn("eglMakeCurrent", "pppp", U)(
+                d, self.surface, self.surface, self.context
+            ),
+            "pbuffer creation failed",
+        )
+
+    def close(self):
+        if self.display:
+            self.fn("eglMakeCurrent", "pppp", U)(self.display, None, None, None)
+            if self.context:
+                self.fn("eglDestroyContext", "pp", U)(self.display, self.context)
+            if self.surface:
+                self.fn("eglDestroySurface", "pp", U)(self.display, self.surface)
+            self.fn("eglTerminate", "p", U)(self.display)
+            self.display = self.context = self.surface = None
+            self.syncs.clear()
+
+    def binding(self, key):
+        value = I()
+        self.fn("glGetIntegerv", "up")(key, C.byref(value))
+        return U(value.value).value
+
+    def attach_2d(self, target, slot, texture):
+        # Keep the actual image-level dictionary alive until detached, even
+        # when the texture name is deleted and then reused by another object.
+        fbo = self.binding(0x8CAA if target == 0x8CA8 else 0x8CA6)
+        slots = self.attachments_2d.setdefault(fbo, {})
+        if texture:
+            slots[slot] = self.levels_2d.setdefault(texture, {})
+        else:
+            slots.pop(slot, None)
+
+    def color_extent(self):
+        """Use the actual read attachment when the read target owns one."""
+        get = self.fn("glGetIntegerv", "up")
+        fbo, attachment = I(), I(0x8CE0)
+        get(0x8CAA if self.es3 else 0x8CA6, C.byref(fbo))
+        if not fbo.value:
+            return self.width, self.height
+        target = 0x8CA8 if self.es3 else 0x8D40
+        if self.es3:
+            get(0x0C02, C.byref(attachment))
+        require(attachment.value >= 0x8CE0, "no read attachment")
+        query = self.fn("glGetFramebufferAttachmentParameteriv", "uuup")
+        kind, name, saved = I(), I(), I()
+        query(target, attachment.value, 0x8CD0, C.byref(kind))
+        if kind.value == 0x1702:  # GL_TEXTURE
+            slots = self.attachments_2d.get(U(fbo.value).value, {})
+            levels = slots.get(attachment.value, {})
+            level = I()
+            query(target, attachment.value, 0x8CD2, C.byref(level))
+            if level.value in levels:
+                width, height = levels[level.value]
+                require(0 < width <= 4096 and 0 < height <= 4096, "texture attachment size")
+                return width, height
+        if kind.value != 0x8D41:
+            return self.width, self.height
+        query(target, attachment.value, 0x8CD1, C.byref(name))
+        get(0x8CA7, C.byref(saved))
+        bind = self.fn("glBindRenderbuffer", "uu")
+        size = self.fn("glGetRenderbufferParameteriv", "uup")
+        width, height = I(), I()
+        bind(0x8D41, name.value)
+        try:
+            size(0x8D41, 0x8D42, C.byref(width))
+            size(0x8D41, 0x8D43, C.byref(height))
+        finally:
+            bind(0x8D41, saved.value)
+        require(
+            0 < width.value <= 4096 and 0 < height.value <= 4096,
+            "invalid renderbuffer size",
+        )
+        return width.value, height.value
+
+    def read(self, x=0, y=0, w=None, h=None, fmt=0x1908):
+        width, height = self.color_extent()
+        w = width if w is None else w
+        h = height if h is None else h
+        require(
+            0 < w <= width - x and 0 < h <= height - y,
+            "invalid RGBA8 read rectangle",
+        )
+        return client_pixels(self, (x, y, w, h, fmt, 0x1401), 4)
+
+    def check(self):
+        error = self.fn("glGetError", "", U)()
+        require(not error, f"replayed GLES call returned error 0x{error:x}")
+
+    def swap(self):
+        data = self.read()
+        require(
+            self.fn("eglSwapBuffers", "pp", U)(self.display, self.surface),
+            "eglSwapBuffers failed",
+        )
+        return data
+
+
+# GLES 3.0 state queried through glGetInteger64v. The driver decides how many
+# components it writes, independently of the array length in the recording.
+STATE64_SCALARS = frozenset({
+    # Enable flags, write masks, sample coverage and transform feedback state.
+    0x8D69, 0x8C89, 0x0B44, 0x8037, 0x809E, 0x80A0, 0x0C11, 0x0B90,
+    0x0B71, 0x0BE2, 0x0BD0, 0x0B72, 0x80AB, 0x8DFA, 0x8E24, 0x8E23,
+    # Limits, version numbers, precision and framebuffer bit depths.
+    0x8D6B, 0x9111, 0x8A30, 0x8A31, 0x8A33, 0x0D50, 0x8073, 0x0D33,
+    0x88FF, 0x851C, 0x84E8, 0x8824, 0x8CDF, 0x80E9, 0x80E8, 0x821D,
+    0x821B, 0x821C, 0x8869, 0x8B4A, 0x8DFB, 0x8A2B, 0x9122, 0x8B4C,
+    0x8B49, 0x8DFD, 0x8A2D, 0x9125, 0x8872, 0x8905, 0x8A2F, 0x8A2E,
+    0x8B4B, 0x8DFC, 0x8B4D, 0x8C8A, 0x8C8B, 0x8C80, 0x8D57, 0x8904,
+    0x0D52, 0x0D53, 0x0D54, 0x0D55, 0x0D56, 0x0D57, 0x8A34, 0x80A8, 0x80A9,
+    # Hints, rasterizer, depth, stencil, blending, pixel storage and read format.
+    0x8192, 0x8B8B, 0x0B74, 0x0B45, 0x0B46, 0x0B21, 0x8038, 0x2A00,
+    0x80AA, 0x0B73, 0x84FD, 0x0B91, 0x0B92, 0x0B93, 0x0B94, 0x0B95,
+    0x0B96, 0x0B97, 0x0B98, 0x8800, 0x8801, 0x8802, 0x8803, 0x8CA3,
+    0x8CA4, 0x8CA5, 0x80C9, 0x80CB, 0x80C8, 0x80CA, 0x8009, 0x883D,
+    0x806E, 0x806D, 0x0CF2, 0x0CF3, 0x0CF4, 0x0CF5, 0x0D02, 0x0D03,
+    0x0D04, 0x0D05, 0x84E0, 0x8B9A, 0x8B9B, 0x0C02, *range(0x8825, 0x8835),
+})
+STATE64_VECTORS = {
+    0x0C23: 4, 0x0BA2: 4, 0x0C10: 4, 0x8005: 4, 0x0C22: 4,  # masks, boxes, colors
+    0x0D3A: 2, 0x0B70: 2, 0x846D: 2, 0x846E: 2,  # dimensions, depth, point, line
+}
+# Format arrays use the count advertised by the local implementation.
+STATE64_FORMATS = {0x86A3: 0x86A2, 0x87FF: 0x87FE, 0x8DF8: 0x8DF9}
+STATE64_BINDINGS = {
+    0x8894: "buffers", 0x8895: "buffers", 0x8A28: "buffers", 0x88ED: "buffers",
+    0x88EF: "buffers", 0x8C8F: "buffers", 0x8F36: "buffers", 0x8F37: "buffers",
+    0x8E25: "feedback_objects", 0x8B8D: "objects", 0x85B5: "vaos", 0x8CA7: "rbos",
+    0x8919: "samplers", 0x8069: "textures", 0x806A: "textures", 0x8C1D: "textures",
+    0x8514: "textures", 0x8CA6: "fbos", 0x8CAA: "fbos",
+}
+
+
+def query_integer64(s, c):
+    pname, out, errors = s.get("IQQ")
+    require(out and not errors, "invalid 64-bit state query")
+    objects = STATE64_BINDINGS.get(pname)
+    if pname in STATE64_FORMATS:
+        count = c.binding(STATE64_FORMATS[pname])
+        require(0 <= count <= 4096, "invalid GLES format count")
+    elif pname in STATE64_VECTORS:
+        count = STATE64_VECTORS[pname]
+    else:
+        require(
+            objects or pname in STATE64_SCALARS or pname in STATE64_FORMATS.values(),
+            f"unsupported 64-bit state query 0x{pname:x}",
+        )
+        count = 1
+    expected = s.blob(8, count * 8)
+    require(len(expected) == count * 8, "wrong 64-bit state query length")
+    if objects:
+        key = struct.unpack("<q", expected)[0]
+        if key:
+            mapping = getattr(c, objects)
+            require(key in mapping, "unknown 64-bit binding")
+            expected = struct.pack("<q", mapping[key])
+    values = (C.c_int64 * max(1, count))()
+    # A missing write must not look like a valid zero or an unchanged component.
+    for i, (value,) in enumerate(struct.iter_unpack("<q", expected)):
+        values[i] = ~value
+    c.fn("glGetInteger64v", "up")(pname, values)
+    require(bytes(values)[:len(expected)] == expected, "64-bit GLES state or limit mismatch")
+
+
+# Scalar entries. GLboolean parameters occupy a packed, padded byte array.
+SCALAR = {
+    0: ("ActiveTexture", "u"),
+    0x35: ("GenerateMipmap", "u"),
+    0x95: ("BlitFramebuffer", "iiiiiiiiuu"),
+    0x96: ("ClearBufferfi", "uifi"),
+    0xA8: ("EndQuery", "u"),
+    0x8F: ("BeginTransformFeedback", "u"),
+    0xA9: ("EndTransformFeedback", ""),
+    0xD0: ("PauseTransformFeedback", ""),
+    0xD5: ("ResumeTransformFeedback", ""),
+    0x84: ("VertexAttrib1f", "uf"),
+    0x86: ("VertexAttrib2f", "uff"),
+    0x88: ("VertexAttrib3f", "ufff"),
+    7: ("BlendColor", "ffff"),
+    8: ("BlendEquation", "u"),
+    9: ("BlendEquationSeparate", "uu"),
+    10: ("BlendFunc", "uu"),
+    11: ("BlendFuncSeparate", "uuuu"),
+    15: ("Clear", "u"),
+    16: ("ClearColor", "ffff"),
+    17: ("ClearDepthf", "f"),
+    18: ("ClearStencil", "i"),
+    19: ("ColorMask", "bbbb"),
+    0x18B: ("ClipControlEXT", "uu"),
+    27: ("CullFace", "u"),
+    34: ("DepthFunc", "u"),
+    35: ("DepthMask", "b"),
+    36: ("DepthRangef", "ff"),
+    38: ("Disable", "u"),
+    39: ("DisableVertexAttribArray", "u"),
+    42: ("Enable", "u"),
+    43: ("EnableVertexAttribArray", "u"),
+    44: ("Finish", ""),
+    45: ("Flush", ""),
+    48: ("FrontFace", "u"),
+    80: ("Hint", "uu"),
+    88: ("LineWidth", "f"),
+    90: ("PixelStorei", "ui"),
+    91: ("PolygonOffset", "ff"),
+    96: ("Scissor", "iiii"),
+    99: ("StencilFunc", "uiu"),
+    100: ("StencilFuncSeparate", "uuiu"),
+    101: ("StencilMask", "u"),
+    102: ("StencilMaskSeparate", "uu"),
+    103: ("StencilOp", "uuu"),
+    104: ("StencilOpSeparate", "uuuu"),
+    141: ("Viewport", "iiii"),
+    95: ("SampleCoverage", "fb"),
+    138: ("VertexAttrib4f", "uffff"),
+    106: ("TexParameterf", "uuf"),
+    108: ("TexParameteri", "uui"),
+    0x132: ("SampleMaski", "uu"),
+    0x313: ("MinSampleShading", "f"),
+    0xD3: ("ReadBuffer", "u"),
+    0xEF: ("VertexAttribDivisor", "uu"),
+    0xF0: ("VertexAttribI4i", "uiiii"),
+    0xF2: ("VertexAttribI4ui", "uuuuu"),
+    0x32B: ("Disablei", "uu"),
+    0x1A2: ("BlendFunci", "uuu"),
+    0x1A0: ("BlendEquationi", "uu"),
+    0x1D3: ("PrimitiveBoundingBox", "ffffffff"),
+    0x212: ("PatchParameteri", "ui"),
+}
+
+
+def attribute_bytes(components, typ):
+    size = {
+        0x1400: 1,
+        0x1401: 1,
+        0x1402: 2,
+        0x1403: 2,
+        0x1404: 4,
+        0x1405: 4,
+        0x1406: 4,
+        0x140B: 2,
+        0x140C: 4,
+        0x8D9F: 1,
+        0x8368: 1,
+    }.get(typ)
+    require(size, "unsupported attribute type")
+    return size * components
+
+
+class Player:
+    def __init__(self, path):
+        self.s = Stream(path)
+        self.ctx = Context()
+        self.configs = {}
+        self.surfaces = {}
+        self.contexts = {}
+        self.current = 0
+        self.swaps = []
+        self.readbacks = []
+        self.image_reads = []
+        self.read_format = None
+        self.read_rects = []
+        self.dispatched = False
+        self.ssbo = []
+        self.typed_rects = []
+        self.typed_formats = set()
+        self.mixed = False
+        self.feedback_bytes = 0
+
+    def egl(self, op):
+        s = self.s
+        if op == 0x20005:
+            s.manifest(False)
+        elif op == 0x20004:
+            _, key = s.get("QQ")
+            self.configs[key] = s.attrs(False)
+        elif op == 12:  # eglGetDisplay
+            s.take(20)
+        elif op == 14:  # eglGetProcAddress
+            if s.get("Q"):
+                s.blob()
+            s.take(12)
+        elif op == 15:  # eglInitialize
+            _, a, b = s.get("QQQ")
+            s.take(8 + 4 * bool(a) + 4 * bool(b))
+        elif op in (0, 9):  # eglChooseConfig or eglGetConfigs
+            s.take(8)
+            if not op:
+                s.attrs()
+            out, _, count = s.get("QIQ")
+            s.take(8)
+            if out:
+                s.blob(8)
+            if count:
+                s.take(4)
+        elif op in (2, 3):
+            _, config = s.get("QQ")
+            if op == 2:
+                require(s.get("Q") == 0, "shared GLES contexts unsupported")
+            attrs = s.attrs()
+            status, key = s.get("IQ")
+            if op == 2 and status == 0x3009 and not key:
+                return  # dEQP probes a newer GLES version before retrying.
+            require(status == 0x3000, "EGL creation error")
+            require(key, "failed EGL resource creation")
+            if op == 3:
+                self.surfaces[key] = (
+                    attrs.get(0x3057, 0),
+                    attrs.get(0x3056, 0),
+                    config,
+                )
+            else:
+                self.contexts[key] = attrs.get(0x3098, 1)
+        elif op == 16:  # eglMakeCurrent
+            _, draw, read, ctx = s.get("QQQQ")
+            s.tag(0x3000)
+            s.tag(1)
+            if draw:
+                require(
+                    draw == read and draw in self.surfaces and ctx in self.contexts,
+                    "unknown EGL surface or context",
+                )
+                if not self.ctx.context:
+                    w, h, cfg = self.surfaces[draw]
+                    self.ctx.start(w, h, self.contexts[ctx], self.configs.get(cfg, {}))
+            self.current = draw
+        elif op == 20:
+            _, surface = s.get("QQ")
+            s.tag(0x3000)
+            s.tag(1)
+            require(self.current and surface == self.current, "invalid EGL swap target")
+            require(
+                sum(map(len, self.swaps)) + self.ctx.width * self.ctx.height * 4
+                <= 256 << 20,
+                "too many frames",
+            )
+            self.swaps.append(self.ctx.swap())
+        elif op in (6, 7):
+            s.take(8)
+            handle = s.get("Q")
+            s.take(8)
+            if op == 6 and self.ctx.context:
+                require(
+                    self.ctx.pack_read is None,
+                    "missing matching PBO control readback or unmap",
+                )
+                self.ctx.close()
+                self.ctx = Context()
+            (self.contexts if op == 6 else self.surfaces).pop(handle, None)
+        elif op in (8, 17, 19):
+            s.take(20)
+            out = s.get("Q")
+            s.take(8)
+            if out:
+                if op == 17:
+                    s.blob(4)
+                else:
+                    s.take(4)
+        elif op == 18:  # eglQueryString
+            s.take(16)
+            if s.get("Q"):
+                s.blob()
+        elif op in (10, 33, 11, 13, 21, 27, 28, 31):
+            s.take({10: 12, 33: 12, 11: 16, 13: 8, 21: 16, 27: 20, 28: 12, 31: 8}[op])
+        else:
+            raise ValueError(f"unhandled EGL opcode 0x{op:x}")
+
+    def pack_pixels(self, layout):
+        c = self.ctx
+        x, y, w, h, fmt, typ = layout
+        if (fmt, typ) == (0x1908, 0x1401):
+            unit = 4
+        elif (fmt, typ) in ((0x1908, 0x1406), (0x8D99, 0x1404), (0x8D99, 0x1405)):
+            require(w <= 1024 and h <= 1024, "oversized typed PBO readback")
+            unit = 16
+        else:
+            raise ValueError("unsupported PBO readback format")
+        require(c.pack_read is None and not c.mapped, "overlapping PBO readbacks")
+        width, height = c.color_extent()
+        require(
+            0 < w <= width - x and 0 < h <= height - y, "invalid PBO read rectangle"
+        )
+        key = c.bindings[0x88EB]
+        packing = pixel_pack(c, w, h, unit)
+        require(
+            packing.extent <= min(c.buffer_sizes.get(key, 0), 16 << 20),
+            "PBO storage bounds",
+        )
+        target = (c.binding(0x8CAA), c.binding(0x0C02))
+        c.pack_read = PackRead(key, layout, target, packing)
+        c.fn("glReadPixels", "iiiiuup")(*layout, None)
+
+    def compare_pack(self, layout, raw):
+        c = self.ctx
+        pending = c.pack_read
+        if pending is None:
+            return
+        require(
+            pending.data is not None and not pending.compared,
+            "missing or duplicate PBO map",
+        )
+        require(
+            layout == pending.layout
+            and pending.target == (c.binding(0x8CAA), c.binding(0x0C02)),
+            "PBO control geometry, format or read target differs",
+        )
+        require(raw == pending.data, "mapped PBO and direct readback differ")
+        pending.compared = True
+        if pending.unmapped:
+            c.pack_read = None
+
+    def gl(self, op):
+        # GLES 3 core VAO calls share their wire layout with the OES entries.
+        if op in (0x94, 0xA3, 0xB0):
+            op = {0x94: 0x327, 0xA3: 0x328, 0xB0: 0x329}[op]
+        s, c = self.s, self.ctx
+        if op == 0x20003:
+            s.manifest(True)
+            return
+        require(self.current and c.context, "GLES command outside context")
+        if op in SCALAR:
+            name, fmt = SCALAR[op]
+            if fmt.startswith("b"):
+                args = s.take(4)[: len(fmt)]
+            else:
+                args = [s.get(t if t in ("i", "f") else "I") for t in fmt]
+            if op == 0xEF:
+                c.divisors[args[0]] = args[1]
+            if op == 90 and args[0] == 0xCF5:
+                require(args[1] in (1, 2, 4, 8), "invalid unpack alignment")
+                c.unpack_alignment = args[1]
+            if op == 90:
+                if args[0] in (0xD02, 0xD03, 0xD04):
+                    require(
+                        0 <= args[1] <= 16 << 20 and (not args[1] or c.es3),
+                        "invalid pack parameter",
+                    )
+                if args[0] == 0xD05:
+                    require(args[1] in (1, 2, 4, 8), "invalid pack alignment")
+                if args[0] in (0xCF2, 0xCF3, 0xCF4, 0x806D, 0x806E):
+                    require(args[1] >= 0 and (not args[1] or c.es3), "invalid unpack parameter")
+                    if args[1]:
+                        c.unpack_offsets.add(args[0])
+                    else:
+                        c.unpack_offsets.discard(args[0])
+            if op in (38, 42) and args[0] == 0x8D69:
+                c.restart = op == 42
+            if op == 43:
+                c.enabled.add(args[0])
+            if op == 39:
+                c.enabled.discard(args[0])
+            c.fn("gl" + name, fmt)(*args)
+            errors = s.get("Q")
+            if errors:
+                expected = s.get()
+                # Deleting the active GL_ANY_SAMPLES_PASSED query ends it.
+                # A subsequent glEndQuery must raise GL_INVALID_OPERATION.
+                end_inactive = op == 0xA8 and args == [0x8C2F] and expected == 0x502
+                # The EXT error tests deliberately issue invalid clip modes.
+                invalid_clip = op == 0x18B and expected == 0x500
+                if errors != 1 or not (end_inactive or invalid_clip):
+                    raise ValueError(f"recorded gl{name} error 0x{expected:x}")
+                require(
+                    c.fn("glGetError", "", U)() == expected,
+                    f"gl{name} error mismatch",
+                )
+        elif op in (0x328, 0x329):
+            count, pointer = s.get("IQ")
+            require(pointer and 1 <= count <= 64, "invalid vertex array count")
+            if op == 0x329:
+                s.take(8)
+            names = s.blob(4, 256)
+            require(len(names) == 4 * count, "invalid vertex array names")
+            ids = struct.unpack("<" + "I" * count, names)
+            if op == 0x329:
+                values = (U * count)()
+                c.fn("glGenVertexArrays", "ip")(count, values)
+                c.vaos.update(zip(ids, values, strict=True))
+            else:
+                s.take(8)
+                values = (U * count)(*(c.vaos.pop(n, 0) for n in ids))
+                c.fn("glDeleteVertexArrays", "ip")(count, values)
+                if c.vao in ids:
+                    c.bind_array(0)
+                for key in ids:
+                    c.vertex_state.pop(key, None)
+        elif op in (
+            0xDB,
+            0xDC,
+            0x21E,
+            0x6E,
+            0x2F,
+            0x2E,
+            0x5E,
+            14,
+            0xDA,
+            0xDD,
+            105,
+            0x15,
+            0x16,
+            0x9C,
+            0xAC,
+            0xD4,
+        ):
+            self.image(op)
+        elif op == 0xE7:
+            program, index, binding = s.get("III")
+            require(program in c.objects, "unknown program for uniform block")
+            c.fn("glUniformBlockBinding", "uuu")(c.objects[program], index, binding)
+            s.take(8)
+        elif op in (0x39, 0x4A):
+            program, token = s.get("IQ")
+            require(
+                program in c.objects and token, "unknown program for uniform location"
+            )
+            name = C.create_string_buffer(s.blob(limit=4096))
+            s.take(8)
+            loc = s.get()
+            if op == 0x39:
+                actual = c.fn("glGetAttribLocation", "up", I)(c.objects[program], name)
+                require(actual == I(loc).value, "different shader attribute location")
+            else:
+                c.uniform_locations[program, loc] = c.fn(
+                    "glGetUniformLocation", "up", I
+                )(c.objects[program], name)
+        elif op in (0x6F, 0x73, 0x77, 0x7B, 0x71, 0x75, 0x79, 0x7D):
+            loc = s.get()
+            kind = "i" if (op - 0x6F) & 2 else "f"
+            n = (op - 0x6F) // 4 + 1
+            values = [s.get(kind) for _ in range(n)]
+            c.fn(f"glUniform{n}{kind}", "i" + kind * n)(
+                c.uniform_locations.get((c.bound_program, loc), loc), *values
+            )
+            s.take(8)
+        elif op in (
+            0x70,
+            0x74,
+            0x78,
+            0x7C,
+            0x72,
+            0x76,
+            0x7A,
+            0x7E,
+            0xE0,
+            0xE2,
+            0xE4,
+            0xE6,
+        ):
+            if op >= 0xE0:
+                components, kind = (op - 0xE0) // 2 + 1, "ui"
+            else:
+                components, kind = (op - 0x70) // 4 + 1, "i" if op & 2 else "f"
+            loc, count, token = s.get("IIQ")
+            require(token and count <= 4096, "unsupported GL uniform count")
+            data = s.blob(4, 65536)
+            require(len(data) == count * 4 * components, "GL uniform array length")
+            c.fn(f"glUniform{components}{kind}v", "iip")(
+                c.uniform_locations.get((c.bound_program, loc), loc),
+                count,
+                C.create_string_buffer(data),
+            )
+            s.take(8)
+        elif op in (0x7F, 0x80, 0x81, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED):
+            dims = {
+                0x7F: (2, 2),
+                0x80: (3, 3),
+                0x81: (4, 4),
+                0xE8: (2, 3),
+                0xE9: (2, 4),
+                0xEA: (3, 2),
+                0xEB: (3, 4),
+                0xEC: (4, 2),
+                0xED: (4, 3),
+            }
+            columns, rows = dims[op]
+            loc, count, transpose, token = s.get("IIIQ")
+            require(
+                token and count <= 1024 and transpose == 0,
+                "unsupported GL matrix count or transpose",
+            )
+            data = s.blob(4, 65536)
+            require(len(data) == columns * rows * count * 4, "GL matrix array length")
+            dim = str(rows) if columns == rows else f"{columns}x{rows}"
+            c.fn(f"glUniformMatrix{dim}fv", "iibp")(
+                c.uniform_locations.get((c.bound_program, loc), loc),
+                count,
+                transpose,
+                C.create_string_buffer(data),
+            )
+            s.take(8)
+        elif op == 0xDF:
+            loc, value = s.get("II")
+            c.fn("glUniform1ui", "iu")(
+                c.uniform_locations.get((c.bound_program, loc), loc), value
+            )
+            s.take(8)
+        elif op in (0xAA, 0xF5, 0x9A, 0xA1):
+            self.sync(op)
+        elif op == 0x10F:
+            c.fn("glMemoryBarrier", "u")(s.get())
+            s.take(8)
+        elif op == 0xF7:
+            args = list(s.get("7I"))
+            require(not args[1] or args[1] in c.textures, "unknown image texture")
+            args[1] = c.textures.get(args[1], 0)
+            c.fn("glBindImageTexture", "uuibiuu")(*args)
+            s.take(8)
+        elif op == 0xF8:
+            s.tag(0)
+            c.fn("glBindProgramPipeline", "u")(0)
+            s.take(8)
+        elif op in (
+            51,
+            31,
+            49,
+            28,
+            50,
+            52,
+            29,
+            33,
+            3,
+            0x90,
+            12,
+            0xCF,
+            0x311,
+            0xEE,
+            13,
+            0x9F,
+            0xA0,
+            0xAD,
+            0xAE,
+            0xA2,
+            0xAF,
+            0xFC,
+            0xFD,
+            0x91,
+            65,
+            70,
+            0x108,
+            0x10A,
+            0x10B,
+        ):
+            self.buffers(op)
+        elif op in (0x8E, 0x92, 0x93, 0x327):
+            self.bind_generated_object(op)
+        elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0xBE, 0xBF):
+            self.state_scalar(op)
+        elif op in (0xD8, 0xD6):
+            obj, param = s.get("II")
+            require(obj in c.samplers, "unknown sampler")
+            if op == 0xD8:
+                c.fn("glSamplerParameteri", "uui")(c.samplers[obj], param, s.get("i"))
+            else:
+                c.fn("glSamplerParameterf", "uuf")(c.samplers[obj], param, s.get("f"))
+            s.take(8)
+        elif op == 0x4D:
+            s.take(8)
+            out = s.get("Q")
+            s.take(8 + 8 * bool(out))
+        elif op == 0x3E:
+            target, attachment, pname, out = s.get("IIIQ")
+            errors = s.get("Q")
+            require(out and errors <= 1, "invalid framebuffer attachment query")
+            expected = s.get() if errors else 0
+            if not errors:
+                require(len(s.blob(4, 4)) == 4, "framebuffer query result size")
+            value = I()
+            c.fn("glGetFramebufferAttachmentParameteriv", "uuup")(
+                target, attachment, pname, C.byref(value)
+            )
+            require(
+                c.fn("glGetError", "", U)() == expected,
+                "framebuffer query error differs from capture",
+            )
+        elif op == 0xBC:
+            name, param, out, errors = s.get("IIQQ")
+            require(
+                name in c.queries and out and not errors, "invalid GLES query result"
+            )
+            expected = s.blob(4, 4)
+            require(len(expected) == 4, "GLES query result length")
+            if name in c.feedback_queries:
+                require(param in (0x8866, 0x8867), "invalid transform feedback query")
+                value = U()
+                c.fn("glGetQueryObjectuiv", "uup")(
+                    c.queries[name], param, C.byref(value)
+                )
+                # Availability depends on scheduling. The final primitive count does not.
+                if param == 0x8866:
+                    require(
+                        bytes(value) == expected,
+                        "transform feedback primitive count differs",
+                    )
+        elif op in (0x4F, 0xBA, 0xB2):
+            s.take({0x4F: 8, 0xBA: 16, 0xB2: 12}[op])
+            out = s.get("Q")
+            s.take(8)
+            if out:
+                s.blob(4)
+        elif op in (0xF1, 0xF3):
+            # The integer setters carry a counted vector. Preserve all four
+            # raw components, including negative and high-bit values.
+            idx, pointer = s.get("IQ")
+            require(pointer, "missing integer attribute vector")
+            raw = s.blob(4, 16)
+            require(len(raw) == 16, "invalid integer attribute vector size")
+            require(s.get("Q") == 0, "recorded integer attribute error")
+            fn = "glVertexAttribI4iv" if op == 0xF1 else "glVertexAttribI4uiv"
+            c.fn(fn, "up")(idx, C.create_string_buffer(raw))
+        elif op in (0x85, 0x87, 0x89, 0x8B):
+            idx, pointer = s.get("IQ")
+            require(pointer, "missing attribute vector")
+            n = (op - 0x85) // 2 + 1
+            values = C.create_string_buffer(s.take(n * 4))
+            c.fn(f"glVertexAttrib{n}fv", "up")(idx, values)
+            s.take(8)
+        elif op in (0x97, 0x98, 0x99, 0xC8):
+            target, idx, ptr = s.get("IIQ")
+            require(ptr, "missing attachment or clear value")
+            raw = s.blob(4, 256)
+            if op == 0xC8:
+                require(len(raw) == idx * 4, "attachment count")
+                fn = "glInvalidateFramebuffer"
+            else:
+                require(
+                    len(raw) == (16 if target == 0x1800 else 4), "clear value count"
+                )
+                fn = {
+                    0x97: "glClearBufferfv",
+                    0x98: "glClearBufferiv",
+                    0x99: "glClearBufferuiv",
+                }[op]
+            c.fn(fn, "uip")(target, idx, C.create_string_buffer(raw))
+            s.take(8)
+        elif op == 0xA5:
+            n, addr = s.get("IQ")
+            buf = s.blob(4, 128)
+            require(addr and 4 * n == len(buf), "draw buffer count")
+            c.fn("glDrawBuffers", "ip")(n, C.create_string_buffer(buf))
+            s.take(8)
+        elif op == 0xBD:
+            s.take(8)
+            out = s.get("Q")
+            s.take(8)
+            if out:
+                s.blob(4)
+        elif op == 0x105:
+            # glGetProgramInterfaceiv is a query with a captured result array.
+            s.take(12)
+            out = s.get("Q")
+            s.take(8)
+            if out:
+                s.blob(4)
+        elif op in (0xDE, 0xC4):
+            key, n, ptr, count = s.get("IIQQ")
+            require(
+                key in c.objects and ptr and 0 < n <= 256 and count == n,
+                "shader name list",
+            )
+            labels = []
+            for _ in range(count):
+                require(s.get("Q"), "missing varying name")
+                labels.append(s.blob(limit=4096))
+            if op == 0xDE:
+                c.fn("glTransformFeedbackVaryings", "uipu")(
+                    c.objects[key], count, (C.c_char_p * n)(*labels), s.get()
+                )
+                s.take(8)
+            else:
+                out = s.get("Q")
+                s.take(8)
+                if out:
+                    s.blob(4)
+        elif op == 0xC2:
+            self.feedback_varying()
+        elif op == 0xC3:
+            key, ptr = s.get("IQ")
+            require(ptr and key in c.objects, "uniform block name")
+            name = s.blob(limit=4096)
+            s.take(8)
+            expected = s.get()
+            require(
+                c.fn("glGetUniformBlockIndex", "up", U)(c.objects[key], name)
+                == expected,
+                "uniform block index mismatch",
+            )
+        elif op == 0xB3:  # glGetActiveUniformsiv
+            key, count, indices = s.get("IIQ")
+            require(key in c.objects and 0 < count <= 16384 and indices, "uniform index list")
+            raw = s.blob(4, 4 * count)
+            require(len(raw) == 4 * count, "uniform index count")
+            pname, out, errors = s.get("IQQ")
+            require(out and not errors, "active uniform query error")
+            expected = s.blob(4, 4 * count)
+            require(len(expected) == len(raw), "active uniform result count")
+            actual = (I * count)()
+            c.fn("glGetActiveUniformsiv", "uipup")(
+                c.objects[key], count, (U * count).from_buffer_copy(raw), pname, actual
+            )
+            require(bytes(actual) == expected, "active uniform layout differs from capture")
+        elif op == 0xB1:
+            s.take(12)
+            size, name = s.get("QQ")
+            s.take(8)
+            if size:
+                s.blob(4)
+            if name:
+                s.blob()
+        elif op in (0x40, 0x43, 0x45):
+            s.take(8)
+            length, text = s.get("QQ")
+            s.take(8 + 4 * bool(length))
+            if text:
+                s.blob()
+        elif op == 0x83:
+            key = s.get()
+            require(key in c.objects, "invalid program")
+            c.fn("glValidateProgram", "u")(c.objects[key])
+            s.take(8)
+        elif op in (0x36, 0x37):
+            program, _idx, length, name_len, size, typ, name = s.get("IIIQQQQ")
+            require(
+                program in c.objects and length <= 4096,
+                "unknown uniform program or name size",
+            )
+            s.take(8 + 4 * (bool(name_len) + bool(size) + bool(typ)))
+            if name:
+                s.blob(limit=4096)
+        elif op in (0x4B, 0x4C):
+            program, loc, token, errors = s.get("IIQQ")
+            require(program in c.objects and token and not errors, "invalid uniform query")
+            location = c.uniform_locations.get((program, loc), I(loc).value)
+            require(location >= 0, "invalid uniform location")
+            expected = s.blob(4, 64)
+            require(expected, "empty uniform result")
+            # A GLES uniform query writes at most one mat4. Use a full-sized
+            # destination even for a short packet. Opposite initial fills let
+            # us verify exactly how many components the driver wrote.
+            fn = c.fn("glGetUniformfv" if op == 0x4B else "glGetUniformiv", "uip")
+            for fill in (0, 255):
+                values = ((F if op == 0x4B else I) * 16)()
+                C.memset(values, fill, C.sizeof(values))
+                fn(c.objects[program], location, values)
+                require(
+                    bytes(values) == expected.ljust(C.sizeof(values), bytes([fill])),
+                    "uniform result differs",
+                )
+        elif op in (58, 61, 63):  # Boolean, float or integer query
+            s.take(4)
+            out = s.get("Q")
+            s.take(8)
+            if out:
+                s.blob(1 if op == 58 else 4)
+        elif op == 0xB8:
+            query_integer64(s, c)
+        elif op in (0x51, 0x53, 0x54, 0x55, 0x56, 0x57, 0xCA, 0xCB, 0xCD, 0x32A):
+            kind, objects = {
+                0x51: ("Buffer", c.buffers),
+                0x53: ("Framebuffer", c.fbos),
+                0x54: ("Program", c.objects),
+                0x55: ("Renderbuffer", c.rbos),
+                0x56: ("Shader", c.objects),
+                0x57: ("Texture", c.textures),
+                0xCA: ("Query", c.queries),
+                0xCB: ("Sampler", c.samplers),
+                0xCD: ("TransformFeedback", c.feedback_objects),
+                # Use the core entry point for the same VAOs as 0x327–0x329.
+                0x32A: ("VertexArray", c.vaos),
+            }[op]
+            key, errors = s.get("IQ")
+            require(not errors, "recorded object query error")
+            # A reserved name need not be a live object until first bind.
+            # A deleted name may no longer be in the replay namespace.
+            s.tag(c.fn("glIs" + kind, "u", B)(objects.get(key, 0)))
+        elif op == 68:
+            s.take(8)
+            a, b = s.get("QQ")
+            s.take(8 + 8 * bool(a) + 4 * bool(b))
+        elif op in (71, 0xC0):
+            s.take(12 if op == 71 else 16)
+            if s.get("Q"):
+                s.blob()
+        elif op in (60, 82):
+            s.take(12 if op == 60 else 16)
+        elif op == 92:
+            layout = s.get("6I")
+            x, y, w, h, fmt, typ = layout
+            token = s.get("Q")
+            require(not s.get("Q"), "recorded GL readback error")
+            if token:
+                s.blob()
+            if not c.bindings.get(0x88EB) and c.pack_read is not None:
+                require(token, "missing PBO control pointer")
+            if c.bindings.get(0x88EB):
+                require(not token, "pixel pack buffer offset")
+                self.pack_pixels(layout)
+            elif fmt in (0x1908, 0x80E1) and typ == 0x1401:
+                require(self.read_format in (None, fmt), "mixed RGBA8 and BGRA8 reads")
+                self.read_format = fmt
+                require(
+                    sum(map(len, self.readbacks)) + w * h * 4 <= 256 << 20,
+                    "too many GLES readbacks",
+                )
+                raw = c.read(x, y, w, h, fmt) if fmt == 0x80E1 else c.read(x, y, w, h)
+                self.compare_pack(layout, raw)
+                self.readbacks.append(raw)
+                self.image_reads.append(raw)
+                self.read_rects.append((x, y, w, h))
+            elif (fmt, typ) in ((0x1908, 0x1406), (0x8D99, 0x1404), (0x8D99, 0x1405)):
+                require(
+                    token
+                    and 0 < w <= 1024
+                    and 0 < h <= 1024
+                    and x + w <= 4096
+                    and y + h <= 4096
+                    and sum(map(len, self.ssbo)) + w * h * 16 <= 256 << 20,
+                    "unsupported typed readback",
+                )
+                # Read back the original four 32-bit channels, preserving
+                # signed integers and all floating-point bit patterns.
+                if self.dispatched:
+                    c.fn("glMemoryBarrier", "u")(0x400)
+                raw = client_pixels(c, layout, 16)
+                self.compare_pack(layout, raw)
+                self.ssbo.append(raw)
+                self.image_reads.append(raw)
+                self.read_rects.append((x, y, w, h))
+                self.typed_rects.append((x, y, w, h))
+                self.typed_formats.add(
+                    {0x1406: "RGBA32F", 0x1404: "RGBA32I", 0x1405: "RGBA32UI"}[typ]
+                )
+                self.mixed = True
+            else:
+                raise ValueError("unsupported GLES readback extent or pixel format")
+        elif op == 107:
+            target, pname, addr = s.get("IIQ")
+            values = s.blob(4, 16)
+            require(addr and len(values) == 16, "texture border color data")
+            c.fn("glTexParameterfv", "uup")(
+                target, pname, C.create_string_buffer(values)
+            )
+            s.take(8)
+        elif op == 0x1A3:
+            c.fn("glColorMaski", "ubbbb")(s.get(), *s.take(4))
+            s.take(8)
+        elif op == 0x23D:
+            require(s.get("QQ") == (0, 0), "non-null debug callback")
+            s.take(8)
+        elif op == 0x23E:
+            s.take(12)
+            require(s.get("IQ") == (0, 0), "debug message IDs")
+            s.take(12)
+        elif op in (140, 0xF4):
+            # Integer input attributes preserve their values, unlike the float
+            # conversion performed by glVertexAttribPointer(normalized=False).
+            if op == 0xF4:
+                index, size, kind, stride, _token = s.get("4IQ")
+                require(0x1400 <= kind <= 0x1405, "invalid integer attribute type")
+                normalized = None
+            else:
+                index, size, kind, normalized, stride, _token = s.get("5IQ")
+            buffer = c.bindings.get(0x8892, 0)
+            require(
+                index < 32 and 1 <= size <= 4 and stride <= 4096,
+                "unsupported vertex attribute",
+            )
+            c.arrays[index] = (size, kind, normalized, stride, buffer, _token)
+            if buffer:
+                require(_token < 16 << 20, "invalid attribute buffer offset")
+                if normalized is None:
+                    c.fn("glVertexAttribIPointer", "uiuip")(
+                        index, size, kind, stride, _token
+                    )
+                else:
+                    c.fn("glVertexAttribPointer", "uiubip")(
+                        index, size, kind, normalized, stride, _token
+                    )
+            s.take(8)
+        elif op == 130:
+            program = s.get()
+            require(not program or program in c.objects, "unknown GL program")
+            c.bound_program = program
+            c.fn("glUseProgram", "u")(c.objects[program] if program else 0)
+            s.take(8)
+        elif op in (4, 5, 6):
+            target, obj = s.get("II")
+            objects = {4: c.fbos, 5: c.rbos, 6: c.textures}[op]
+            # GLES allows a previously unused name to be created on bind.
+            # Allocate in the replay namespace just as for an explicit glGen*.
+            require(s.get("Q") == 0, "recorded GL object binding error")
+            if obj and obj not in objects:
+                kind = {4: "Framebuffers", 5: "Renderbuffers", 6: "Textures"}[op]
+                live = U()
+                c.fn("glGen" + kind, "ip")(1, C.byref(live))
+                require(live.value, "implicit GL object allocation failed")
+                objects[obj] = live.value
+            c.fn(
+                {4: "glBindFramebuffer", 5: "glBindRenderbuffer", 6: "glBindTexture"}[
+                    op
+                ],
+                "uu",
+            )(target, objects.get(obj, 0))
+        else:
+            self.shader(op)
+        c.check()
+
+    def bind_generated_object(self, op):
+        """Replay bindings for which a nonzero name must first be generated."""
+        s, c = self.s, self.ctx
+        kind, namespace, negative_args = {
+            0x8E: ("Query", "queries", [0x8C2F]),
+            0x92: ("Sampler", "samplers", [0]),
+            0x93: ("TransformFeedback", "feedback_objects", [0x8E22]),
+            0x327: ("VertexArray", "vaos", []),
+        }[op]
+        objects = getattr(c, namespace)
+        fn = "glBeginQuery" if op == 0x8E else "glBind" + kind
+        args = [] if op == 0x327 else [s.get()]
+        fmt = "u" * (len(args) + 1)
+        key, errors = s.get("IQ")
+        if errors:
+            # The lifetime.bind_no_gen cases deliberately exercise an unused
+            # name. Require both the recorded failure and a real driver error.
+            require(errors == 1, f"unexpected recorded {fn} error count")
+            expected = s.get()
+            require(
+                expected == 0x0502 and args == negative_args and key and key not in objects,
+                f"unexpected recorded {fn} error",
+            )
+            # Some traces also store the application's glGetError result.
+            # Check it without consuming the following command.
+            if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                require(
+                    s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
+                    f"inconsistent recorded {fn} error",
+                )
+            # glIs* can be false for names reserved by glGen* but not bound.
+            # Never reuse such a name, or pass an archive ID to the driver.
+            reserved = set(objects.values())
+            live = 0xFFFFFFFF
+            while live in reserved or live == key:
+                live -= 1
+            require(live > 0, "no unused object name")
+            is_object = c.fn("glIs" + kind, "u", B)
+            require(not is_object(live), "object name already in use")
+            c.check()
+            c.fn(fn, fmt)(*args, live)
+            require(c.fn("glGetError", "", U)() == expected, f"{fn} error mismatch")
+            require(not is_object(live), f"{fn} unexpectedly created an object")
+            return
+
+        require(key in objects if key else op != 0x8E, f"unknown {kind} object")
+        if op == 0x93:
+            require(args[0] == 0x8E22, "invalid transform feedback binding")
+        c.fn(fn, fmt)(*args, objects.get(key, 0))
+        if op == 0x327:
+            c.bind_array(key)
+        elif op == 0x8E:
+            if args[0] == 0x8C88:  # GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
+                c.feedback_queries.add(key)
+            else:
+                c.feedback_queries.discard(key)
+
+    def state_scalar(self, op):
+        """Replay observed scalar queries. Select output width from the API, never the archive."""
+        s, c = self.s, self.ctx
+        first, second, ptr, errors = s.get("IIQQ")
+        require(ptr and not errors, "invalid state query")
+        name, value_type = {
+            0x3B: ("glGetBufferParameteriv", I),
+            0xB4: ("glGetBufferParameteri64v", C.c_int64),
+            0xB7: ("glGetInteger64i_v", C.c_int64),
+            0xB9: ("glGetIntegeri_v", I),
+            0xBE: ("glGetSamplerParameterfv", F),
+            0xBF: ("glGetSamplerParameteriv", I),
+        }[op]
+        width = C.sizeof(value_type)
+        expected = s.blob(width, width)
+        require(len(expected) == width, "state query result length")
+        if op in (0xBE, 0xBF):
+            require(first in c.samplers, "unknown sampler for state query")
+            # Wrap S/T/R, mag/min filter, min/max LOD, compare mode/function.
+            require(
+                second
+                in (
+                    0x2802,
+                    0x2803,
+                    0x8072,
+                    0x2800,
+                    0x2801,
+                    0x813A,
+                    0x813B,
+                    0x884C,
+                    0x884D,
+                ),
+                "unsupported sampler parameter",
+            )
+            first = c.samplers[first]
+        elif op in (0x3B, 0xB4):
+            require(
+                first
+                in (0x8892, 0x8893, 0x88EB, 0x88EC, 0x8F36, 0x8F37, 0x8C8E, 0x8A11)
+                and (
+                    second in (0x8764, 0x8765)
+                    or (
+                        first in (0x8892, 0x8F36, 0x8C8E, 0x8A11)
+                        and second in (0x88BC, 0x911F, 0x9120, 0x9121)
+                    )
+                )
+                and c.bindings.get(first),
+                "unsupported buffer parameter or missing binding",
+            )
+        else:
+            if op == 0xB9:
+                require(first in (0x8C8F, 0x8A28), "unsupported indexed buffer binding")
+                # Captures use application names. Mesa can allocate different IDs.
+                key = int.from_bytes(expected, "little")
+                if first == 0x8C8F and key:
+                    # Deleting a buffer does not release references held by
+                    # other, currently unbound transform feedback objects.
+                    slot = (c.binding(0x8E25), second)
+                    pair = c.feedback_slots.get(slot)
+                    require(
+                        pair and pair[0] == key,
+                        "unknown transform feedback buffer name",
+                    )
+                    expected = bytes(U(pair[1]))
+                else:
+                    require(not key or key in c.buffers, "unknown indexed buffer name")
+                    expected = bytes(U(c.buffers.get(key, 0)))
+            else:
+                require(
+                    first in (0x8C84, 0x8C85, 0x8A29, 0x8A2A),
+                    "unsupported indexed buffer range",
+                )
+            limit = 0x8C8B if first in (0x8C8F, 0x8C84, 0x8C85) else 0x8A2F
+            require(second < c.binding(limit), "indexed buffer slot out of range")
+        value = value_type.from_buffer_copy(bytes(b ^ 0xFF for b in expected))
+        c.fn(name, "uup")(first, second, C.byref(value))
+        require(bytes(value) == expected, f"{name} result differs from capture")
+
+    def mapped_queries(self, target, offset, length, access, errors, token, captured):
+        """Replay contiguous buffer-state queries while the real GL mapping is live."""
+        s, c = self.s, self.ctx
+        if target not in (0x8892, 0x8F36, 0x8C8E, 0x8A11):
+            return False
+        pos = s.pos
+        while s.data[pos : pos + 4] == b"\x3c\x00\x00\x02":
+            pos += 16
+        if s.data[pos : pos + 4] not in (b"\x3b\x00\x00\x02", b"\xb4\x00\x00\x02"):
+            return False
+        key = c.bindings.get(target)
+        require(
+            key
+            and token
+            and not errors
+            and offset + length <= c.buffer_sizes.get(key, 0)
+            and not (access & ~0x3F)
+            and len(captured) in ((0, length) if access == 1 else (0,)),
+            "invalid queried mapping",
+        )
+        ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, access)
+        require(ptr, "queried mapping failed")
+        try:
+            if access == 1:
+                data = C.string_at(ptr, length)
+                require(not captured or captured == data, "queried buffer contents differ")
+                if os.getenv("MTK_GLES_STATE_MAPS") == "1":
+                    require(offset == 0 and length == 16 and len(self.ssbo) < 4,
+                            "unexpected buffer state readback")
+                    self.ssbo.append(data)
+                if target == 0x8C8E:
+                    self.feedback_bytes += length
+                    require(self.feedback_bytes <= 256 << 20, "transform feedback output too large")
+                    if path := os.getenv("MTK_GLES_TF"):
+                        with Path(path).open("ab") as trace:
+                            trace.write(struct.pack("<QQ", offset, length) + data)
+            while True:
+                op = s.get()
+                if op == 0x0200003C:
+                    require(s.get("QI") == (0, 0), "recorded error in queried mapping")
+                    c.check()
+                elif op in (0x0200003B, 0x020000B4):
+                    require(s.get() == target, "mapped parameter target mismatch")
+                    s.pos -= 4
+                    self.state_scalar(op & 0xFFFF)
+                    c.check()
+                else:
+                    require(op in (0x02000311, 0x020000EE), "missing queried unmap")
+                    break
+            s.tag(target)
+            upload = s.blob()
+            require(not s.get("Q"), "recorded queried unmap error")
+            s.tag(1)
+            # A write map with explicit flush and no flush calls commits no bytes.
+            writable = (access & 2) and not (access & 0x10)
+            require(
+                len(upload) == (length if writable else 0), "queried map upload length"
+            )
+            if writable:
+                C.memmove(ptr, upload, length)
+                self.patch_buffer(target, offset, upload)
+        finally:
+            require(c.fn("glUnmapBuffer", "u", B)(target), "queried unmap failed")
+        return True
+
+    def sync(self, op):
+        """Map wire tokens to live GLsync objects in this context only."""
+        s, c = self.s, self.ctx
+        if op == 0xAA:
+            condition, flags, errors, key = s.get("IIQQ")
+            require(
+                condition == 0x9117 and not flags and not errors,
+                "invalid fence command",
+            )
+            require(key and key not in c.syncs, "null or duplicate fence token")
+            live = c.fn("glFenceSync", "uu", P)(condition, flags)
+            require(live, "fence creation failed")
+            c.syncs[key] = live
+            return
+        key = s.get("Q")
+        require(key in c.syncs, "unknown or deleted fence")
+        live = c.syncs[key]
+        if op == 0xA1:
+            require(not s.get("Q"), "recorded fence deletion error")
+            c.fn("glDeleteSync", "p")(live)
+            # The recorder can reuse an address as soon as it has been deleted.
+            del c.syncs[key]
+            return
+        flags, timeout, errors = s.get("IQQ")
+        require(not errors, "recorded fence wait error")
+        if op == 0xF5:
+            require(not flags and timeout == (1 << 64) - 1, "invalid server wait")
+            c.fn("glWaitSync", "puQ")(live, flags, timeout)
+            return
+        # Client wait completion is timing-dependent. Validate both results
+        # independently and reject GL_WAIT_FAILED, including on recorded calls.
+        outcomes = (0x911A, 0x911B, 0x911C)
+        recorded = s.get()
+        require(flags in (0, 1) and recorded in outcomes, "invalid client wait")
+        actual = c.fn("glClientWaitSync", "puQ", U)(live, flags, timeout)
+        require(actual in outcomes, "client wait failed")
+
+    def feedback_varying(self):
+        s, c = self.s, self.ctx
+        program, index, limit, length_ptr, size_ptr, type_ptr, name_ptr, errors = s.get(
+            "III5Q"
+        )
+        require(
+            program in c.objects
+            and index < 256
+            and 0 < limit <= 4096
+            and size_ptr
+            and type_ptr
+            and name_ptr
+            and not errors,
+            "invalid transform feedback varying query",
+        )
+        expected_length = s.blob(4, 4) if length_ptr else None
+        expected_size = s.blob(4, 4)
+        expected_type = s.blob(4, 4)
+        expected_name = s.blob(limit=limit)
+        require(len(expected_name) == limit, "transform feedback name extent")
+        length, size, typ = I(), I(), U()
+        name = C.create_string_buffer(limit)
+        c.fn("glGetTransformFeedbackVarying", "uuipppp")(
+            c.objects[program],
+            index,
+            limit,
+            C.byref(length),
+            C.byref(size),
+            C.byref(typ),
+            name,
+        )
+        # Bytes beyond the first NUL in the caller's name buffer are undefined.
+        require(
+            (not length_ptr or bytes(length) == expected_length)
+            and bytes(size) == expected_size
+            and bytes(typ) == expected_type
+            and 0 <= length.value < limit
+            and name.raw[: length.value + 1] == expected_name[: length.value + 1],
+            "transform feedback varying differs",
+        )
+
+    def link_interface(self):
+        """The link packet ends with tagged uniform/attribute/block tables."""
+        s = self.s
+        attributes = []
+        while section := s.get():
+            require(
+                section in (0x44E, 0x44F, 0x450, 0x451), "unknown link metadata section"
+            )
+            count = s.get("Q")
+            require(count <= 256, "too many shader interface declarations")
+            for _ in range(count):
+                name = s.blob(limit=4096)
+                if section in (0x450, 0x451):
+                    _binding, _size, _stages, fields = s.get("IIIQ")
+                    require(
+                        fields <= 128, "too many fields per uniform or storage block"
+                    )
+                    for _ in range(fields):
+                        if section == 0x450:
+                            s.take(20)
+                        else:
+                            s.take(4)
+                            s.blob(limit=4096)
+                            s.take(32)
+                elif section == 0x44E:
+                    _kind, locations = s.get("IQ")
+                    require(locations <= 65536, "too many GL uniform locations")
+                    s.take(locations * 4)
+                else:
+                    _kind, length, location = s.get("III")
+                    # Built-in vertex inputs such as gl_InstanceID have no bindable location.
+                    if location == 0xFFFFFFFF and name.startswith(b"gl_"):
+                        continue
+                    require(length == 1 and location < 32, "attribute shape")
+                    require(name and b"\0" not in name, "invalid link attribute name")
+                    attributes.append((location, name))
+        return attributes
+
+    def link_matches(self, program, attributes):
+        c = self.ctx
+        status = I()
+        c.fn("glGetProgramiv", "uup")(program, 0x8B82, C.byref(status))
+        require(status.value == 1, "GLES program link failed")
+        return all(
+            c.fn("glGetAttribLocation", "up", I)(program, name) == slot
+            for slot, name in attributes
+        )
+
+    def program_binary(self, op):
+        """Only reload the same program from a verified, locally exported binary."""
+        s, c = self.s, self.ctx
+        key = s.get()
+        program = c.objects.get(key)
+        require(
+            program and c.fn("glIsProgram", "u", B)(program),
+            "unknown GLES binary program",
+        )
+        if op == 0xBB:  # glGetProgramBinary
+            capacity, length_ptr, format_ptr, data_ptr, errors = s.get("I4Q")
+            require(
+                length_ptr
+                and format_ptr
+                and data_ptr
+                and not errors
+                and 0 < capacity <= 16 << 20,
+                "invalid program binary export",
+            )
+            length, fmt = s.get("II")
+            expected = s.blob(limit=capacity)
+            require(
+                fmt == 0x875F and length == capacity == len(expected),
+                "invalid Mesa program binary format or size",
+            )
+            size = I()
+            c.fn("glGetProgramiv", "uup")(program, 0x8741, C.byref(size))
+            require(size.value == length, "Mesa program binary length differs")
+            actual, binary_format = I(), U()
+            data = C.create_string_buffer(capacity)
+            c.fn("glGetProgramBinary", "uippp")(
+                program, capacity, C.byref(actual), C.byref(binary_format), data
+            )
+            require(
+                actual.value == length
+                and binary_format.value == fmt
+                and data.raw == expected,
+                "Mesa program binary differs from capture",
+            )
+            c.program_binary = (program, fmt, data.raw)
+            return
+        # glProgramBinary. Never submit an archive-provided binary to the driver.
+        fmt, ptr = s.get("IQ")
+        require(ptr and c.program_binary is not None, "missing local program binary")
+        recorded = s.blob()
+        length, errors = s.get("IQ")
+        origin, local_format, data = c.program_binary
+        require(
+            not errors
+            and program == origin
+            and fmt == local_format
+            and length == len(data)
+            and recorded == data,
+            "program binary does not match local export",
+        )
+        s.tag(2)
+        s.tag(0x44C)
+        attributes = self.link_interface()
+        c.program_binary = None
+        c.fn("glProgramBinary", "uupi")(program, local_format, data, length)
+        require(
+            self.link_matches(program, attributes), "program binary attribute mismatch"
+        )
+        c.uniform_locations = {
+            k: value for k, value in c.uniform_locations.items() if k[0] != key
+        }
+
+    def image(self, op):
+        s, c = self.s, self.ctx
+        if op in (0x21E, 0xDB, 0xDC):
+            target, levels, internal, w, h = s.get("5I")
+            d = s.get() if op == 0xDC else 1
+            require(
+                0 < w <= 8192
+                and 0 < h <= 8192
+                and 0 < d <= 2048
+                and w * h * d <= 64 << 20
+                and 1 <= levels <= 15,
+                "texture storage extent",
+            )
+            if op == 0xDC:
+                c.fn("glTexStorage3D", "uiuiii")(target, levels, internal, w, h, d)
+            else:
+                require(levels <= max(w, h).bit_length(), "invalid 2D texture mip count")
+                c.fn("glTexStorage2D", "uiuii")(target, levels, internal, w, h)
+                if target == 0x0DE1:
+                    live = c.binding(0x8069)  # GL_TEXTURE_BINDING_2D
+                    if live:
+                        # Immutable storage defines every allocated mip at once.
+                        # Keep existing FBO references to this texture alive.
+                        images = c.levels_2d.setdefault(live, {})
+                        images.clear()
+                        for level in range(levels):
+                            images[level] = max(1, w >> level), max(1, h >> level)
+        elif op in (105, 0xDA, 0x6E, 0xDD):
+            name, argspec = {
+                105: ("TexImage2D", "uiiiiiuu"),
+                0xDA: ("TexImage3D", "uiiiiiiuu"),
+                0x6E: ("TexSubImage2D", "uiiiiiuu"),
+                0xDD: ("TexSubImage3D", "uiiiiiiiuu"),
+            }[op]
+            args = s.get(f"{len(argspec)}I")
+            w, h, d = {
+                105: (args[3], args[4], 1),
+                0xDA: (args[3], args[4], args[5]),
+                0x6E: (args[4], args[5], 1),
+                0xDD: (args[5], args[6], args[7]),
+            }[op]
+            require(
+                w <= 8192 and h <= 8192 and d <= 2048 and w * h * d <= 64 << 20,
+                "texture extent",
+            )
+            token = s.get("Q")
+            data = None
+            # NULL texture allocation consumes no client pixels. With a PBO,
+            # however, zero is a real byte offset, so still enforce the layout.
+            if token or c.bindings.get(0x88EC):
+                require(not c.unpack_offsets, "nontrivial texture unpack layout")
+            if c.bindings.get(0x88EC):
+                if token:
+                    require(not s.blob(), "unexpected pixel buffer payload")
+                data = token
+            elif token:
+                fmt, kind = args[-2:]
+                packed = {
+                    0x8363: 2,
+                    0x8033: 2,
+                    0x8034: 2,
+                    0x8368: 4,
+                    0x84FA: 4,
+                    0x8C3B: 4,
+                    0x8C3E: 4,
+                    0x8DAD: 8,
+                }
+                units = {
+                    0x1903: 1,
+                    0x1902: 1,
+                    0x1906: 1,
+                    0x1909: 1,
+                    0x8D94: 1,
+                    0x190A: 2,
+                    0x8227: 2,
+                    0x8228: 2,
+                    0x1907: 3,
+                    0x8D98: 3,
+                    0x1908: 4,
+                    0x8D99: 4,
+                    0x80E1: 4,
+                }
+                size = packed.get(kind) or units.get(fmt, 0) * {
+                    0x1400: 1,
+                    0x1401: 1,
+                    0x1402: 2,
+                    0x1403: 2,
+                    0x1404: 4,
+                    0x1405: 4,
+                    0x1406: 4,
+                    0x140B: 2,
+                }.get(kind, 0)
+                require(size, "unknown texture pixel format")
+                data = s.blob(limit=128 << 20)
+                stride = (w * size + c.unpack_alignment - 1) & -c.unpack_alignment
+                require(
+                    (h * d - 1) * stride + w * size <= len(data) <= h * d * stride,
+                    "texture upload extent",
+                )
+            else:
+                require(
+                    op in (105, 0xDA) or w * h * d == 0,
+                    "missing texture subimage payload",
+                )
+            c.fn("gl" + name, argspec + "p")(*args, data)
+            if op == 105 and args[0] == 0x0DE1:
+                live = c.binding(0x8069)  # GL_TEXTURE_BINDING_2D
+                if live:
+                    c.levels_2d.setdefault(live, {})[args[1]] = w, h
+        elif op in (0x15, 0x16, 0x9C):
+            require(not c.unpack_offsets, "nontrivial texture unpack layout")
+            name, fmt = {
+                0x15: ("CompressedTexImage2D", "uiuiiii"),
+                0x16: ("CompressedTexSubImage2D", "uiiiiiui"),
+                0x9C: ("CompressedTexSubImage3D", "uiiiiiiiui"),
+            }[op]
+            args = s.get(f"{len(fmt)}I")
+            require(args[-1] <= 128 << 20, "oversized compressed texture")
+            token = s.get("Q")
+            if c.bindings.get(0x88EC):
+                if token:
+                    require(not s.blob(), "unexpected compressed PBO payload")
+                data = token
+            else:
+                data = s.blob(limit=128 << 20) if token else None
+                require(
+                    (data is None and op == 0x15) or data and len(data) == args[-1],
+                    "compressed texture length",
+                )
+            c.fn("gl" + name, fmt + "p")(*args, data)
+        elif op == 0xAC:
+            target, slot, tex, level, layer = s.get("5I")
+            require(not tex or tex in c.textures, "unknown texture layer")
+            c.fn("glFramebufferTextureLayer", "uuuii")(
+                target, slot, c.textures.get(tex, 0), level, layer
+            )
+            c.attach_2d(target, slot, 0)
+        elif op in (0x5E, 0xD4):
+            if op == 0x5E:
+                args = s.get("4I")
+                require(0 < args[2] <= 4096 and 0 < args[3] <= 4096, "renderbuffer extent")
+                name, fmt = "glRenderbufferStorage", "uuii"
+            else:
+                args = s.get("5I")
+                require(args[3] <= 8192 and args[4] <= 8192 and args[1] <= 64, "multisample extent")
+                name, fmt = "glRenderbufferStorageMultisample", "uiuii"
+            # FBO completeness probes deliberately request invalid formats.
+            # PVR stores the error inline, before the next command.
+            errors = s.get("Q")
+            require(errors <= 1, "multiple renderbuffer storage errors")
+            expected = s.get() if errors else 0
+            require(not errors or expected, "empty renderbuffer storage error")
+            c.fn(name, fmt)(*args)
+            require(
+                c.fn("glGetError", "", U)() == expected,
+                "renderbuffer storage error differs from capture",
+            )
+            return
+        elif op in (0x2E, 0x2F):
+            target, attachment, kind, obj = s.get("4I")
+            texture = op == 0x2F
+            level = s.get("i") if texture else None
+            errors = s.get("Q")
+            require(errors <= 1, "multiple framebuffer attachment errors")
+            expected = s.get() if errors else 0
+            objects = c.textures if texture else c.rbos
+            if obj and obj not in objects:
+                # A negative API probe can deliberately reference a nonexistent
+                # object. Reproduce that only if the packet recorded an error.
+                live = 0xFFFFFFFF
+                query = "glIsTexture" if texture else "glIsRenderbuffer"
+                require(expected and not c.fn(query, "u", B)(live), "unknown attachment")
+            else:
+                live = objects.get(obj, 0)
+            if texture:
+                c.fn("glFramebufferTexture2D", "uuuui")(target, attachment, kind, live, level)
+            else:
+                c.fn("glFramebufferRenderbuffer", "uuuu")(target, attachment, kind, live)
+            require(
+                c.fn("glGetError", "", U)() == expected,
+                "framebuffer attachment error differs from capture",
+            )
+            if not expected:
+                c.attach_2d(target, attachment, live if texture and kind == 0x0DE1 else 0)
+            return
+        elif op == 14:
+            result = c.fn("glCheckFramebufferStatus", "u", U)(s.get())
+            s.take(8)
+            s.tag(result)
+            return
+        s.take(8)
+
+    def patch_buffer(self, target, offset, source):
+        key = self.ctx.bindings.get(target)
+        data = self.ctx.buffer_data.get(key)
+        if data is None and target not in (0x8892, 0x8893, 0x8F3F):
+            return
+        require(
+            data is not None and offset + len(source) <= len(data),
+            "vertex or index upload range",
+        )
+        if not isinstance(data, bytearray):
+            data = bytearray(data)
+            self.ctx.buffer_data[key] = data
+        data[offset : offset + len(source)] = source
+        self.ctx.index_bounds.pop(key, None)
+
+    def buffers(self, op):
+        s, c = self.s, self.ctx
+        if op in (49, 28, 50, 29, 52, 33, 51, 31, 0x9F, 0xA0, 0xAD, 0xAE, 0xA2, 0xAF):
+            if op in (49, 28):
+                objects, kind = c.buffers, "Buffers"
+            elif op in (0x9F, 0xAD):
+                objects, kind = c.queries, "Queries"
+            elif op in (0xA2, 0xAF):
+                objects, kind = c.feedback_objects, "TransformFeedbacks"
+            elif op in (0xA0, 0xAE):
+                objects, kind = c.samplers, "Samplers"
+            elif op in (50, 29):
+                objects, kind = c.fbos, "Framebuffers"
+            elif op in (51, 31):
+                objects, kind = c.rbos, "Renderbuffers"
+            else:
+                objects, kind = c.textures, "Textures"
+            generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF)
+            n, p = s.get("IQ")
+            require(p and 0 < n <= 64, "buffer count")
+            if generate:
+                s.take(8)
+            names = s.blob(4, 256)
+            require(len(names) == 4 * n, "buffer names")
+            ids = struct.unpack("<" + "I" * n, names)
+            if generate:
+                values = (U * n)()
+                c.fn("glGen" + kind, "ip")(n, values)
+                objects.update(zip(ids, values, strict=True))
+            elif op == 0xA2:
+                # Failed deletion of active transform feedback preserves the
+                # object, its binding and the indexed buffer slots.
+                values = (U * n)(*(objects.get(i, 0) for i in ids))
+                errors = s.get("Q")
+                if errors:
+                    require(
+                        errors == 1 and s.get() == 0x502 and n == 1 and values[0],
+                        "invalid transform feedback deletion error",
+                    )
+                    if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                        require(
+                            s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, 0x502),
+                            "inconsistent transform feedback deletion error",
+                        )
+                    require(
+                        c.binding(0x8E25) == values[0] and c.binding(0x8E24) == 1,
+                        "expected bound active transform feedback",
+                    )
+                c.check()
+                c.fn("glDeleteTransformFeedbacks", "ip")(n, values)
+                require(
+                    c.fn("glGetError", "", U)() == (0x502 if errors else 0),
+                    "glDeleteTransformFeedbacks error mismatch",
+                )
+                if errors:
+                    require(
+                        c.binding(0x8E25) == values[0] and c.binding(0x8E24) == 1,
+                        "active transform feedback changed after failed deletion",
+                    )
+                    return
+                for key in ids:
+                    objects.pop(key, None)
+                c.feedback_slots = {
+                    slot: pair
+                    for slot, pair in c.feedback_slots.items()
+                    if slot[0] not in values or not slot[0]
+                }
+            else:
+                values = (U * n)(*(objects.pop(i, 0) for i in ids))
+                c.fn("glDelete" + kind, "ip")(n, values)
+                if kind == "Queries":
+                    c.feedback_queries.difference_update(ids)
+                if kind == "Textures":
+                    for live in values:
+                        c.levels_2d.pop(live, None)
+                if kind == "Framebuffers":
+                    for live in values:
+                        c.attachments_2d.pop(live, None)
+                if kind == "Buffers":
+                    for target, value in list(c.bindings.items()):
+                        if value in ids:
+                            c.bindings[target] = 0
+                    for key in ids:
+                        c.buffer_data.pop(key, None)
+                        c.buffer_sizes.pop(key, None)
+                        c.index_bounds.pop(key, None)
+                s.take(8)
+        elif op in (3, 0x90):
+            target = s.get()
+            slot = s.get() if op == 0x90 else None
+            ident = s.get()
+            require(not s.get("Q"), "recorded GLES buffer binding error")
+            if ident and ident not in c.buffers:
+                # ES 2 and ES 3 allow creating array buffers on first bind.
+                # Keep the captured name out of the driver's live namespace.
+                require(slot is None and target in (0x8892, 0x8893),
+                        "unbound GLES buffer")
+                live = U()
+                c.fn("glGenBuffers", "ip")(1, C.byref(live))
+                require(live.value, "implicit buffer allocation failed")
+                c.buffers[ident] = live.value
+            obj = c.buffers.get(ident, 0)
+            require(
+                not obj
+                or target
+                in (
+                    0x90D2,
+                    0x92C0,
+                    0x8A11,
+                    0x90EE,
+                    0x8892,
+                    0x8893,
+                    0x8F3F,
+                    0x88EB,
+                    0x88EC,
+                    0x8C8E,
+                    0x8F36,
+                    0x8F37,
+                ),
+                "unsupported GL buffer target",
+            )
+            c.bindings[target] = ident
+            if slot is None:
+                c.fn("glBindBuffer", "uu")(target, obj)
+            else:
+                c.fn("glBindBufferBase", "uuu")(target, slot, obj)
+                if target == 0x8C8E:
+                    c.feedback_slots[c.binding(0x8E25), slot] = (ident, obj)
+        elif op == 12:
+            target, size, token = s.get("IQQ")
+            require(
+                target
+                in (
+                    0x90D2,
+                    0x92C0,
+                    0x8A11,
+                    0x90EE,
+                    0x8892,
+                    0x8893,
+                    0x8F3F,
+                    0x88EB,
+                    0x88EC,
+                    0x8C8E,
+                    0x8F36,
+                    0x8F37,
+                )
+                and 0 < size <= 128 << 20,
+                "storage buffer allocation",
+            )
+            data = s.blob(limit=128 << 20) if token else None
+            require(data is None or len(data) == size, "buffer upload size")
+            # A GPU-written storage buffer can also supply vertex attributes
+            # and indirect draw parameters without any host copy.
+            key = c.bindings.get(target)
+            require(key, "buffer allocation without binding")
+            c.buffer_sizes[key] = size
+            # An element buffer can be reallocated via a copy target. Cached
+            # index bounds belong to the allocation, not the binding target.
+            c.index_bounds.pop(key, None)
+            if target in (0x8892, 0x8893, 0x8F3F, 0x8F36, 0x8F37, 0x8C8E):
+                c.buffer_data[key] = data if data else bytearray(size)
+            else:
+                c.buffer_data.pop(key, None)
+            c.fn("glBufferData", "uqpu")(target, size, data, s.get())
+            s.take(8)
+        elif op == 13:
+            target, offset, size, token = s.get("IQQQ")
+            require(token and offset + size <= 128 << 20, "buffer subrange")
+            source = s.blob(limit=128 << 20)
+            require(len(source) == size, "subrange length")
+            c.fn("glBufferSubData", "uqqp")(target, offset, size, source)
+            self.patch_buffer(target, offset, source)
+            s.take(8)
+        elif op == 0xCF:
+            target, offset, length, access = s.get("IQQI")
+            require(
+                target
+                in (
+                    0x90D2,
+                    0x92C0,
+                    0x8A11,
+                    0x90EE,
+                    0x88EB,
+                    0x8892,
+                    0x8893,
+                    0x88EC,
+                    0x8C8E,
+                    0x8F36,
+                )
+                and offset + length <= 128 << 20
+                and 0 < length <= 16 << 20
+                and (access == 1 or access & 3 == 2)
+                and not c.mapped,
+                "unsupported storage map",
+            )
+            errors, _token = s.get("QQ")
+            # The recorder may have embedded a copy of the read mapping.
+            # Consume its extent only. Return bytes from the replay device.
+            captured = s.blob()
+            if self.mapped_queries(
+                target, offset, length, access, errors, _token, captured
+            ):
+                return
+            require(target != 0x8F36, "unsupported copy read mapping")
+            if target == 0x88EB and access == 1:
+                pending = c.pack_read
+                require(
+                    pending is not None
+                    and pending.data is None
+                    and not errors
+                    and c.bindings.get(target) == pending.buffer
+                    and offset == 0
+                    and pending.packing.extent
+                    <= length
+                    <= c.buffer_sizes.get(pending.buffer, 0)
+                    and length
+                    <= pending.packing.start
+                    + pending.packing.rows * pending.packing.stride
+                    and len(captured) in (0, length),
+                    "invalid PBO mapping",
+                )
+            if target == 0x8C8E:
+                key = c.bindings.get(target)
+                require(
+                    key
+                    and not errors
+                    and _token
+                    and len(captured) in (0, length)
+                    and offset + length <= c.buffer_sizes.get(key, 0),
+                    "invalid transform feedback mapping",
+                )
+            c.mapped = (target, offset, length, access)
+            if access == 1:
+                if target == 0x8C8E:
+                    self.feedback_bytes += length
+                    require(
+                        self.feedback_bytes <= 256 << 20,
+                        "transform feedback output too large",
+                    )
+                elif target != 0x88EB:
+                    self.mixed |= target != 0x90D2
+                    c.fn("glMemoryBarrier", "u")(0x200)
+                ptr = c.fn("glMapBufferRange", "uqqu", P)(
+                    target, offset, length, access
+                )
+                require(ptr, "storage read mapping failed")
+                require(
+                    sum(map(len, self.ssbo)) + length <= 256 << 20,
+                    "storage output exceeds limit",
+                )
+                if target == 0x88EB:
+                    # The dEQP PBO control reads the same image directly next.
+                    # Compare the real mapped bytes without adding a duplicate frame.
+                    pending.data = pending.packing.pixels(C.string_at(ptr, length))
+                elif target == 0x8C8E:
+                    feedback = C.string_at(ptr, length)
+                else:
+                    self.ssbo.append(C.string_at(ptr, length))
+                require(c.fn("glUnmapBuffer", "u", B)(target), "storage unmap failed")
+                if target == 0x8C8E:
+                    require(
+                        not captured or captured == feedback,
+                        "mapped transform feedback differs",
+                    )
+                    if path := os.getenv("MTK_GLES_TF"):
+                        with Path(path).open("ab") as trace:
+                            trace.write(struct.pack("<QQ", offset, length) + feedback)
+        elif op in (0x311, 0xEE):
+            require(c.mapped, "missing mapped buffer")
+            target, offset, length, access = c.mapped
+            s.tag(target)
+            upload = s.blob()
+            errors = s.get("Q")
+            s.tag(1)
+            if target == 0x8C8E:
+                require(
+                    not errors and (access & 2 or not upload),
+                    "invalid transform feedback unmap",
+                )
+            if target == 0x88EB and access == 1:
+                pending = c.pack_read
+                require(
+                    pending is not None
+                    and not errors
+                    and not upload
+                    and c.bindings.get(target) == pending.buffer,
+                    "invalid PBO unmap",
+                )
+                pending.unmapped = True
+                if pending.compared:
+                    c.pack_read = None
+            if access & 2:
+                require(len(upload) == length, "storage write extent mismatch")
+                c.fn("glBufferSubData", "uqqp")(target, offset, length, upload)
+                self.patch_buffer(target, offset, upload)
+            c.mapped = None
+        elif op == 0x91:
+            target, slot, ident, offset, size = s.get("IIIQQ")
+            require(
+                target in (0x90D2, 0x92C0, 0x8A11, 0x8C8E)
+                and (not ident or ident in c.buffers)
+                and size <= 128 << 20,
+                "unknown buffer range",
+            )
+            c.fn("glBindBufferRange", "uuuqq")(
+                target, slot, c.buffers.get(ident, 0), offset, size
+            )
+            c.bindings[target] = ident
+            if target == 0x8C8E:
+                c.feedback_slots[c.binding(0x8E25), slot] = (ident, c.buffers.get(ident, 0))
+            s.take(8)
+        elif op == 0xFD:
+            offset = s.get("Q")
+            require(
+                offset <= (16 << 20) - 12 and offset % 4 == 0,
+                "indirect dispatch offset",
+            )
+            # glDispatchComputeIndirect leaves group count validation to the caller.
+            c.fn("glMemoryBarrier", "u")(0x240)
+            ptr = c.fn("glMapBufferRange", "uqqu", P)(0x90EE, offset, 12, 1)
+            require(ptr, "invalid indirect dispatch buffer")
+            x, y, z = struct.unpack("<3I", C.string_at(ptr, 12))
+            require(
+                c.fn("glUnmapBuffer", "u", B)(0x90EE), "indirect dispatch unmap failed"
+            )
+            require(
+                max(x, y, z) <= 65535 and x * y * z <= 65536,
+                "indirect dispatch dimensions",
+            )
+            self.dispatched = True
+            c.fn("glDispatchComputeIndirect", "q")(offset)
+            s.take(8)
+        elif op == 0xFC:
+            x, y, z = s.get("III")
+            require(0 < x * y * z <= 65536, "dispatch dimensions")
+            self.dispatched = True
+            c.fn("glDispatchCompute", "uuu")(x, y, z)
+            s.take(8)
+        elif op in (65, 70):
+            s.take(8)
+            out = s.get("Q")
+            s.take(8)
+            if out:
+                s.blob(4)
+        elif op == 0x108:
+            s.take(8)
+            if s.get("Q"):
+                s.blob()
+            s.take(12)
+        elif op == 0x10A:
+            s.take(16)
+            length, name = s.get("QQ")
+            s.take(8)
+            if length:
+                s.blob(4, 4)
+            if name:
+                s.blob()
+        elif op == 0x10B:
+            s.take(16)
+            if s.get("Q"):
+                s.blob(4)
+            size, length, params = s.get("IQQ")
+            s.take(8)
+            if length:
+                s.blob(4, 4)
+            if params:
+                s.blob(4)
+
+    def shader(self, op):
+        s, c = self.s, self.ctx
+
+        def object_id(allow_zero=False):
+            key = s.get()
+            if allow_zero and not key:
+                return 0
+            require(key in c.objects, "unknown GL shader/program")
+            return c.objects[key]
+
+        if op in (25, 26):
+            if op == 26:
+                shader_type = s.get()
+                require(
+                    shader_type in (0x8B30, 0x8B31, 0x91B9), "unsupported shader stage"
+                )
+                obj = c.fn("glCreateShader", "u", U)(shader_type)
+            else:
+                obj = c.fn("glCreateProgram", "", U)()
+            s.take(8)
+            key = s.get()
+            require(obj and key, "could not create GL object")
+            c.objects[key] = obj
+        elif op == 98:
+            shader = object_id()
+            count, pointer, n = s.get("IQQ")
+            require(
+                pointer and n == count and 0 < count <= 64, "invalid shader sources"
+            )
+            texts = []
+            for _ in range(count):
+                require(s.get("Q"), "missing shader source")
+                texts.append(s.blob(limit=1 << 20))
+            if s.get("Q"):
+                sizes = s.blob(4, 256)
+                require(len(sizes) == 4 * count, "shader length array")
+                for text, (length,) in zip(
+                    texts, struct.iter_unpack("<i", sizes), strict=True
+                ):
+                    require(length < 0 or length == len(text), "shader length mismatch")
+            s.take(8)
+            sources = (C.c_char_p * count)(*texts)
+            sizes = (I * count)(*map(len, texts))
+            c.fn("glShaderSource", "uipp")(shader, count, sources, sizes)
+        elif op == 20:
+            shader = object_id()
+            s.take(8)
+            # Some CTS preprocessor probes require a failed compilation.
+            # Verify that the actual compiler returns the recorded status.
+            expected = s.get()
+            require(expected in (0, 1), "invalid shader compilation status")
+            s.blob()
+            c.fn("glCompileShader", "u")(shader)
+            status = I()
+            c.fn("glGetShaderiv", "uup")(shader, 0x8B81, C.byref(status))
+            require(status.value == expected, "GLES shader compilation status mismatch")
+        elif op == 0x38:
+            program = object_id()
+            limit, count_ptr, names_ptr, errors = s.get("IQQQ")
+            require(0 <= limit <= 64 and names_ptr and not errors, "attached shader query")
+            count = s.get() if count_ptr else None
+            names = s.blob(4, 4 * limit)
+            expected = [c.objects.get(key) for (key,) in struct.iter_unpack("<I", names)]
+            require(count is None or count == len(expected), "attached shader count")
+            actual, ids = I(), (U * limit)()
+            c.fn("glGetAttachedShaders", "uipp")(program, limit, C.byref(actual), ids)
+            require(actual.value == len(expected) and ids[:actual.value] == expected,
+                    "attached shader mismatch")
+        elif op in (1, 37):
+            c.fn("glAttachShader" if op == 1 else "glDetachShader", "uu")(
+                object_id(), object_id()
+            )
+            s.take(8)
+        elif op == 2:
+            program = object_id()
+            index, token = s.get("IQ")
+            require(token, "missing attribute name")
+            name = C.create_string_buffer(s.blob(limit=4096))
+            c.fn("glBindAttribLocation", "uup")(program, index, name)
+            s.take(8)
+        elif op in (0xBB, 0xD1):
+            self.program_binary(op)
+        elif op == 89:
+            program = object_id()
+            require(not s.get("Q"), "recorded program link error")
+            s.tag(2)
+            s.tag(0x44C)
+            attributes = self.link_interface()
+            c.program_binary = None
+            # A link table describes the resulting slots, not explicit bindings.
+            # Injecting a redundant binding changes Mesa's serialized program.
+            c.fn("glLinkProgram", "u")(program)
+            if not self.link_matches(program, attributes):
+                for slot, name in attributes:
+                    c.fn("glBindAttribLocation", "uup")(program, slot, name)
+                c.fn("glLinkProgram", "u")(program)
+                require(
+                    self.link_matches(program, attributes), "program attribute mismatch"
+                )
+        elif op in (30, 32):
+            if op == 30:
+                c.program_binary = None
+            c.fn("glDeleteProgram" if op == 30 else "glDeleteShader", "u")(
+                object_id(allow_zero=True)
+            )
+            s.take(8)
+        elif op in (40, 41, 0x309, 0xFE, 0xFF, 0xA4, 0xA6, 0xA7):
+            self.draw(op)
+        else:
+            raise ValueError(f"unhandled GLES opcode 0x{op:x}")
+
+    def empty_draw_clients(self, op, count):
+        """Consume a zero-work draw's optional packed attributes without binding pointers."""
+        s, c = self.s, self.ctx
+        n = s.get("Q")
+        if not n:
+            return
+        require(n <= 16 and not c.vao, "invalid empty draw client count")
+        clients = {i for i in c.enabled if i in c.arrays and not c.arrays[i][4]}
+        require(len(clients) == n, "unexpected empty draw client array count")
+        for _ in range(n):
+            index, skip = s.get("IQ")
+            require(index in clients, "empty draw client identity")
+            clients.remove(index)
+            size = attribute_bytes(*c.arrays[index][:2])
+            length = len(s.blob())
+            # With no indices PVR 0.17 can encode min=-1, max=0.
+            # Recognize this exact empty span without using skip as an offset.
+            if (op in (41, 0xA6) and not count and skip == (1 << 64) - size
+                    and length == 2 * size):
+                continue
+            require(skip <= 16 << 20 and skip % size == 0 and length % size == 0,
+                    "empty draw client layout")
+
+    def draw(self, op):
+        """Decode input spans before submitting a draw. Only live GL buffers use offsets."""
+        s, c = self.s, self.ctx
+        mode = s.get()
+        indexed = op in (41, 0x309, 0xFF, 0xA6, 0xA7)
+        indirect = op in (0xFE, 0xFF)
+        base = 0
+        indices = None
+        instances = 1
+        if indirect:
+            if indexed:
+                kind = s.get()
+            offset = s.get("Q")
+            # Compute shaders may produce the draw parameters. Read the actual
+            # GPU command before checking its ranges, not a stale host upload.
+            size = 20 if indexed else 16
+            require(
+                c.bindings.get(0x8F3F) and offset % 4 == 0 and offset <= 128 << 20,
+                "invalid indirect draw buffer",
+            )
+            c.fn("glMemoryBarrier", "u")(0x240)
+            ptr = c.fn("glMapBufferRange", "uqqu", P)(0x8F3F, offset, size, 1)
+            require(ptr, "invalid indirect draw range")
+            data = C.string_at(ptr, size)
+            require(c.fn("glUnmapBuffer", "u", B)(0x8F3F), "indirect unmap failed")
+            if indexed:
+                count, instances, first, base, reserved = struct.unpack("<IIIiI", data)
+            else:
+                count, instances, first, reserved = struct.unpack("<4I", data)
+            require(
+                not reserved and 0 < instances <= 4096,
+                "unsupported indirect draw parameters",
+            )
+        elif indexed:
+            if op == 0xA7:
+                lower, upper = s.get("II")
+                require(lower <= upper, "inverted draw index range")
+            count, kind, token = s.get("IIQ")
+            indices = s.blob() if token else None
+            if op == 0x309:
+                base = s.get("i")
+        else:
+            first, count = s.get("II")
+        if op in (0xA4, 0xA6):
+            instances = s.get()
+        if not count or not instances:
+            # PVR can still store the full hinted vertex range for a zero
+            # count draw between consecutive primitive restart markers.
+            if not indirect:
+                if indexed and not count:
+                    require(not indices, "index payload on empty draw")
+                self.empty_draw_clients(op, count)
+            require(s.get("Q") == 0, "error on empty draw")
+            return
+        require(0 < count * instances <= 16000000, "draw count")
+        if indexed:
+            step = {0x1401: 1, 0x1403: 2, 0x1405: 4}.get(kind)
+            require(step, "unsupported index type")
+            ebo = c.bindings.get(0x8893)
+            if ebo:
+                require(not indices, "unexpected index payload")
+                origin = first * step if indirect else token
+                data = c.buffer_data.get(ebo)
+                require(
+                    data and origin + count * step <= len(data), "index buffer range"
+                )
+                indices = memoryview(data)[origin : origin + count * step]
+                index_arg = origin
+            else:
+                require(
+                    not indirect and indices and len(indices) == count * step,
+                    "missing client index array",
+                )
+                index_arg = C.create_string_buffer(indices)
+            restart = (1 << (step * 8)) - 1 if c.restart else -1
+            ranges = c.index_bounds.setdefault(ebo, {}) if ebo else {}
+            key = (origin if ebo else 0, count, step, restart)
+            if key not in ranges:
+                values = memoryview(indices).cast({1: "B", 2: "H", 4: "I"}[step])
+                low, high = min(values), max(values)
+                if high == restart:
+                    high = max((v for v in values if v != restart), default=-1)
+                ranges[key] = low, high
+            low, high = ranges[key]
+            if op == 0xA7:
+                require(lower <= low and high <= upper, "indices outside declared draw range")
+            first, last = low + base, high + base
+            require(0 <= first <= last <= 16000000, "unsupported draw index bounds")
+        else:
+            last = first + count - 1
+        require(
+            all(i in c.arrays for i in c.enabled), "missing vertex attribute binding"
+        )
+        client = {i for i in c.enabled if not c.arrays[i][4]}
+        for i in c.enabled - client:
+            components, typ, _, stride, buffer, start = c.arrays[i]
+            element = attribute_bytes(components, typ)
+            divisor = c.divisors.get(i)
+            highest = (instances - 1) // divisor if divisor else last
+            available = c.buffer_sizes.get(buffer, 0)
+            require(
+                start + highest * (stride or element) + element <= available,
+                f"vertex buffer bounds (buffer {buffer}, stride {stride}, index {highest}, bytes {available})",
+            )
+        n = 0 if indirect else s.get("Q")
+        require(n == len(client) <= 16, "unexpected client array count")
+        arrays = {}
+        # A different VBO may have been bound since glVertexAttribPointer.
+        # Bind zero only while reconstructing client-memory pointers.
+        saved = c.bindings.get(0x8892)
+        if n and saved:
+            c.fn("glBindBuffer", "uu")(0x8892, 0)
+        for _ in range(n):
+            index, skip = s.get("IQ")
+            require(
+                index in client and index not in arrays and skip <= 16 << 20,
+                "client array identity",
+            )
+            src = s.blob()
+            components, typ, normal, _, _, _ = c.arrays[index]
+            element = attribute_bytes(components, typ)
+            # In a 0.17 draw packet both the prefix and payload count
+            # packed attribute bytes. The original stride only describes
+            # application memory, which may interleave other attributes.
+            divisor = c.divisors.get(index, 0)
+            lo, hi = (0, (instances - 1) // divisor) if divisor else (first, last)
+            require(
+                skip % element == 0 and len(src) % element == 0
+                and skip <= lo * element
+                and (hi + 1) * element <= skip + len(src),
+                "client array bounds",
+            )
+            require(not c.vao, "VAO bound with client pointer")
+            arrays[index] = C.create_string_buffer(bytes(skip) + src)
+            if normal is None:
+                c.fn("glVertexAttribIPointer", "uiuip")(
+                    index, components, typ, 0, arrays[index]
+                )
+            else:
+                c.fn("glVertexAttribPointer", "uiubip")(
+                    index, components, typ, normal, 0, arrays[index]
+                )
+        if n and saved:
+            c.fn("glBindBuffer", "uu")(0x8892, c.buffers[saved])
+        s.take(8)
+        if op == 0xFE:
+            c.fn("glDrawArraysIndirect", "up")(mode, offset)
+        elif op == 0xFF:
+            c.fn("glDrawElementsIndirect", "uup")(mode, kind, offset)
+        elif op == 0xA4:
+            c.fn("glDrawArraysInstanced", "uiii")(mode, first, count, instances)
+        elif op == 0xA6:
+            c.fn("glDrawElementsInstanced", "uiupi")(
+                mode, count, kind, index_arg, instances
+            )
+        elif op == 0xA7:
+            c.fn("glDrawRangeElements", "uuuiup")(
+                mode, lower, upper, count, kind, index_arg
+            )
+        elif op == 0x309:
+            c.fn("glDrawElementsBaseVertexOES", "uiupi")(
+                mode, count, kind, index_arg, base
+            )
+        elif indexed:
+            c.fn("glDrawElements", "uiup")(mode, count, kind, index_arg)
+        else:
+            c.fn("glDrawArrays", "uii")(mode, first, count)
+
+    def run(self):
+        s = self.s
+        try:
+            while s.ready():
+                start = s.pos
+                word = s.get()
+                api, op = word >> 24, word & 0xFFFFFF
+                try:
+                    if api == 1:
+                        self.egl(op)
+                    elif api == 2:
+                        self.gl(op)
+                    else:
+                        raise ValueError(f"unhandled packet 0x{word:x}")
+                except ValueError as exc:
+                    raise ValueError(
+                        f"GLES offset 0x{start:x}, opcode 0x{word:x}: {exc}"
+                    ) from exc
+            require(not s.external, "unused external GLES data")
+            require(
+                self.ctx.pack_read is None,
+                "missing matching PBO control readback or unmap",
+            )
+            require(
+                not (self.typed_rects and self.swaps),
+                "mixed typed readbacks and presentation",
+            )
+            if self.typed_rects and self.readbacks:
+                require(
+                    len(self.ssbo) == len(self.typed_rects),
+                    "mixed buffer and image outputs",
+                )
+                require(
+                    sum(map(len, self.image_reads)) <= 256 << 20,
+                    "image readbacks too large",
+                )
+                return self.image_reads
+            if self.read_format == 0x80E1:
+                return self.readbacks
+            return self.swaps or self.readbacks or self.ssbo
+        finally:
+            self.ctx.close()
+
+
+def play_with_format(path, frames=1):
+    require(1 <= frames <= 1000, "invalid GLES frame count")
+    player = Player(path)
+    outputs = player.run()
+    rects = [] if outputs is player.swaps else player.read_rects
+    if os.getenv("MTK_GLES_RECTS") and rects:
+        with Path(os.environ["MTK_GLES_RECTS"]).open("x") as stream:
+            for rect in rects:
+                print(*rect, file=stream)
+    require(
+        len(outputs) == frames,
+        f"expected {frames} GLES readbacks, observed {len(outputs)}",
+    )
+    kind = (
+        "SSBO" if player.ssbo and not player.swaps and not player.readbacks else "RGBA8"
+    )
+    if outputs is player.readbacks and player.read_format == 0x80E1:
+        kind = "BGRA8"
+    if player.typed_rects and len(player.read_rects) == len(outputs):
+        if not player.readbacks and len(player.typed_formats) == 1:
+            return b"".join(outputs), next(iter(player.typed_formats))
+        return b"".join(outputs), "mixed"
+    return b"".join(outputs), ("compute" if player.mixed else kind)
+
+
+def play(path, frames=1):
+    return play_with_format(path, frames)[0]

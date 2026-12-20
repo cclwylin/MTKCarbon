@@ -1,0 +1,100 @@
+"""Native GLES skips only a timed-out Mesa draw and retains the raw QPA status."""
+
+import csv
+import gzip
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import gles_all
+
+
+class NativeDrawTimeout(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.args = SimpleNamespace(
+            suite=Path(tmp.name) / "suite", out=Path(tmp.name),
+            timeout=180, batch=64, stop_after=None,
+        )
+        self.names = ["dEQP-GLES3.functional.fbo." + n for n in ("before", "active", "after")]
+        self.groups = {"dEQP-GLES3.functional.fbo": self.names}
+
+    def simulate(self, statuses, cause="", expired=None):
+        def run(cmd, work, env, timeout, names):
+            self.assertIn("--deqp-log-flush=enable", cmd)
+            self.assertEqual(timeout, self.args.timeout)
+            self.assertEqual((work / "run.list").read_text().splitlines(), names)
+            text = f'#sessionInfo releaseName {gles_all.REV}\n#sessionInfo renderer "llvmpipe"\n'
+            for name, status in zip(names, statuses):
+                text += f"#beginTestCaseResult {name}\n"
+                if status is None:
+                    break
+                # A test may contain many short draws or expensive setup.
+                text += '<Number Name="TestDuration" Unit="us">12000000</Number>\n'
+                text += f'<Result StatusCode="{status}">{status}</Result>\n#endTestCaseResult\n'
+            if not cause:
+                text += "#endSession\n"
+            (work / "run.qpa").write_text(text)
+            if expired:
+                (work / "draw-timeout.json").write_text(
+                    json.dumps({"case": expired, "call": 17, "elapsed_ns": 5_000_000_001})
+                )
+            return cause, expired
+        return patch("case_time.run_timed", side_effect=run)
+
+    def test_long_qpa_duration_alone_never_skips(self):
+        with self.simulate(["Pass", "Fail", "NotSupported"]):
+            batch = gles_all.probe(self.args, self.names, False)
+        self.assertEqual([r[1] for r in batch["rows"]], ["Pass", "Fail", "NotSupported"])
+
+    @patch.object(gles_all, "paused", return_value=False)
+    def test_resume_after_one_draw_timeout(self, _):
+        before, active, after = self.names
+        journal = gles_all.Journal(self.args, self.groups, {})
+        self.args.stop_after = 1
+        with self.simulate(["Pass", None], "draw timeout", active):
+            journal.run(self.groups)
+        first = json.loads(journal.summary.read_text())["total"]
+        self.assertEqual(first["statuses"], {"Pass": 1, "SlowTimeout": 1})
+        self.assertEqual((first["complete_qpa"], first["pending"]), (1, 1))
+        self.assertFalse(journal.retry)
+
+        self.args.stop_after = None
+        resumed = gles_all.Journal(self.args, self.groups, {})
+        with self.simulate(["Pass"]) as run:
+            resumed.run(self.groups)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[4], [after])
+        with gzip.open(resumed.passes, "rt") as f:
+            self.assertEqual(f.read().splitlines(), [before, after])
+        with gzip.open(resumed.results, "rt") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([r["name"] for r in rows], self.names)
+        self.assertEqual([r["native"] for r in rows], ["Pass", "SlowTimeout", "Pass"])
+        self.assertEqual([r["qpa"] for r in rows], ["Pass", "Interrupted", "Pass"])
+        self.assertIn("5000000001 ns", rows[1]["reason"])
+        total = json.loads(resumed.summary.read_text())["total"]
+        self.assertEqual((total["resolved"], total["complete_qpa"], total["pending"]), (3, 2, 0))
+
+    def test_batch_deadline_still_requires_retry(self):
+        with self.simulate(["Pass", None], "timeout"):
+            batch = gles_all.probe(self.args, self.names, False)
+        self.assertEqual([r[1] for r in batch["rows"]],
+                         ["PassAbnormalExit", "Interrupted", "NotReached"])
+        journal = gles_all.Journal(self.args, self.groups, {})
+        journal.append(batch)
+        self.assertEqual(journal.retry, set(self.names[:2]))
+        self.assertFalse(journal.seen)
+
+    def test_completed_case_is_never_reclassified_after_timeout_race(self):
+        with self.simulate(["Pass"], "draw timeout", self.names[0]):
+            with self.assertRaises(ValueError):
+                gles_all.probe(self.args, self.names, False)
+
+
+if __name__ == "__main__":
+    unittest.main()

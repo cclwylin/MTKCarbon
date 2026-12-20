@@ -1,0 +1,6 @@
+# The ZIP 93 decoder handles PVRCarbon's default seekable Zstandard streams.
+zstandard>=0.22
+# Only needed by the image regression tests.
+Pillow>=10
+# Optional offline frame previews in tests/sequences.py
+numpy>=1.24

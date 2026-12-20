@@ -1,0 +1,82 @@
+[
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.comp",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG original BDA 00007f6e7a015000 active BDA 00007fed3a6ab000 size 512",
+      "DIAG pre-submit fields 3 captured 3 live 0 dispatches 1"
+    ],
+    "trace_sha256": "d4734068d9e965a7d353dc18c90b2304a61f2db29b9f90e4b267bdc8182b1f20"
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.frag",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG original BDA 00007fa9f942e000 active BDA 00007f90946d7000 size 512",
+      "DIAG pre-submit fields 3 captured 3 live 0 dispatches 0"
+    ],
+    "trace_sha256": "c8f34970c26e0fb44faf2615a587c2cd7c22074c7b470ae5badcb59697b10c90"
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth1.basessbo.load.store.single.std140.vert",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG original BDA 00007fe0c40a5000 active BDA 00007f0555735000 size 512",
+      "DIAG pre-submit fields 3 captured 3 live 0 dispatches 0"
+    ],
+    "trace_sha256": "e7feadbbf79a2dbfcaf7cc10e1fb34683edbac8d7ed80c2a6e5954133288a7d4"
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.comp",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG original BDA 00007f6a5299d000 active BDA 00007f66f9d5d000 size 1664",
+      "DIAG pre-submit fields 12 captured 12 live 0 dispatches 1"
+    ],
+    "trace_sha256": "0694176477cd18d317941c0ea9c19cff89f5b8cca633b7fae474466c2cff3072"
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.frag",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG original BDA 00007f6e9a94d000 active BDA 00007f330d75f000 size 1664",
+      "DIAG pre-submit fields 12 captured 12 live 0 dispatches 0"
+    ],
+    "trace_sha256": "7b57d956aec643143cf698f864adcbe47f1561be397cc7b8daf66cf94d94fea2"
+  },
+  {
+    "case": "dEQP-VK.binding_model.buffer_device_address.set3.depth2.basessbo.load.store.single.std140.vert",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG original BDA 00007f284cfcc000 active BDA 00007f95c72d0000 size 1664",
+      "DIAG pre-submit fields 12 captured 12 live 0 dispatches 0"
+    ],
+    "trace_sha256": "508564a0414053246064608c619c0d0ec4ddbff641bec1dde8dfbab07e30093b"
+  },
+  {
+    "case": "dEQP-VK.ray_query.acceleration_structures.dynamic_indexing.sparse_binding_structures.dynamic_indexing",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG queried 501 distinct AS addresses",
+      "DIAG pre-submit fields 500 captured 500 live 0 dispatches 501"
+    ],
+    "trace_sha256": "62944f8cac3dcda6a4409864c9919c3fd5a7bd06f2c6e7f4fa8ae98620d2f0b2"
+  },
+  {
+    "case": "dEQP-VK.ray_query.acceleration_structures.dynamic_indexing.traditional_structures.dynamic_indexing",
+    "pre_submit_only": true,
+    "exit": 23,
+    "evidence": [
+      "DIAG queried 501 distinct AS addresses",
+      "DIAG pre-submit fields 500 captured 500 live 0 dispatches 501"
+    ],
+    "trace_sha256": "7c12e253068b5d4afee9901e8007cbdfde79113518f3b77de340b03750d10ee5"
+  }
+]

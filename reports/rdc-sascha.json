@@ -1,0 +1,85 @@
+{
+  "arguments": [
+    "-b",
+    "-bw",
+    "0",
+    "-bfs",
+    "1",
+    "-w",
+    "160",
+    "-h",
+    "90"
+  ],
+  "format": "160x90 RGBA8 including alpha",
+  "checks": [
+    {
+      "program": "triangle",
+      "binary_sha256": "bea125e91b63ad65ea8313cdd7c17293e6b5d7c3ee16ff4cd2a52ecd4eed0f24",
+      "input_sha256": "230ae9c1cdd49489546f218cf357e43cf62f0900c6adf754b251c762d9df170e",
+      "renderdoc": "1.24",
+      "source_frame": 0,
+      "source_present_event": 26,
+      "backend": "RenderDoc Vulkan replay",
+      "output_sha256": "603ba7bc45cc55d391cd80cc38ee82572b523005259ce4628ffffaffe136e809",
+      "output_bytes": 118790,
+      "native_rgba8_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+      "renderdoc_rgba8_sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+      "players": {
+        "mtk": {
+          "sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+          "difference": {
+            "bits": 0,
+            "bytes": 0,
+            "pixels": 0,
+            "alpha_bytes": 0
+          }
+        },
+        "pvr": {
+          "sha256": "890b4c4fb8045d08b9fa9731a98448f287750546833d63195bf85fc3117ef386",
+          "difference": {
+            "bits": 0,
+            "bytes": 0,
+            "pixels": 0,
+            "alpha_bytes": 0
+          }
+        }
+      },
+      "passed": true
+    },
+    {
+      "program": "texture",
+      "binary_sha256": "36eb243f2ad746193877e5a5d06d0a1a9f4f64c2cb12b83318d43cbeca43f947",
+      "input_sha256": "3eddcb6f35f39dc0b8cfcb363f33d511f6fa837ba1fce0285d5c6fd5c73ed9dd",
+      "renderdoc": "1.24",
+      "source_frame": 0,
+      "source_present_event": 40,
+      "backend": "RenderDoc Vulkan replay",
+      "output_sha256": "185cc44828609734705722657eec929cd1ad6191d35406ce95f2744639907d47",
+      "output_bytes": 1008080,
+      "native_rgba8_sha256": "6d9bd347e507f13ee5a178d40c1c8056079edf5afd6fae466c073a81da42474a",
+      "renderdoc_rgba8_sha256": "6d9bd347e507f13ee5a178d40c1c8056079edf5afd6fae466c073a81da42474a",
+      "players": {
+        "mtk": {
+          "sha256": "6d9bd347e507f13ee5a178d40c1c8056079edf5afd6fae466c073a81da42474a",
+          "difference": {
+            "bits": 0,
+            "bytes": 0,
+            "pixels": 0,
+            "alpha_bytes": 0
+          }
+        },
+        "pvr": {
+          "sha256": "6d9bd347e507f13ee5a178d40c1c8056079edf5afd6fae466c073a81da42474a",
+          "difference": {
+            "bits": 0,
+            "bytes": 0,
+            "pixels": 0,
+            "alpha_bytes": 0
+          }
+        }
+      },
+      "passed": true
+    }
+  ],
+  "passed": true
+}

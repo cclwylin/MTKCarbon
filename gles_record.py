@@ -1,0 +1,318 @@
+"""Linux x86-64 EGL pbuffer graphics and ES 3.1 compute recorder for Carbon 0.17.
+
+Capture effective clears, supported draws and state from one live context.
+Normalize the EGL setup to one context. Each full readback becomes an explicit
+pbuffer swap for the PowerVR player's frame controls. Mapped inputs are saved on
+unmap. Results only go in the optional live output.
+"""
+
+import ctypes as C
+import os
+import struct
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from writer import field, pack
+
+LAYER = Path(__file__).resolve().parent / "native/libgles.so"
+DISPLAY, CONFIG, SURFACE, CONTEXT = 1, 2, 3, 4
+PTR = 0x10000
+OK = 0x3000
+
+
+def environment(proxy, rgba=None):
+    """Forward EGL calls to the host even when clients open libEGL by name."""
+    if not LAYER.is_file():
+        raise ValueError("build native/libgles.so first")
+    host = C.CDLL("libEGL.so.1")
+    info = (C.c_void_p * 4)()
+    if not C.CDLL(None).dladdr(host.eglGetDisplay, C.byref(info)):
+        raise ValueError("cannot identify the host EGL library")
+    path = Path(os.fsdecode(C.string_at(info[0]))).resolve(strict=True)
+    if path == LAYER:
+        raise ValueError("recursive GLES recorder")
+    proxy = Path(proxy).absolute()
+    proxy.mkdir()
+    for name in ("libEGL.so.1", "libEGL.so"):
+        (proxy / name).symlink_to(LAYER)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MTK_GLES_")}
+    env.update(
+        MTK_GLES_EGL=str(path),
+        LD_PRELOAD=str(LAYER),
+        LD_LIBRARY_PATH=os.pathsep.join(filter(None, [str(proxy), env.get("LD_LIBRARY_PATH")])),
+    )
+    env.setdefault("EGL_PLATFORM", "surfaceless")
+    if os.environ.get("MTK_GLES_TF"):
+        env["MTK_GLES_TF"] = os.environ["MTK_GLES_TF"]
+    if os.environ.get("MTK_GLES_STATE_MAPS") == "1":
+        env["MTK_GLES_STATE_MAPS"] = "1"
+    if rgba and "MTK_GLES_RECTS" in os.environ:
+        env["MTK_GLES_RECTS"] = os.environ["MTK_GLES_RECTS"]
+    if rgba:
+        env["MTK_GLES_RGBA"] = str(Path(rgba).absolute())
+    return env
+
+
+def metadata(compute=False):
+    # Signed widths of pointer-sized and scalar ABI types for EGL (1) and ES (2).
+    sizes = field(0, bytes.fromhex("0808f808fcf8fc04"))
+    sizes += field(1, bytes.fromhex("fc040408080808080808080808f80808080808fcf8f808080808"))
+    sizes += field(2, bytes.fromhex("01ff01fffe02fc04f808fcfcfcf80408f8f804fc"))
+    info = field(2, b"0.17") + field(1, b"MTKCarbon")
+    record = (
+        field(1, info)
+        + field(7, field(1, b"gles-compute" if compute else b"gles-graphics"))
+        + field(6, field(1, pack("Q", 1)))
+        + field(5, sizes)
+    )
+    return b"PVRT.SLE\xff\x00\x01\x00" + field(1, record + bytes(-len(record) % 4))
+
+
+def egl(code, fmt, *args):
+    return pack("I" + fmt, 0x01000000 + code, *args)
+
+
+def attrs(values):
+    return pack("QQ" + "I" * len(values), PTR, len(values), *values)
+
+
+def setup(width, height, version, config):
+    values = dict(struct.iter_unpack("<II", config))
+    if any(values.get(k) != 8 for k in range(0x3021, 0x3025)):
+        raise ValueError("expected RGBA8 EGL config")
+    data = egl(12, "QIQ", 0, OK, DISPLAY)
+    data += egl(15, "QQQII", DISPLAY, 0, 0, OK, 1)
+    data += egl(28, "III", 0x30A0, OK, 1)
+    data += egl(0, "Q", DISPLAY) + attrs(
+        [
+            0x3033,
+            1,
+            0x3040,
+            4 if version == 2 else 64,
+            0x3024,
+            8,
+            0x3023,
+            8,
+            0x3022,
+            8,
+            0x3021,
+            8,
+            0x3025,
+            values.get(0x3025, 0),
+            0x3026,
+            values.get(0x3026, 0),
+        ]
+    )
+    data += pack("QIQIIQQI", PTR, 1, PTR, OK, 1, 1, CONFIG, 1)
+    data += egl(0x20004, "QQQ", DISPLAY, CONFIG, len(config) // 4) + config
+    data += egl(3, "QQ", DISPLAY, CONFIG) + attrs([0x3057, width, 0x3056, height])
+    data += pack("IQ", OK, SURFACE)
+    data += egl(2, "QQQ", DISPLAY, CONFIG, 0) + attrs([0x3098, version]) + pack("IQ", OK, CONTEXT)
+    data += egl(16, "QQQQII", DISPLAY, SURFACE, SURFACE, CONTEXT, OK, 1)
+    return data
+
+
+def encode(log, frames, *, state_maps=False):
+    sizes = {
+        15: 4,
+        16: 16,
+        19: 4,
+        38: 4,
+        42: 4,
+        96: 16,
+        141: 16,
+        0x100: 16,
+        0x101: 264,
+        0x103: 4,
+        0x104: 12,
+        0x106: 28,
+        0x107: 36,
+        0x108: 36,  # GL_BGRA_EXT read, same rectangle layout
+    }
+    offset = seen = 0
+    config = surface = None
+    swaps = []
+    swap = egl(20, "QQII", DISPLAY, SURFACE, OK, 1)
+    presented = False
+    commands = bytearray()
+    map_reads = []
+    map_queries = []
+    cleared = attachment_cleared = typed = dispatched = drawn = unsupported = False
+    size = 0
+    while offset < len(log):
+        if offset + 4 > len(log):
+            raise ValueError("truncated GLES log")
+        code = struct.unpack_from("<I", log, offset)[0]
+        if code == 0xFFFFFFFF:
+            # Continue past unsupported setup calls to give the caller a
+            # specific diagnostic if the workload subsequently draws.
+            unsupported = True
+            offset += 4
+            continue
+        if code == 0x105:
+            raise ValueError("unsupported GLES draw or vertex data")
+        if code == 0x102:
+            # The native layer serialized an input GLES call.
+            if offset + 8 > len(log):
+                raise ValueError("short GLES packet")
+            length = struct.unpack_from("<I", log, offset + 4)[0]
+            end = offset + 8 + length
+            if length < 12 or length % 4 or end > len(log) or log[offset + 11] != 2:
+                raise ValueError("invalid GLES packet")
+            op = struct.unpack_from("<I", log, offset + 8)[0] & 0xFFFFFF
+            if state_maps and op == 0xCF:
+                if length != 52:
+                    raise ValueError("invalid state map packet")
+                target, start, count, access, errors, token, payload_size = struct.unpack_from(
+                    "<IQQIQQQ", log, offset + 12
+                )
+                if errors or not token or payload_size:
+                    raise ValueError("invalid state map result")
+                if access == 1:
+                    map_reads.append((target, start, count))
+            if state_maps and op in (0x3B, 0xB4):
+                width = 4 if op == 0x3B else 8
+                if length != 36 + width:
+                    raise ValueError("invalid mapped state query size")
+                target, pname, ptr, errors, count = struct.unpack_from("<IIQQQ", log, offset + 12)
+                if not ptr or errors or count != 1:
+                    raise ValueError("invalid mapped state query")
+                if pname == 0x911F and int.from_bytes(log[end-width:end], "little") == 1:
+                    map_queries.append(target)
+            if op in (0xFC, 0xFD):
+                dispatched = True
+            if op in (40, 41, 0xA4, 0xA6, 0xA7, 0xFE, 0xFF, 0x309):
+                drawn = True
+            if op in (0x97, 0x98, 0x99):
+                # A color attachment can be populated entirely with
+                # glClearBuffer{fv,iv,uiv}. Depth/stencil clears do not count.
+                if struct.unpack_from("<I", log, offset + 12)[0] == 0x1800:
+                    if length != 52:
+                        raise ValueError("invalid GLES color clear size")
+                    pointer, count = struct.unpack_from("<QQ", log, offset + 20)
+                    if not pointer or count != 4:
+                        raise ValueError("expected four GLES color clear values")
+                    attachment_cleared = cleared = True
+            commands.extend(log[offset + 8 : end])
+            offset = end
+            continue
+        if code not in sizes:
+            raise ValueError(
+                "unsupported GLES operation, expected a supported clear, draw or compute workload"
+            )
+        end = offset + 4 + sizes[code]
+        if end > len(log):
+            raise ValueError("short GLES event")
+        payload = log[offset + 4 : end]
+        offset = end
+        if code == 0x101:
+            if config:
+                raise ValueError("multiple EGL configurations")
+            config = payload
+        elif code == 0x104:
+            w, h, version = struct.unpack("<III", payload)
+            if (
+                typed
+                or surface not in (None, (w, h, version))
+                or version != 3
+                or not 0 < w <= 4096
+                or not 0 < h <= 4096
+            ):
+                raise ValueError("expected one GLES3 context for typed readbacks")
+            surface = (w, h, version)
+            typed = True
+        elif code == 0x103:
+            if not typed:
+                raise ValueError("typed readback before graphics or compute setup")
+            seen += 1
+            chunk = int.from_bytes(payload, "little")
+            if not chunk:
+                raise ValueError("zero length typed readback")
+            if state_maps and (chunk != 16 or seen != len(map_reads)):
+                raise ValueError("unmatched state map readback")
+            size += chunk
+            if size > 256 << 20:
+                raise ValueError("typed output too large")
+        elif code in (0x100, 0x106, 0x107, 0x108):
+            if code in (0x106, 0x107, 0x108):
+                w, h, version, x, y, rw, rh = struct.unpack_from("<7I", payload)
+                fw, fh = struct.unpack_from("<2I", payload, 28) if code != 0x106 else (w, h)
+                if not (0 < rw <= fw - x and 0 < rh <= fh - y and max(fw, fh) <= 4096):
+                    raise ValueError("invalid RGBA8 read rectangle")
+                read = True
+            else:
+                w, h, version, read = struct.unpack("<4I", payload)
+                x, y, rw, rh = 0, 0, w, h
+            if (
+                not 0 < w <= 4096
+                or not 0 < h <= 4096
+                or version not in (2, 3)
+                or surface not in (None, (w, h, version))
+                or not (cleared or drawn)
+            ):
+                raise ValueError("expected one GLES2/3 surface with clear or draw")
+            surface = (w, h, version)
+            seen += 1
+            size += rw * rh * 4
+            if read:
+                fmt = 0x80E1 if code == 0x108 else 0x1908
+                commands += pack("7IQQQ", 0x0200005C, x, y, rw, rh, fmt, 0x1401, PTR, 0, 0)
+            else:
+                presented = True
+            swaps.append(len(commands))
+            commands += swap
+        else:
+            if code == 15 and int.from_bytes(payload, "little") & 0x4000:
+                cleared = True
+            commands += pack("I", 0x02000000 | code) + payload + bytes(8)
+    if dispatched and drawn and (typed or not seen):
+        raise ValueError("mixed graphics and compute workloads are unsupported")
+    if typed and state_maps:
+        targets = [0x8892, 0x8F36, 0x8C8E, 0x8A11]
+        if (map_reads != [(t, 0, 16) for t in targets] or map_queries != targets
+                or seen != 4 or size != 64 or drawn or dispatched or swaps):
+            raise ValueError("incomplete buffer state readbacks")
+    elif typed and not (drawn or dispatched or attachment_cleared):
+        raise ValueError("typed readback without a recorded draw, color clear or dispatch")
+    if unsupported:
+        raise ValueError(
+            "unsupported GLES operation, expected a supported clear, draw or compute workload"
+        )
+    if not config or not surface or seen != frames:
+        raise ValueError(f"expected {frames} full GLES frames, observed {seen}")
+    if typed and (presented or size > 256 << 20):
+        raise ValueError("unsupported present or oversized typed readback")
+    # A typed framebuffer may also have normalized color attachments.
+    # In that case keep raw read calls in order and avoid synthetic swaps.
+    if swaps and typed:
+        view = memoryview(commands)
+        starts = [0] + [offset + len(swap) for offset in swaps]
+        commands = bytearray().join(
+            view[start:end] for start, end in zip(starts, swaps + [len(view)])
+        )
+    commands += egl(16, "QQQQII", DISPLAY, 0, 0, 0, OK, 1)
+    commands += egl(6, "QQII", DISPLAY, CONTEXT, OK, 1)
+    commands += egl(7, "QQII", DISPLAY, SURFACE, OK, 1)
+    commands += egl(21, "QII", DISPLAY, OK, 1)
+    return setup(*surface, config) + commands, size, dispatched and not drawn
+
+
+def record(command, out, rgba=None, frames=1):
+    with TemporaryDirectory() as tmp:
+        events = Path(tmp) / "events"
+        env = environment(Path(tmp) / "proxy", rgba)
+        env["MTK_GLES_EVENTS"] = str(events)
+        subprocess.run(command, check=True, env=env)
+        if not events.is_file() or events.stat().st_size > 512 << 20:
+            raise ValueError("missing or oversized GLES event stream")
+        calls, size, compute = encode(
+            events.read_bytes(), frames, state_maps=env.get("MTK_GLES_STATE_MAPS") == "1"
+        )
+        if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
+            raise ValueError("incomplete GLES live output")
+        with ZipFile(out, "x", ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "0.calls.pvrcbn.part", metadata(compute) + pack("I", len(calls)) + calls
+            )
