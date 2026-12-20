@@ -7,7 +7,8 @@ and read RGBA8 directly into a tightly packed host-visible buffer.
 from hashlib import sha256
 from math import isfinite
 from struct import unpack, unpack_from
-from zipfile import ZIP_DEFLATED, ZipFile
+
+import capture_zip
 
 from triangle_writer import _pipeline, _result
 from writer import DEVICE, INSTANCE, POOL, PTR, QUEUE, buffer, call, metadata, pack, setup
@@ -121,7 +122,7 @@ def encode(payload: bytes) -> bytes:
     return metadata() + pack('I', len(code)) + code
 
 
-def write(dest, payload: bytes):
+def write(dest, payload: bytes, *, compression="zstd"):
     data = encode(payload)
-    with ZipFile(dest, 'w', ZIP_DEFLATED) as output:
-        output.writestr('0.calls.pvrcbn.part', data)
+    capture_zip.write(dest, [("0.calls.pvrcbn.part", len(data), [data])], compression,
+                      deflate_level=6)

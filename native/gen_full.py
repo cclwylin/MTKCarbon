@@ -264,6 +264,10 @@ def forwards(names):
         ret = c.findtext("proto/type")
         print(f"static VKAPI_ATTR {ret} VKAPI_CALL hook_{n}({params}) {{")
         print(f'  {"auto result = " if ret != "void" else ""}forward_vk<PFN_{n}>("{n}",{args});')
+        if n == "vkCreateInstance":
+            print("  DeviceManifest manifest;")
+            print("  if (result == VK_SUCCESS && !manifest.query(*pInstance))")
+            print('    Event().fail("missing physical device capabilities");')
         print("  Event e;")
         if n == "vkAllocateCommandBuffers":
             print("""
@@ -296,29 +300,7 @@ def forwards(names):
         for m in outputs:
             print("  " + write_member(m, out=True))
         if n == "vkCreateInstance":
-            # full.write expands the first compact instance declaration. For
-            # later instances emit the complete device manifest in place.
-            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-            from writer import physical_device
-
-            body = ",".join(map(str, physical_device()[28:]))
-            print(
-                """
-  if (result == VK_SUCCESS) {
-    static bool first = true; // protected by Event's recorder lock
-    e.put(uint32_t(0x04020000));
-    e.put(*pInstance);
-    if (!first) e.put(uint64_t(1));
-    e.put(full_physical(*pInstance));
-    if (!first) {
-      static const unsigned char capabilities[] = {"""
-                + body
-                + """};
-      e.bytes(capabilities, sizeof capabilities);
-    }
-    first = false;
-  }"""
-            )
+            print("  if (result == VK_SUCCESS) device_manifest(e, *pInstance, manifest);")
         elif n in (
             "vkAllocateMemory",
             "vkCreateBuffer",
@@ -351,7 +333,12 @@ def forwards(names):
 
 def writer():
     names = [n for n in opcodes if not skip_record(n)]
-    structures = shapes(names)
+    # These core queries supply the per-instance manifest, not recorded calls.
+    structures = shapes(names + [
+        "vkEnumerateDeviceExtensionProperties", "vkGetPhysicalDeviceProperties",
+        "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceFeatures",
+        "vkGetPhysicalDeviceQueueFamilyProperties",
+    ])
     print('#include "full_layer.hpp"')
     for t in structures:
         print(f"static void pack(Event&, const {t}&);")

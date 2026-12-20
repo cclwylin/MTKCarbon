@@ -6,54 +6,105 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
-import zipfile
 
-from writer import physical_device, metadata
+import capture_zip
+from writer import field, metadata, physical_device
 
 ROOT = Path(__file__).resolve().parent
 RGBA = ROOT / "tests/rgba"
 
 
-def write(target, raw, *, queue_wait_frames=False):
-    # Expand the device identification emitted at CreateInstance. Handles are
-    # tokens equal to the ones used by the remainder of this live recording.
+def _manifest():
+    """Record the loader version and global instance extensions on this host."""
+    vk = ctypes.CDLL("libvulkan.so.1")
+    version = ctypes.c_uint32()
+    if vk.vkEnumerateInstanceVersion(ctypes.byref(version)):
+        raise ValueError("unable to query Vulkan version")
+
+    class Extension(ctypes.Structure):
+        _fields_ = [("name", ctypes.c_char * 256), ("version", ctypes.c_uint32)]
+
+    count = ctypes.c_uint32()
+    query = vk.vkEnumerateInstanceExtensionProperties
+    if query(None, ctypes.byref(count), None) or count.value > 4096:
+        raise ValueError("unable to count Vulkan instance extensions")
+    extensions = (Extension * count.value)()
+    if query(None, ctypes.byref(count), extensions) or count.value > len(extensions):
+        raise ValueError("unable to enumerate Vulkan instance extensions")
+    manifest = bytearray(struct.pack("<4IQ", 0x04020007, 126, version.value, 104, count.value))
+    for ext in extensions[:count.value]:
+        manifest.extend(struct.pack("<Q256sI", 256, ext.name, ext.version))
+    return manifest + bytes(4)
+
+
+def _read(source, size):
+    while size:
+        chunk = source.read(min(size, 4 << 20))
+        if not chunk:
+            raise ValueError("truncated raw recording")
+        yield chunk
+        size -= len(chunk)
+
+
+def _calls(source, size, prefix, block_size):
+    # The call block layout is independent of the ZIP frame boundaries.
+    while size:
+        n = min(size, block_size)
+        yield struct.pack("<I", n)
+        yield prefix
+        yield from _read(source, n - len(prefix))
+        size -= n
+        prefix = b""
+
+
+def _data(data, size):
+    # Thread 1 matches metadata() on the single, serialized calls stream.
+    yield b"PVRT.SLE\xff\0\1\0" + field(0, field(1, struct.pack("<Q", 1)))
+    with data.open("rb") as source:
+        yield from _read(source, size)
+
+
+def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None):
     with raw.open("rb") as f:
         intro = f.read(16384)
         offset = intro.find(struct.pack("<I", 0x04020000))
-        if offset < 32 or offset % 4 or offset + 20 > len(intro):
+        if offset < 32 or offset % 4 or offset + 28 > len(intro):
             raise ValueError("missing physical device record")
-        instance, device = struct.unpack_from("<QQ", intro, offset + 4)
-        if not instance or not device or struct.unpack_from("<Q", intro, offset - 8)[0] != instance:
+        instance, count = struct.unpack_from("<QQ", intro, offset + 4)
+        if not instance or not count or struct.unpack_from("<Q", intro, offset - 8)[0] != instance:
             raise ValueError("invalid instance handle")
-        entry = bytearray(physical_device())
-        struct.pack_into("<QQQ", entry, 4, instance, 1, device)
+        prefix = _manifest()
+        skip = 0
+        if count == 1:
+            if not struct.unpack_from("<Q", intro, offset + 20)[0]:
+                raise ValueError("missing physical device handle")
+        else:
+            # Older standalone event logs carry only (instance, device).
+            entry = bytearray(physical_device())
+            struct.pack_into("<QQQ", entry, 4, instance, 1, count)
+            prefix += intro[:offset] + entry
+            skip = offset + 20
         f.seek(-20, os.SEEK_END)
         end = f.read()
         if end != struct.pack("<IQQ", 0x04000001, instance, 0):
             raise ValueError("incomplete recording")
-        version = ctypes.c_uint32()
-        if ctypes.CDLL("libvulkan.so.1").vkEnumerateInstanceVersion(ctypes.byref(version)):
-            raise ValueError("unable to query Vulkan version")
-        manifest = struct.pack("<4I", 0x04020007, 126, version.value, 0)
-        total = f.tell() + len(entry) - 20 + len(manifest)
-        if total > 3584 << 20:
+        total = f.tell() - skip + len(prefix)
+        data_size = data.stat().st_size if data is not None else 0
+        if total + data_size > 3584 << 20:
             raise ValueError("full capture exceeds 3.5 GiB")
-        f.seek(offset + 20)
-        with zipfile.ZipFile(target, "x", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
-            with z.open("0.calls.pvrcbn.part", "w", force_zip64=(total >= 2000 << 20)) as out:
-                out.write(metadata(queue_wait_frames=queue_wait_frames))
-                prefix = manifest + intro[:offset] + entry
-                # Split large streams at the vendor's 2 MiB block boundaries.
-                block_limit = min(total, 2 << 20) if total > 512 << 20 else total
-                while total:
-                    n = min(total, block_limit)
-                    payload = prefix + f.read(n - len(prefix))
-                    if len(payload) != n:
-                        raise ValueError("truncated raw recording")
-                    out.write(struct.pack("<I", n))
-                    out.write(payload)
-                    total -= n
-                    prefix = b""
+        f.seek(skip)
+        header = metadata(queue_wait_frames=queue_wait_frames)
+        block_size = 2 << 20 if total > 512 << 20 else total
+        blocks = (total + block_size - 1) // block_size
+
+        def calls():
+            yield header
+            yield from _calls(f, total, prefix, block_size)
+
+        parts = [("0.calls.pvrcbn.part", len(header) + total + 4 * blocks, calls())]
+        if data is not None:
+            parts.append(("0.data.pvrcbn.part", 28 + data_size, _data(data, data_size)))
+        capture_zip.write(target, parts, compression)
 
 
 def record(
@@ -68,8 +119,12 @@ def record(
     frames=1,
     skip_waits=0,
     wait_stride=1,
+    compression="zstd",
 ):
-    env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTK_full", MTK_FULL_LOG=str(path))
+    data = path.with_suffix(".data")
+    if data.exists():
+        raise ValueError("external capture data already exists")
+    env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTK_full", MTK_FULL_LOG=str(path), MTK_FULL_DATA=str(data))
     if rgba:
         if rgba.exists():
             raise ValueError("RGBA output already exists")
@@ -102,7 +157,10 @@ def record(
         raise ValueError("missing Vulkan capture, check layer diagnostics")
     if rgba:
         extent(rgba, path.with_suffix(".extent"), frames)
-    write(out, path, queue_wait_frames=live_buffer is not None and size == 57600 and frames > 1)
+    write(
+        out, path, queue_wait_frames=live_buffer is not None and size == 57600 and frames > 1,
+        compression=compression, data=data if data.exists() else None,
+    )
 
 
 def extent(image, shape, frames):

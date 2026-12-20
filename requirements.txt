@@ -1,4 +1,4 @@
-# The ZIP 93 decoder handles PVRCarbon's default seekable Zstandard streams.
+# Read and write PVRCarbon's seekable Zstandard streams (ZIP method 93).
 zstandard>=0.22
 # Only needed by the image regression tests.
 Pillow>=10

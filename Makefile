@@ -12,7 +12,7 @@ tests/rgba/librgba.so: tests/rgba/capture.cpp
 gles: native/libgles.so
 native/libgles.so: native/gles_layer.cpp native/gles_egl.inc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LAYER) $< -ldl -o $@
-native/full.cpp: native/gen_full.py native/opcodes.json writer.py $(VK_XML)
+native/full.cpp: native/gen_full.py native/opcodes.json $(VK_XML)
 	@test -n "$(VK_XML)" || { echo "Set VK_XML to the Vulkan SDK vk.xml path"; exit 1; }
 	python3 $< "$(VK_XML)" > $@.tmp && mv $@.tmp $@
 native/play_full.cpp: native/gen_player.py native/gen_full.py native/opcodes.json $(VK_XML)

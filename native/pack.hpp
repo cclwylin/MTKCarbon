@@ -58,6 +58,34 @@ static void chain(Event &e, const void *next) {
         e.fail("unsupported pNext");
     }
 }
+
+// Carbon wraps the 1.0 query results in their corresponding *2 structures.
+// No optional extension data has been queried, so every pNext is null.
+static void device_manifest(Event &e, VkInstance instance, const DeviceManifest &m) {
+    e.put(uint32_t(0x04020000));
+    e.put(instance);
+    e.put(uint64_t(1));
+    e.put(m.gpu);
+    e.put(uint32_t(104));
+    e.put(uint64_t(m.extensions.size()));
+    for (const auto &extension : m.extensions) pack(e, extension);
+    auto wrapped = [&](VkStructureType type, const auto &value) {
+        e.put(type);
+        e.put(uint64_t(0));
+        pack(e, value);
+    };
+    e.put(uint32_t(122));
+    wrapped(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, m.properties);
+    e.put(uint32_t(123));
+    wrapped(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, m.memory);
+    e.put(uint32_t(125));
+    wrapped(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, m.features);
+    e.put(uint32_t(124));
+    e.put(uint64_t(m.queues.size()));
+    for (const auto &q : m.queues) wrapped(VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2, q);
+    e.put(uint32_t(0));
+}
+
 template <class T>
 static void requirements(Event &e, int index, VkDevice device, T resource,
                          const VkMemoryRequirements &req) {

@@ -47,6 +47,9 @@ struct Allocations {
 struct Recorder {
     std::recursive_mutex mutex;
     FILE *file = nullptr;
+    FILE *data = nullptr;
+    uint32_t uid = 0;
+    uint32_t padding = 0;
     std::string path;
     bool failed = false;
     std::unordered_map<VkDevice, Allocations> allocations;
@@ -68,11 +71,35 @@ struct Recorder {
         if (failed) return;
         failed = true;
         std::fprintf(stderr, "MTK full: %s\n", why);
+        if (data) {
+            std::fclose(data);
+            data = nullptr;
+        }
         if (file) {
             std::fclose(file);
             file = nullptr;
             std::remove(path.c_str());
         }
+    }
+
+    // Only the container writer requests a separate data file. Other
+    // consumers of MTK_FULL_LOG expect mapped writes inline.
+    bool external(const void *ptr, uint32_t n) {
+        if (n <= (256u << 10) || failed) return false;
+        if (!data) {
+            const char *name = std::getenv("MTK_FULL_DATA");
+            if (!name || !*name) return false;
+            data = std::fopen(name, "wbx");
+            if (!data) { fail("cannot create MTK_FULL_DATA"); return false; }
+        }
+        // Alignment precedes the next record. Do not pad the last payload.
+        const uint32_t zero = 0, header[] = {uid, n};
+        if (std::fwrite(&zero, 1, padding, data) != padding ||
+            std::fwrite(header, sizeof header, 1, data) != 1 ||
+            std::fwrite(ptr, 1, n, data) != n || std::fflush(data))
+            fail("short external data write");
+        padding = (-n) & 3;
+        return true;
     }
 
     void write(const void *ptr, size_t n) {
@@ -103,6 +130,7 @@ class Event {
     full_layer::Recorder &state = full_layer::recorder();
     std::lock_guard<std::recursive_mutex> lock{state.mutex};
 public:
+    Event() { ++state.uid; }
     void bytes(const void *ptr, size_t n) { state.write(ptr, n); }
     template<class T> void put(const T &value) {
         static_assert(std::is_trivially_copyable_v<T>);
@@ -139,10 +167,14 @@ inline void sample(Mapping &m, uint64_t start, uint64_t count, bool invalidate =
         event.put(uint32_t(0x04020003));
         event.put(reinterpret_cast<uint64_t>(m.address));
         event.put(start);
-        event.put(length);
-        event.bytes(m.snapshot.data() + start, length);
-        const uint32_t zero = 0;
-        event.bytes(&zero, (-length) & 3);
+        if (recorder().external(m.snapshot.data() + start, length)) {
+            event.put(UINT64_MAX);
+        } else {
+            event.put(length);
+            event.bytes(m.snapshot.data() + start, length);
+            const uint32_t zero = 0;
+            event.bytes(&zero, (-length) & 3);
+        }
         start = pos;
     }
 }
@@ -357,12 +389,56 @@ inline void destroyInstance(VkInstance instance) {
 }
 } // namespace full_layer
 
-inline VkPhysicalDevice full_physical(VkInstance instance) {
-    auto &d = full_layer::dispatch();
-    full_layer::Lock lock(d.mutex);
-    auto it = d.instances.find(full_layer::dispatchKey(instance));
-    return it == d.instances.end() ? VK_NULL_HANDLE : it->second.first;
-}
+// Collect the first device's capabilities below the layer. Keep driver calls
+// outside both dispatch and event locks. Core 1.0 queries work even when the
+// application has not enabled VK_KHR_get_physical_device_properties2.
+struct DeviceManifest {
+    VkPhysicalDevice gpu = VK_NULL_HANDLE;
+    VkPhysicalDeviceProperties properties{};
+    VkPhysicalDeviceMemoryProperties memory{};
+    VkPhysicalDeviceFeatures features{};
+    std::vector<VkExtensionProperties> extensions;
+    std::vector<VkQueueFamilyProperties> queues;
+
+    bool query(VkInstance instance) {
+        PFN_vkGetInstanceProcAddr get;
+        {
+            auto &d = full_layer::dispatch();
+            full_layer::Lock lock(d.mutex);
+            auto it = d.instances.find(full_layer::dispatchKey(instance));
+            if (it == d.instances.end() || !it->second.first) return false;
+            get = it->second.get;
+            gpu = it->second.first;
+        }
+        auto enumerate = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+            get(instance, "vkEnumerateDeviceExtensionProperties"));
+        auto getProps = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+            get(instance, "vkGetPhysicalDeviceProperties"));
+        auto getMemory = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+            get(instance, "vkGetPhysicalDeviceMemoryProperties"));
+        auto getFeatures = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+            get(instance, "vkGetPhysicalDeviceFeatures"));
+        auto getQueues = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+            get(instance, "vkGetPhysicalDeviceQueueFamilyProperties"));
+        if (!enumerate || !getProps || !getMemory || !getFeatures || !getQueues) return false;
+        // Stay within the player's 1 MiB search window for device creation.
+        uint32_t count = 0;
+        if (enumerate(gpu, nullptr, &count, nullptr) != VK_SUCCESS || count > 3072) return false;
+        if (count) {
+            extensions.resize(count);
+            if (enumerate(gpu, nullptr, &count, extensions.data()) != VK_SUCCESS) return false;
+            extensions.resize(count);
+        }
+        getProps(gpu, &properties);
+        getMemory(gpu, &memory);
+        getFeatures(gpu, &features);
+        getQueues(gpu, &count, nullptr);
+        if (!count || count > 256) return false;
+        queues.resize(count);
+        getQueues(gpu, &count, queues.data());
+        return count == queues.size();
+    }
+};
 
 inline VkMemoryRequirements full_buffer_requirements(VkDevice device, VkBuffer buffer) {
     auto next = full_layer::resolve<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements", device);

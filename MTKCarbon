@@ -80,6 +80,8 @@ def sample_profile(name):
 def record(args):
     if args.profile == "auto":
         args.profile = sample_profile(Path(command(args)[0]).name)
+    if args.compression and args.profile not in ("full", "renderheadless"):
+        raise ValueError("--compression requires the full or renderheadless profile")
     if args.frames != 1 and args.profile not in ("full", "gles"):
         raise ValueError("multi-frame recording requires full or gles")
     target = args.output.absolute()
@@ -122,6 +124,7 @@ def record(args):
                 args.frames,
                 args.skip_waits,
                 args.wait_stride,
+                compression=args.compression or "zstd",
             )
             profile = "full"
         elif args.profile == "renderheadless":
@@ -142,7 +145,7 @@ def record(args):
                 raise ValueError("expected one 1024x1024 RGBA8 image")
             if not path.is_file() or path.stat().st_size != 1848:
                 raise ValueError("expected a complete renderheadless capture")
-            render_writer.write(out, path.read_bytes())
+            render_writer.write(out, path.read_bytes(), compression=args.compression or "zstd")
             profile = "renderheadless"
         elif args.profile == "triangle":
             import triangle_writer
@@ -279,6 +282,10 @@ def main():
     )
     p.add_argument(
         "--rgba", type=Path, help="save live RGBA8 when recording full, gles or renderheadless"
+    )
+    p.add_argument(
+        "--compression", choices=("zstd", "deflate"),
+        help="full and renderheadless ZIP compression (default: zstd)",
     )
     p.add_argument("--live-buffer", type=Path, help="save the selected coherent benchmark output")
     p.add_argument("--frames", type=int, default=1, help="expected frame count (1 to 1000)")

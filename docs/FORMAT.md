@@ -7,10 +7,10 @@
 ## 容器
 
 * 原生副檔名為 `.pvrcbn`。工具依內容辨識，可接受改名為 `.pvrc` 的同格式檔案。未驗證另一種獨立的 `.pvrc` 規格。
-* ZIP 內有 `0.calls.pvrcbn.part`，大型錄檔也會有 `0.data.pvrcbn.part`。本版觀察到 method 0、8 和 93。預設的 method 93 是可定位的 Zstandard 串流，結尾有 seek table。讀取時還要處理 ZIP64 local extra、CRC 和解壓長度。獨立寫入器使用 Deflate。原廠播放器接受。
+* ZIP 內有 `0.calls.pvrcbn.part`，大型錄檔也會有 `0.data.pvrcbn.part`。本版觀察到 method 0、8 和 93。預設的 method 93 是可定位的 Zstandard 串流，結尾有 seek table。讀取時還要處理 ZIP64 local extra、CRC 和解壓長度。MTK 的 `full`、`renderheadless` 預設以 [capture_zip.py](../capture_zip.py) 寫入 method 93。每 4 MiB 啟動一個獨立的 Zstandard level 3 串流，餘段之後加一個空 frame 和不含逐幀校驗碼的 seek table。各成員保留整體 CRC32。可用 `--compression deflate` 改寫 method 8。其他模式維持原壓縮方式。
 * 原始 calls part 開頭為 `50 56 52 54 2e 53 4c 45 ff 00 01 00`。前八個 bytes 是 ASCII `PVRT.SLE`。後四個 bytes 的逐位意義尚未確認。
 * offset 12 起為四位元組 TLV 標頭，最低 8 bits 是標籤，高 24 bits 是 payload 長度。主執行緒 calls 的最外層標籤為 1，工作執行緒為 2。offset 16 後為巢狀 TLV，字串依長度儲存。外層長度含最後的對齊填充。記錄區起點為 `16 + (u32le(part,12) >> 8)`。
-* 子標籤 1 含版本與 build，2 是系統資訊，3 是錄製設定，5 是 ABI 寬度描述，6 含執行緒 ID，7 含程序名稱和路徑等。巢狀子欄位依父標籤解讀。專用寫入器使用合成的 handle。`full` 則沿用錄製時的物件代號，寫入精簡的 CPU 裝置描述，並在程序欄位標示 MTKCarbon。
+* 子標籤 1 含版本與 build，2 是系統資訊，3 是錄製設定，5 是 ABI 寬度描述，6 含執行緒 ID，7 含程序名稱和路徑等。巢狀子欄位依父標籤解讀。專用寫入器使用合成的 handle。`full` 則沿用錄製時的物件代號，寫入錄製時第一個實體裝置的擴充清單、屬性、記憶體配置、功能及佇列族群資訊，並在程序欄位標示 MTKCarbon。
 * 每個 calls 區塊為 `u32le payloadBytes` 後接該長度的資料。可有多個區塊。SNL 的 2 MiB 分界可能切在參數內，須先去掉各長度欄位再串接。不能把區塊當成 frame。呼叫沒有通用的逐筆長度欄位。
 * `inspect --calls` 在已辨識的 begin/end 之間搜尋特定特徵，只提供候選指令及 part 內偏移。內嵌資料可能誤中，跨區塊或跨執行緒也可能漏報。實際解碼請參考各個 profile。
 
@@ -18,7 +18,7 @@
 
 以下偏移都以**移除區塊長度並串接後**的資料為準。可對照 [full_stream.py](../full_stream.py) 的 `_manifest_end` 與 `_initialization`。
 
-1. 若開頭是 `0x04020007`，先讀取版本標記 126 和 Vulkan instance 版本。部分原廠檔還包含擴充清單（標記 104）及 layer 清單（121），末尾有 0。MTKCarbon 的精簡版本只寫四個 u32，即 opcode、126、版本與 0。清單會隨啟用的觀測層改變，不能固定跳過同一長度。
+1. 若開頭是 `0x04020007`，先讀取版本標記 126 和 Vulkan instance 版本。部分原廠檔還包含擴充清單（標記 104）及 layer 清單（121），末尾有 0。`full` 寫入載入器版本與全域 instance 擴充清單。早期精簡版本只寫 opcode、126、版本與 0。清單會隨啟用的觀測層改變，不能固定跳過同一長度。
 2. `vkCreateInstance`（`0x04000000`）的應用程式資訊可省略。解析字串與擴充名稱後，依序為 allocator 指標、輸出指標、`VkResult` 和 instance handle。緊接的 `0x04020000` 內部記錄，在 +4、+12、+20 依序放 instance、實體裝置數量與第一個實體裝置，皆為 u64。
 3. 目前只處理單一實體裝置。讀取器以同一個 instance 核對 `vkEnumeratePhysicalDevices`，用列舉得到的實體裝置定位 `vkCreateDevice`（`0x0400000b`），並檢查對齊、輸入指標及結構類型。中間有一段最多搜尋 1 MiB 的裝置能力資料，沒有逐欄還原所有查詢。
 4. 播放器在本機建立 headless instance，從建立邏輯裝置開始重播。傳給 `native/mtk-full` 的暫存檔以 `<QQI` 存放錄製時的 instance、實體裝置與 API 版本。這 20 bytes 是 MTKCarbon 內部介面，原始 calls part 沒有這段前綴。
@@ -92,9 +92,9 @@ Python 可用 `struct.unpack_from('<IQQQQI', part, offset)` 核對。VK_WHOLE_SI
 
 0x04020003 的 +4 是映射指標，+12 是相對位移，+20 是資料長度，皆為 u64。一般在 +28 內嵌資料，對齊到下一個 4-byte 邊界。映射起點與 buffer 綁定起點可能不同。buffer 相對位置為 mapOffset 加上記錄位移，再減去 bindOffset。
 
-若長度為全 1，`full_stream.py` 從同一執行緒編號的 `N.data.pvrcbn.part` 取資料。這裡的全 1 代表外部資料，與 `vkMapMemory` 的 `VK_WHOLE_SIZE` 用途不同。data part 的 28-byte 檔頭在 +20 有 u64 執行緒 ID，隨後重複 u32 UID、u32 byteCount、原始 bytes。讀取器核對執行緒、UID 唯一性及長度，將所有外部資料按 UID 排序。原生播放器每遇到一筆外部更新就依序取一筆，檢查映射範圍，結尾須剛好用完。這依賴樣本中兩種記錄的順序一致。
+若長度為全 1，`full_stream.py` 從同一執行緒編號的 `N.data.pvrcbn.part` 取資料。這裡的全 1 代表外部資料，與 `vkMapMemory` 的 `VK_WHOLE_SIZE` 用途不同。data part 的 28-byte 檔頭在 +20 有 u64 執行緒 ID，隨後重複 u32 UID、u32 byteCount、原始 bytes。下一筆 UID 對齊到 4 bytes，最後一筆資料不補齊。讀取器核對執行緒、UID 唯一性及長度，將所有外部資料按 UID 排序。原生播放器每遇到一筆外部更新就依序取一筆，檢查映射範圍，結尾須剛好用完。這依賴樣本中兩種記錄的順序一致。
 
-`full` 錄製層在映射時建立快照，在提交前、flush、解除映射及釋放時，按 4 KiB 分段比較並合併相鄰變化，寫入內嵌的 `0x04020003`。invalidate 後更新快照。這種方式記下取樣點之間的差異，無法逐次追蹤 CPU 寫入，也無法僅靠差異判定寫入者。
+`full` 錄製層在映射時建立快照，在提交前、flush、解除映射及釋放時，按 4 KiB 分段比較並合併相鄰變化，寫入 `0x04020003`。`MTKCarbon record --profile full` 將超過 256 KiB 的單次更新存入同一 ZIP 的資料成員，其餘直接內嵌。只設 `MTK_FULL_LOG` 的原始事件收集流程仍全部內嵌。invalidate 後更新快照。這種方式記下取樣點之間的差異，無法逐次追蹤 CPU 寫入，也無法僅靠差異判定寫入者。
 
 早期 SNL 單幀原始碼輔助實驗中，一份樣本共有 79 筆更新，其中 66 筆為外部資料。編號 31 的提交（從 0 編號）前的 uniform buffer 需要 256-byte 對齊，lavapipe 原生為 16 bytes。錯誤使用 16 時，原廠播放器仍回報成功但畫面不符。
 
