@@ -154,6 +154,12 @@ GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整
 
 重現時先執行 `make gles`。在相同環境以 `tests/gles_all_cross.py` 逐例錄放。選用 `dEQP-GLES31.functional.shaders.builtin_functions.common.abs.` 下的 `{float,vec2,vec3,vec4}_{lowp,mediump,highp}_{geometry,tess_control,tess_eval,compute}`，共 48 例。細分求值的 `float_lowp` 需要先設定每個 patch 有 2 個頂點，繪製後還原為 3。漏記時，反向播放的 100 筆輸出從第 67 筆起未正確寫入。驗證時逐例比對原生、MTK 錄製、兩向交叉播放及 MTK 自播的完整讀回，包含資料型別、長度和適用的矩形。[48 例及原批次重測證據](../reports/gles31-shader-stages.json.gz)每個播放方向合計 58,800 bytes。獨立測試不另計入全量報告。
 
+#### GLES 3.1 細分狀態查詢
+
+`dEQP-GLES31.functional.tessellation` 同樣保留原生 Mesa 擴充。`state_query.max_patch_vertices` 的原廠檔要求以 `glGetInteger64v` 查詢 `GL_MAX_PATCH_VERTICES`。播放器對細分階段的純量限制、patch 頂點數與 primitive restart 支援狀態要求單一 64 位元結果，並比對驅動回傳的完整值。輸出長度錯誤、查詢失敗或高位元不同都會報錯。`state_query.is_per_patch` 需要在連結前設定 `GL_PROGRAM_SEPARABLE`，錄製和播放都補上了 `glProgramParameteri`，播放時以本機的程式 ID 執行。
+
+重跑上述群組的 37 例 `state_query`、9 例 `tesscoord` 和 4 例 `winding`，逐例和全量批次核對。[50 例核對紀錄](../reports/gles31-tessellation.json.gz)中，前 46 例均沒有可比對的影像或緩衝區讀回，保留為 `NoReference`。4 例繞序測試共 8 張影像，兩個方向的讀回都符合原生值。
+
 #### GLES 讀回比對
 
 針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。

@@ -396,7 +396,7 @@ class Context:
         return data
 
 
-# GLES 3.0 state queried through glGetInteger64v. The driver decides how many
+# GLES state queried through glGetInteger64v. The driver decides how many
 # components it writes, independently of the array length in the recording.
 STATE64_SCALARS = frozenset({
     # Enable flags, write masks, sample coverage and transform feedback state.
@@ -409,6 +409,11 @@ STATE64_SCALARS = frozenset({
     0x8B49, 0x8DFD, 0x8A2D, 0x9125, 0x8872, 0x8905, 0x8A2F, 0x8A2E,
     0x8B4B, 0x8DFC, 0x8B4D, 0x8C8A, 0x8C8B, 0x8C80, 0x8D57, 0x8904,
     0x0D52, 0x0D53, 0x0D54, 0x0D55, 0x0D56, 0x0D57, 0x8A34, 0x80A8, 0x80A9,
+    # Tessellation limits, patch vertices and primitive restart support.
+    0x8E72, 0x8221, 0x8E7D, 0x8E7E, 0x8E7F, 0x8E80, 0x8E81, 0x8E82,
+    0x8E83, 0x8E84, 0x8E85, 0x8E86, 0x8E89, 0x8E8A, 0x886C, 0x886D,
+    0x8E1E, 0x8E1F, 0x92CD, 0x92CE, 0x92D3, 0x92D4, 0x90CB, 0x90CC,
+    0x90D8, 0x90D9,
     # Hints, rasterizer, depth, stencil, blending, pixel storage and read format.
     0x8192, 0x8B8B, 0x0B74, 0x0B45, 0x0B46, 0x0B21, 0x8038, 0x2A00,
     0x80AA, 0x0B73, 0x84FD, 0x0B91, 0x0B92, 0x0B93, 0x0B94, 0x0B95,
@@ -2387,6 +2392,13 @@ class Player:
             name = C.create_string_buffer(s.blob(limit=4096))
             c.fn("glBindAttribLocation", "uup")(program, index, name)
             s.take(8)
+        elif op == 0xD2:  # glProgramParameteri
+            program = object_id()
+            pname, value, errors = s.get("IiQ")
+            # PROGRAM_BINARY_RETRIEVABLE_HINT and PROGRAM_SEPARABLE affect linking.
+            require(pname in (0x8257, 0x8258) and value in (0, 1) and not errors,
+                    "invalid program parameter")
+            c.fn("glProgramParameteri", "uui")(program, pname, value)
         elif op in (0xBB, 0xD1):
             self.program_binary(op)
         elif op == 89:

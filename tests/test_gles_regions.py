@@ -12,6 +12,9 @@ class ShaderEnvironmentTests(unittest.TestCase):
             env = cross_environment(prefix + "shaders.builtin_functions.common.abs.float_lowp_" + stage)
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
             self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+        for case in ("state_query.max_patch_vertices", "winding.triangles_ccw"):
+            env = cross_environment(prefix + "tessellation." + case)
+            self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
         compute = cross_environment(prefix + "compute.basic.empty")
         self.assertEqual(compute["MESA_GLES_VERSION_OVERRIDE"], "3.1")
         self.assertIn("MESA_EXTENSION_OVERRIDE", compute)

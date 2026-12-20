@@ -1422,6 +1422,8 @@ GL_EVENT(glAttachShader, (GLuint program, GLuint shader), (program, shader),
          recordGL(1, program, shader))
 GL_EVENT(glDetachShader, (GLuint program, GLuint shader), (program, shader),
          recordGL(37, program, shader))
+GL_EVENT(glProgramParameteri, (GLuint program, GLenum pname, GLint value), (program, pname, value),
+         recordGL(0xd2, program, pname, value))
 GL_EVENT(glUseProgram, (GLuint id), (id), if (id || compute || graphics) recordGL(130, id))
 GL_EVENT(glDeleteShader, (GLuint id), (id), recordGL(32, id))
 GL_EVENT(glDeleteProgram, (GLuint id), (id), recordGL(30, id))
@@ -1878,6 +1880,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glCreateShader);
     HOOK(glShaderSource);
     HOOK(glCompileShader);
+    HOOK(glProgramParameteri);
     HOOK(glLinkProgram);
     HOOK(glBufferData);
     HOOK(glGetBufferParameteriv);

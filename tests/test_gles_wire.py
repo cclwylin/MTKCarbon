@@ -558,6 +558,45 @@ class GLESWireTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "limit mismatch"):
                     player.gl(0xB8)
 
+    def test_tessellation_limits_require_one_live_integer64_value(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        def query(pname, data):
+            self.assertEqual(len(data), 1)
+            data[0] = 32
+        call = Mock(side_effect=query)
+        player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=call), check=Mock())
+        for pname in (0x8E7D, 0x8E7E, 0x8E72, 0x8221, 0x8E1F, 0x90D8):
+            player.s = stream(struct.pack("<IQQQq", pname, 1, 0, 1, 32))
+            player.gl(0xB8)
+            player.s = stream(struct.pack("<IQQQq", pname, 1, 0, 1, 32 + (1 << 32)))
+            with self.assertRaisesRegex(ValueError, "limit mismatch"):
+                player.gl(0xB8)
+            call.reset_mock()
+            player.s = stream(struct.pack("<IQQQqq", pname, 1, 0, 2, 32, 0))
+            with self.assertRaises(ValueError):
+                player.gl(0xB8)
+            call.assert_not_called()
+
+    def test_program_parameters_translate_ids_before_linking(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        parameter = Mock()
+        player.ctx = SimpleNamespace(context=1, objects={4: 91}, fn=Mock(return_value=parameter), check=Mock())
+        for pname, value in ((0x8258, 1), (0x8257, 0)):
+            player.s = stream(words(4, pname, value, 0, 0, 0x02000059))
+            player.gl(0xD2)
+            player.ctx.fn.assert_called_with("glProgramParameteri", "uui")
+            parameter.assert_called_with(91, pname, value)
+            self.assertEqual(player.s.get(), 0x02000059)
+        parameter.reset_mock()
+        for fields in ((5, 0x8258, 1, 0, 0), (4, 0x8258, 2, 0, 0),
+                       (4, 0x8258, 1, 1, 0), (4, 0xFFFF, 0, 0, 0)):
+            player.s = stream(words(*fields))
+            with self.assertRaises(ValueError):
+                player.gl(0xD2)
+        parameter.assert_not_called()
+
     def test_integer64_state_checks_every_component_and_object_mapping(self):
         player = Player.__new__(Player)
         player.current = 1
