@@ -1,6 +1,24 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 維持暫停。** 四個工作都已存檔退出，原檢查點保留。本輪只重測 Sascha 90 例，追查前次檔案大小相差超過 1% 的 30 例。
+**dEQP 雙向回歸已恢復。** 2026-12-20T21:53:44Z 的[檢查點](reports/deqp-resumed.json)顯示 Vulkan 與 GLES 的原生、交叉四個工作均在執行。已查 9,991 例，其中 **6,127 例雙向相同**，較暫停前增加 3,552 例。全量尚未完成。
+
+## 全量進度
+
+| API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | Pass 待驗 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 181,688 / 3,163,559 | 31,594 | 23 | 9,145 | 5,549 | 4 | 3,592 | 22,449 |
+| GLES | 12,217 / 100,708 | 10,611 | 123 | 846 | 578 | 0 | 268 | 9,765 |
+| 合計 | 193,905 / 3,264,267 | 42,205 | 146 | 9,991 | 6,127 | 4 | 3,860 | 32,214 |
+
+本次從 2026-12-20T20:44:53Z 的暫停點繼續。原生已處理 99,030 例，交叉已查 5,945 例，雙向相同 2,575 例。當時 Vulkan 已查 5,492 例、雙向相同 2,201 例，GLES 已查 453 例、雙向相同 374 例。這些既有結果已包含在上表。恢復後採用 `3912b1a` 的錄放程式，保留新舊建置各自的結果。dEQP 沿用驅動回報的對齊值，沒有開啟 Sascha 選項 `--align-buffers`。歷史工作區的 30,966 例及先前 GLES 獨立重測的 76 例均未加計。
+
+Vulkan 的 `api.command_buffers.bad_inheritance_info_*` 有四例原廠錄製失敗。已核對 `invalid_type`、`random`、`random_cont`、`random_data` 各自的原生 Pass、非空讀回及反向錄放 SHA-256。`invalid_type` 單例重測仍相同。四例均保留為 `cross_error`，只算 MTK 錄 → 原廠播成功。該批另有 `valid_nonsense_type` 雙向成功。本次快照未見其他交叉錯誤或內容差異。原始批次、重測和暫停記號保存在工作區。
+
+[進度檢查修正 `9168205`](https://github.com/cclwylin/MTKCarbon/commit/9168205ba9ce50e68b5fe594c965c642a9f80e61) 新增 `--current-run`，依本輪 Vulkan API 已發布批次核對摘要、測項名稱、索引與讀回雜湊。歷史 3,025 筆修復清單仍可用原指令完整稽核。`make test` 已通過 170 項 Python 測試及 C++ 查詢測試。
+
+Vulkan compute 的 2,252 例原生 Pass 均已檢查，2,201 例雙向相同、51 例無讀回。GLES 3.1 的 `functional.compute` 已查完 195 例，其中 194 例雙向相同，`basic.empty` 沒有可比對的讀回。[這些案例](reports/deqp-compute-cross.json.gz)已列入上表。這兩組 compute 結果取得於 Sascha 錄製修正合併前。
+
+原生 Pass 才進入交叉錄放。兩方向各自建立 `.pvrcbn`，將實際讀回和原生結果逐位元比對。影像包含 alpha 和浮點原始位元，另核對讀回數量、長度、順序與適用的矩形範圍。無參考值、單向相同、未完成及驅動計時測項都不算雙向成功。原生 Fail 與錄放錯誤分開處理。
 
 ## Sascha 90 錄檔大小
 
@@ -51,20 +69,6 @@
 
 `api.buffer_memory_requirements` 的四組稀疏旗標也各有一例重現 SIGBUS。[`5a70fcc`](https://github.com/cclwylin/MTKCarbon/commit/5a70fcc1203252e8f6e4e10922352936e1cac30f) 套用同一種原生分批方式。[160 例重測](reports/vk-sparse-requirements.json.gz)中有 128 例 Pass、32 例 NotSupported。
 
-## 全量進度
-
-以下是 **2026-12-20T20:44:53Z** 的快照。這台機器重新建立清單與批次，原有交接快照的 30,966 例雙向成功及本次獨立重測的 76 例均不累加。GLES 前 64 筆交叉紀錄來自修正前的建置，每筆保有建置識別碼。
-
-| API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 無可比讀回 | Pass 待驗 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 92,088 / 3,163,559 | 11,285 | 7 | 5,492 | 2,201 | 3,291 | 5,793 |
-| GLES | 6,942 / 100,708 | 5,868 | 108 | 453 | 374 | 79 | 5,415 |
-| 合計 | 99,030 / 3,264,267 | 17,153 | 115 | 5,945 | 2,575 | 3,370 | 11,208 |
-
-Vulkan compute 的 2,252 例原生 Pass 均已檢查，2,201 例雙向相同、51 例無讀回。GLES 3.1 的 `functional.compute` 已查完 195 例，其中 194 例雙向相同，`basic.empty` 沒有可比對的讀回。[這些案例](reports/deqp-compute-cross.json.gz)已列入上表。以上 dEQP 進度取得於新版錄製器合併前。
-
-原生 Pass 才進入交叉錄放。兩方向各自建立 `.pvrcbn`，將實際讀回和原生結果逐位元比對。影像包含 alpha 和浮點原始位元，另核對讀回數量、長度、順序與適用的矩形範圍。無參考值、單向相同、未完成及驅動計時測項都不算雙向成功。原生 Fail 與錄放錯誤分開處理。
-
 ## 如何續跑
 
 本輪使用 Debian 13 x86-64、Python 3.12、Vulkan headers 與 registry 1.4.309、Mesa 25.0.7 lavapipe / llvmpipe、PVRCarbon 0.17（26.2@4801535a0756）。使用單一 Vulkan ICD，`LP_NUM_THREADS=1`、`OMP_NUM_THREADS=1`。
@@ -80,9 +84,11 @@ python3 tests/progress.py --scratch "$WORK"
 if test -f "$MTK_DEQP_PAUSE"; then cat "$MTK_DEQP_PAUSE"; fi
 ```
 
-`$WORK` 為 `/workspace/deqp-run`。四個目錄是 `fullvk`、`fullvk-cross`、`fullgles`、`fullgles-cross`。目前暫停記號的 `case` 是 `user-request`。收到續跑指示後，先核對四份摘要及暫停記號，確認無待修項目，將這份記號另名歸檔，再執行 `bash "$WORK/continue.sh"` 續跑。若有新差異，先保存原始批次，依[重測流程](docs/TESTING.md#修復後再進入下一輪)單獨重現、修正並核對原始參考資料，再將暫停記號歸檔。GLES 的獨立重測保留於 `indexed-before` 與 `indexed-fixed`。
+本機 `$WORK` 是 `/workspace/deqp-run`。四個目錄為 `fullvk`、`fullvk-cross`、`fullgles`、`fullgles-cross`。本次已把 `user-request` 暫停記號及當時四份摘要歸檔到 `$WORK/pauses/20261220T214738Z/`。四份日誌為 `native-vk.log`、`cross-vk.log`、`native-gles.log`、`cross-gles.log`。可用 `ps -p $(cat "$WORK/pids") -o pid,etime,stat,args` 核對現有程序。工作仍在執行時不要重複啟動。
 
-新機請依[建置說明](README.md#建置與使用)和[全量流程](docs/TESTING.md#全量-deqp-執行)建立新目錄，四個工作共用 `export MTK_DEQP_PAUSE="$WORK/repair-request.json"`。舊版 `repair_status.py` 和 `regression_phase.py` 會核對特定的 3,025 筆 Vulkan API 歷史案例。新目錄尚未涵蓋這些案例時會回報 `incomplete checkpoint set`，不可拿歷史資料補入新進度。
+若出現新暫停記號，先保留原始批次並依[修復重測流程](docs/TESTING.md#修復後再進入下一輪)單獨重現、修正及核對原始讀回。四個工作都退出後，執行 `python3 tests/regression_phase.py "$WORK" --current-run`。確認結果為 `deqp`、問題已核對且四個工作鎖均已釋放，再將該次記號另名歸檔，以 `bash "$WORK/continue.sh"` 從現有批次恢復。若回報 `repair`，先排查未解決的差異與技術錯誤。
+
+新機請依[建置說明](README.md#建置與使用)和[全量流程](docs/TESTING.md#全量-deqp-執行)建立新目錄。四個工作共用 `export MTK_DEQP_PAUSE="$WORK/repair-request.json"`。整批檢查點只保存在工作區，GitHub 的統計快照無法取代它們。
 
 ## 原始碼導覽
 
