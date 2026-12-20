@@ -46,6 +46,36 @@ class BatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mixed native trace modes"):
             vk_all.probe(self.args, sparse + normal, {})
 
+    def test_opaque_fd_import_trace_exceptions_keep_export_controls(self):
+        prefix = "dEQP-VK.api.external.memory.opaque_fd."
+        for allocation in ("dedicated", "suballocated"):
+            for kind in ("buffer", "image", "host_visible", "device_only"):
+                base = prefix + allocation + "." + kind + "."
+                if kind in ("buffer", "image"):
+                    operations = ("bind_export_import_bind", "export_bind_import_bind", "export_import_bind_bind")
+                else:
+                    operations = ("dup", "dup2", "dup3", "import_twice", "import_multiple_times", "send_over_socket")
+                imports = list(enumerate(base + op for op in operations))
+                for control in ("maintenance5", "export_multiple_times", "dup22"):
+                    batch = imports + [(99, base + control)]
+                    self.assertEqual(vk_all.batch_length(batch), len(imports))
+                    self.assertEqual(vk_all.batch_length(batch, cross=True), len(batch))
+                for _, name in imports:
+                    self.assertTrue(vk_all.needs_qpa_bounds(name))
+                    self.assertFalse(vk_all.needs_qpa_bounds(name.replace("opaque_fd", "dma_buf")))
+
+    def test_long_descriptor_pool_resets_leave_short_controls_traced(self):
+        prefix = "dEQP-VK.api.descriptor_pool."
+        cases = list(enumerate(prefix + suffix for suffix in (
+            "out_of_pool_memory", "repeated_free_reset_long", "repeated_free_reset_short",
+            "repeated_reset_long", "repeated_reset_short", "zero_pool_size_count",
+        )))
+        self.assertEqual([vk_all.needs_qpa_bounds(name) for _, name in cases],
+                         [False, True, False, True, False, False])
+        self.assertEqual([vk_all.batch_length(cases[i:]) for i in range(5)], [1, 1, 1, 1, 2])
+        self.assertEqual(vk_all.batch_length(cases, cross=True), len(cases))
+        self.assertFalse(vk_all.needs_qpa_bounds(prefix + "repeated_reset_long_other"))
+
     def test_max_size_sparse_uses_qpa_bounds_only_for_exact_native_case(self):
         prefix = "dEQP-VK.api.buffer.basic."
         cases = list(enumerate(prefix + suffix for suffix in (

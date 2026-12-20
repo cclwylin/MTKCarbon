@@ -58,11 +58,28 @@ SPARSE_TRACE_EXCEPTIONS = (
 )
 
 
+# Only the 36 opaque-fd import cases crash Mesa 25.0.7 under Gallium
+# tracing. Keep tracing maintenance5 and the export-only controls.
+OPAQUE_FD_IMPORT = re.compile(
+    r"dEQP-VK\.api\.external\.memory\.opaque_fd\.(?:dedicated|suballocated)\."
+    r"(?:(?:buffer|image)\.(?:bind_export_import_bind|export_bind_import_bind|export_import_bind_bind)"
+    r"|(?:device_only|host_visible)\.(?:dup[23]?|import_multiple_times|import_twice|send_over_socket))"
+)
+
+
 def needs_qpa_bounds(name):
+    # These allocation-only loops issue no draws. Tracing 4096 x 2048
+    # descriptor sets per case can exhaust the entire 300 s batch budget.
+    if name in (
+        "dEQP-VK.api.descriptor_pool.repeated_free_reset_long",
+        "dEQP-VK.api.descriptor_pool.repeated_reset_long",
+    ):
+        return True
     # Mesa 25.0.7 also crashes when tracing these sparse buffer allocation
     # tests. The adjacent non-sparse create.zero controls still use tracing.
     return (
-        name == "dEQP-VK.api.buffer.basic.max_size_sparse"
+        OPAQUE_FD_IMPORT.fullmatch(name) is not None
+        or name == "dEQP-VK.api.buffer.basic.max_size_sparse"
         or name.startswith(SPARSE_TRACE_EXCEPTIONS)
         or (
             name.startswith("dEQP-VK.api.buffer.suballocation.")

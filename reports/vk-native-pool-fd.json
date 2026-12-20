@@ -1,0 +1,496 @@
+{
+  "descriptor-pool": {
+    "batch": "00206808",
+    "seconds": 300.013,
+    "cause": "timeout",
+    "unchanged_prefix": 183,
+    "retry": {
+      "index": 207001,
+      "previous": [
+        207001,
+        "dEQP-VK.api.descriptor_pool.repeated_reset_long",
+        "Interrupted",
+        "timeout"
+      ],
+      "cause": "",
+      "seconds": 33.35,
+      "qpa_upper_ns": [
+        33352101083
+      ]
+    },
+    "result": [
+      207001,
+      "dEQP-VK.api.descriptor_pool.repeated_reset_long",
+      "Pass",
+      ""
+    ],
+    "traced_first_long_us": 280343718,
+    "native_controls": [
+      {
+        "name": "dEQP-VK.api.descriptor_pool.repeated_free_reset_long",
+        "status": "Pass",
+        "seconds": 45.799,
+        "qpa_upper_ns": 45798229795
+      },
+      {
+        "name": "dEQP-VK.api.descriptor_pool.repeated_free_reset_short",
+        "status": "Pass",
+        "seconds": 0.109,
+        "qpa_upper_ns": 101157030
+      },
+      {
+        "name": "dEQP-VK.api.descriptor_pool.repeated_reset_long",
+        "status": "Pass",
+        "seconds": 39.943,
+        "qpa_upper_ns": 39943276103
+      },
+      {
+        "name": "dEQP-VK.api.descriptor_pool.repeated_reset_short",
+        "status": "Pass",
+        "seconds": 0.222,
+        "qpa_upper_ns": 205577700
+      }
+    ],
+    "observer": [
+      {
+        "case": "dEQP-VK.api.descriptor_pool.repeated_free_reset_long",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      },
+      {
+        "case": "dEQP-VK.api.descriptor_pool.repeated_free_reset_short",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      },
+      {
+        "case": "dEQP-VK.api.descriptor_pool.repeated_reset_long",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      },
+      {
+        "case": "dEQP-VK.api.descriptor_pool.repeated_reset_short",
+        "status": "no_readback",
+        "observer": "observer",
+        "native": "Pass"
+      }
+    ]
+  },
+  "opaque-fd": {
+    "batch": "00208272",
+    "seconds": 0.085,
+    "cause": "exit -11",
+    "unchanged_prefix": 253,
+    "retry": {
+      "index": 208913,
+      "previous": [
+        208913,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.buffer.bind_export_import_bind",
+        "Interrupted",
+        "exit -11"
+      ],
+      "cause": "",
+      "seconds": 0.205,
+      "qpa_upper_ns": [
+        204968273
+      ]
+    },
+    "result": [
+      208913,
+      "dEQP-VK.api.external.memory.opaque_fd.dedicated.buffer.bind_export_import_bind",
+      "Pass",
+      ""
+    ],
+    "columns": [
+      "index",
+      "case",
+      "traced_status",
+      "traced_cause",
+      "untraced_status",
+      "untraced_qpa_upper_ns",
+      "production_status"
+    ],
+    "native_controls": [
+      [
+        208913,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.buffer.bind_export_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66471885,
+        "Pass"
+      ],
+      [
+        208914,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.buffer.export_bind_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        101075902,
+        "Pass"
+      ],
+      [
+        208915,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.buffer.export_import_bind_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        100974364,
+        "Pass"
+      ],
+      [
+        208917,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.buffer.maintenance5",
+        "Pass",
+        "",
+        "Pass",
+        51106862,
+        "Pass"
+      ],
+      [
+        208918,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.dup",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        101009277,
+        "Pass"
+      ],
+      [
+        208919,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.dup2",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        82905687,
+        "Pass"
+      ],
+      [
+        208920,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.dup3",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        82381556,
+        "Pass"
+      ],
+      [
+        208921,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.export_multiple_times",
+        "Pass",
+        "",
+        "Pass",
+        84465470,
+        "Pass"
+      ],
+      [
+        208922,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.import_multiple_times",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        82193112,
+        "Pass"
+      ],
+      [
+        208923,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.import_twice",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        152652098,
+        "Pass"
+      ],
+      [
+        208924,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.device_only.send_over_socket",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        101027384,
+        "Pass"
+      ],
+      [
+        208925,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        84360712,
+        "Pass"
+      ],
+      [
+        208926,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup2",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50823239,
+        "Pass"
+      ],
+      [
+        208927,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup3",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        57973585,
+        "Pass"
+      ],
+      [
+        208928,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.export_multiple_times",
+        "Pass",
+        "",
+        "Pass",
+        50676157,
+        "Pass"
+      ],
+      [
+        208929,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.import_multiple_times",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        100834674,
+        "Pass"
+      ],
+      [
+        208930,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.import_twice",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66080565,
+        "Pass"
+      ],
+      [
+        208931,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.send_over_socket",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50749598,
+        "Pass"
+      ],
+      [
+        208932,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.image.bind_export_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50634924,
+        "Pass"
+      ],
+      [
+        208933,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.image.export_bind_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50631660,
+        "Pass"
+      ],
+      [
+        208934,
+        "dEQP-VK.api.external.memory.opaque_fd.dedicated.image.export_import_bind_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        82356744,
+        "Pass"
+      ],
+      [
+        208936,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.buffer.bind_export_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50663789,
+        "Pass"
+      ],
+      [
+        208937,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.buffer.export_bind_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        58297324,
+        "Pass"
+      ],
+      [
+        208938,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.buffer.export_import_bind_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50608210,
+        "Pass"
+      ],
+      [
+        208940,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.buffer.maintenance5",
+        "Pass",
+        "",
+        "Pass",
+        50853625,
+        "Pass"
+      ],
+      [
+        208941,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.dup",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50636628,
+        "Pass"
+      ],
+      [
+        208942,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.dup2",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        86527981,
+        "Pass"
+      ],
+      [
+        208943,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.dup3",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66270602,
+        "Pass"
+      ],
+      [
+        208944,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.export_multiple_times",
+        "Pass",
+        "",
+        "Pass",
+        66343793,
+        "Pass"
+      ],
+      [
+        208945,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.import_multiple_times",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        100983057,
+        "Pass"
+      ],
+      [
+        208946,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.import_twice",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50779704,
+        "Pass"
+      ],
+      [
+        208947,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.device_only.send_over_socket",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        58101233,
+        "Pass"
+      ],
+      [
+        208948,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.dup",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        100990168,
+        "Pass"
+      ],
+      [
+        208949,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.dup2",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66371695,
+        "Pass"
+      ],
+      [
+        208950,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.dup3",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66174137,
+        "Pass"
+      ],
+      [
+        208951,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.export_multiple_times",
+        "Pass",
+        "",
+        "Pass",
+        82377851,
+        "Pass"
+      ],
+      [
+        208952,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.import_multiple_times",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        101048696,
+        "Pass"
+      ],
+      [
+        208953,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.import_twice",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66184763,
+        "Pass"
+      ],
+      [
+        208954,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.host_visible.send_over_socket",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66049639,
+        "Pass"
+      ],
+      [
+        208955,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.image.bind_export_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50638711,
+        "Pass"
+      ],
+      [
+        208956,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.image.export_bind_import_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        66192154,
+        "Pass"
+      ],
+      [
+        208957,
+        "dEQP-VK.api.external.memory.opaque_fd.suballocated.image.export_import_bind_bind",
+        "Interrupted",
+        "exit -11",
+        "Pass",
+        50647229,
+        "Pass"
+      ]
+    ]
+  }
+}
