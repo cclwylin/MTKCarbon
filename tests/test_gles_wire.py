@@ -19,6 +19,27 @@ def stream(payload, external=None):
 
 
 class GLESWireTests(unittest.TestCase):
+    def test_direct_compute_dispatch_limits_and_next_barrier(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        dispatch = Mock()
+        player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=dispatch), check=Mock())
+        for grid in ((512, 512, 1), (65535, 1, 1), (256, 256, 4)):
+            player.s = stream(words(*grid, 0, 0, 0x0200010F))
+            player.gl(0xFC)
+            dispatch.assert_called_once_with(*grid)
+            self.assertTrue(player.dispatched)
+            self.assertEqual(player.s.get(), 0x0200010F)
+            dispatch.reset_mock()
+        for grid, error in (((513, 512, 1), 0), ((1, 65536, 1), 0),
+                            ((1, 1, 0), 0), ((512, 512, 1), 1)):
+            player.dispatched = False
+            player.s = stream(words(*grid, error, 0))
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                player.gl(0xFC)
+            dispatch.assert_not_called()
+            self.assertFalse(player.dispatched)
+
     def test_indexed_draw_buffer_state_and_blend_barriers(self):
         player = Player.__new__(Player)
         player.current = 1

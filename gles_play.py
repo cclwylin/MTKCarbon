@@ -2312,10 +2312,13 @@ class Player:
             s.take(8)
         elif op == 0xFC:
             x, y, z = s.get("III")
-            require(0 < x * y * z <= 65536, "dispatch dimensions")
+            # CTS inter-call synchronization dispatches 512 x 512 single-invocation
+            # groups. Bound the grid separately from the per-axis GLES minimum.
+            require(max(x, y, z) <= 65535 and 0 < x * y * z <= 512 * 512,
+                    "dispatch dimensions")
+            require(not s.get("Q"), "recorded compute dispatch error")
             self.dispatched = True
             c.fn("glDispatchCompute", "uuu")(x, y, z)
-            s.take(8)
         elif op in (65, 70):
             s.take(8)
             out = s.get("Q")
