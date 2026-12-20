@@ -175,6 +175,12 @@ GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整
 
 以原生讀回為準，比對 MTK 錄製時的輸出、原廠錄至 MTK 播、MTK 錄至原廠播及 MTK 自播。陣列每例應有 7 筆 RGBA32UI 讀回，每筆 8,528 bytes。其餘測項各有 1 筆。使用 `MTKCarbon play` 單獨驗證時，`--frames` 取該例讀回筆數。[14 例逐案核對](../reports/gles31-stencil-texturing.json.gz)涵蓋 32 筆讀回，每個方向共 2,282,368 bytes。獨立測試不累加到全量統計。
 
+#### GLES 3.1 布林與整數狀態查詢
+
+使用 `zcat "$WORK/fullgles/pass.txt.gz" | grep -E '^dEQP-GLES31\.functional\.state_query\.(boolean|integer)\..*_getinteger64$'` 選取本次測試名單。每例以原廠錄製兩次，分別回放修正前後的檔案，核對每次 `glGetInteger64v` 的結果和下一個封包位置。僅依 GL 狀態的規格決定輸出長度。物件綁定需先按類別轉換為播放端編號。特別注意 `GL_TEXTURE_BINDING_BUFFER` 回傳紋理編號，`GL_TEXTURE_BUFFER_BINDING` 回傳緩衝區編號。
+
+[獨立對照](../reports/gles31-state64.json.gz)有 111 例，每輪 140 次查詢。修正前有 66 例遇到不支援的狀態。修正後兩輪均能播完所有指令。這些測項沒有可比的影像或緩衝區，MTK 錄製端也沒有完整影格，均列為 `NoReference`。
+
 #### GLES 讀回比對
 
 針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。

@@ -691,6 +691,60 @@ class GLESWireTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             run(0x8D69, (0,))
 
+    def test_integer64_sample_state_and_resource_bindings(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        states = {0x8E51: 1, 0x92E0: 0, 0x8E5E: -8, 0x90DE: 1 << 35,
+                  0x8C2A: 43, 0x8C2C: 81, 0x90D3: 43, 0x9105: 81}
+
+        def query(pname, out):
+            self.assertEqual(len(out), 1)
+            out[0] = states[pname]
+
+        player.ctx = SimpleNamespace(context=1, textures={7: 81}, buffers={7: 43},
+                                     fn=Mock(return_value=query), check=Mock())
+        for pname, value in states.items():
+            recorded = 7 if value in (43, 81) else value
+            player.s = stream(struct.pack("<IQQQq", pname, 1, 0, 1, recorded))
+            player.gl(0xB8)
+        for pname, wrong in ((0x8E51, 0), (0x90DE, 0), (0x8C2C, 43)):
+            player.s = stream(struct.pack("<IQQQq", pname, 1, 0, 1, wrong))
+            with self.assertRaisesRegex(ValueError, "mismatch|unknown 64-bit binding"):
+                player.gl(0xB8)
+
+    def test_program_pipeline_binding_query_tracks_reused_names(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        names = iter((81, 95))
+        bind = Mock()
+        deleted = []
+        functions = {
+            "glGenProgramPipelines": lambda n, out: out.__setitem__(0, next(names)),
+            "glBindProgramPipeline": bind,
+            "glGetInteger64v": lambda pname, out: out.__setitem__(0, bind.call_args.args[0]),
+            "glDeleteProgramPipelines": lambda n, ids: deleted.extend(ids),
+        }
+        player.ctx = SimpleNamespace(context=1, pipelines={}, check=Mock(),
+                                     fn=lambda name, fmt: functions[name])
+        for live in (81, 95):
+            player.s = stream(words(1, 1, 0, 0, 0, 1, 0, 7))
+            player.gl(0x101)
+            player.s = stream(words(7, 0, 0))
+            player.gl(0xF8)
+            bind.assert_called_with(live)
+            player.s = stream(struct.pack("<IQQQq", 0x825A, 1, 0, 1, 7))
+            player.gl(0xB8)
+            player.s = stream(words(1, 1, 0, 1, 0, 7, 0, 0))
+            player.gl(0xFB)
+            self.assertFalse(player.ctx.pipelines)
+            player.s = stream(words(7, 0, 0))
+            with self.assertRaisesRegex(ValueError, "unknown ProgramPipeline"):
+                player.gl(0xF8)
+        self.assertEqual(deleted, [81, 95])
+        player.s = stream(words(0, 0, 0))
+        player.gl(0xF8)
+        bind.assert_called_with(0)
+
     def test_shader_list_after_delete_before_detach(self):
         player = Player.__new__(Player)
 

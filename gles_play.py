@@ -208,6 +208,7 @@ class Context:
         self.objects = {}
         self.vaos = {}
         self.samplers = {}
+        self.pipelines = {}
         self.queries = {}
         self.syncs = {}
         self.feedback_objects = {}
@@ -417,6 +418,19 @@ STATE64_SCALARS = frozenset({
     # Geometry shader limits, framebuffer layers and provoking vertex state.
     0x9123, 0x9124, 0x90CD, 0x8C29, 0x8DE0, 0x8DE1, 0x8DDF, 0x92D5,
     0x92CF, 0x8E5A, 0x8A2C, 0x90D7, 0x825E, 0x9317, 0x8A32,
+    # Sample mask and shading, texture samples, vertex attributes and framebuffers.
+    0x8E51, 0x8C36, 0x910E, 0x910F, 0x9110, 0x8E59, 0x82D9, 0x82DA,
+    0x82E5, 0x9315, 0x9316, 0x9318,
+    # Vertex and fragment atomic counters, image units and storage blocks.
+    0x92CC, 0x92D2, 0x90CA, 0x90D6, 0x92D0, 0x92D6, 0x90CE, 0x90DA,
+    # Compute limits (work group counts and sizes require indexed queries).
+    0x90EB, 0x91BB, 0x91BC, 0x8262, 0x8263, 0x8264, 0x8265, 0x91BD,
+    0x90DB, 0x8266,
+    # Combined resources, buffer sizes, alignment and interpolation limits.
+    0x826E, 0x92DC, 0x92D8, 0x92D1, 0x92D7, 0x8F38, 0x90CF, 0x90DD,
+    0x90DE, 0x90DC, 0x8F39, 0x90DF, 0x8E5E, 0x8E5F, 0x8E5D, 0x8C2B, 0x919F,
+    # Debug output enable flags, message lengths, counts and group stack.
+    0x92E0, 0x8242, 0x9145, 0x8243, 0x826D, 0x9143, 0x9144, 0x826C, 0x82E8,
     # Hints, rasterizer, depth, stencil, blending, pixel storage and read format.
     0x8192, 0x8B8B, 0x0B74, 0x0B45, 0x0B46, 0x0B21, 0x8038, 0x2A00,
     0x80AA, 0x0B73, 0x84FD, 0x0B91, 0x0B92, 0x0B93, 0x0B94, 0x0B95,
@@ -437,6 +451,9 @@ STATE64_BINDINGS = {
     0x8E25: "feedback_objects", 0x8B8D: "objects", 0x85B5: "vaos", 0x8CA7: "rbos",
     0x8919: "samplers", 0x8069: "textures", 0x806A: "textures", 0x8C1D: "textures",
     0x8514: "textures", 0x8CA6: "fbos", 0x8CAA: "fbos",
+    0x9104: "textures", 0x9105: "textures", 0x900A: "textures", 0x8C2C: "textures",
+    0x8F43: "buffers", 0x92C1: "buffers", 0x90D3: "buffers", 0x90EF: "buffers",
+    0x8C2A: "buffers", 0x825A: "pipelines",
 }
 
 
@@ -938,10 +955,6 @@ class Player:
             args[1] = c.textures.get(args[1], 0)
             c.fn("glBindImageTexture", "uuibiuu")(*args)
             s.take(8)
-        elif op == 0xF8:
-            s.tag(0)
-            c.fn("glBindProgramPipeline", "u")(0)
-            s.take(8)
         elif op in (
             51,
             31,
@@ -964,6 +977,8 @@ class Player:
             0xAE,
             0xA2,
             0xAF,
+            0xFB,
+            0x101,
             0xFC,
             0xFD,
             0x91,
@@ -974,7 +989,7 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
-        elif op in (0x8E, 0x92, 0x93, 0x327):
+        elif op in (0x8E, 0x92, 0x93, 0xF8, 0x327):
             self.bind_generated_object(op)
         elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0xBE, 0xBF):
             self.state_scalar(op)
@@ -1356,11 +1371,12 @@ class Player:
             0x8E: ("Query", "queries", [0x8C2F]),
             0x92: ("Sampler", "samplers", [0]),
             0x93: ("TransformFeedback", "feedback_objects", [0x8E22]),
+            0xF8: ("ProgramPipeline", "pipelines", []),
             0x327: ("VertexArray", "vaos", []),
         }[op]
         objects = getattr(c, namespace)
         fn = "glBeginQuery" if op == 0x8E else "glBind" + kind
-        args = [] if op == 0x327 else [s.get()]
+        args = [] if op in (0xF8, 0x327) else [s.get()]
         fmt = "u" * (len(args) + 1)
         key, errors = s.get("IQ")
         if errors:
@@ -1958,7 +1974,8 @@ class Player:
 
     def buffers(self, op):
         s, c = self.s, self.ctx
-        if op in (49, 28, 50, 29, 52, 33, 51, 31, 0x9F, 0xA0, 0xAD, 0xAE, 0xA2, 0xAF):
+        if op in (49, 28, 50, 29, 52, 33, 51, 31, 0x9F, 0xA0, 0xAD, 0xAE, 0xA2, 0xAF,
+                  0xFB, 0x101):
             if op in (49, 28):
                 objects, kind = c.buffers, "Buffers"
             elif op in (0x9F, 0xAD):
@@ -1967,21 +1984,26 @@ class Player:
                 objects, kind = c.feedback_objects, "TransformFeedbacks"
             elif op in (0xA0, 0xAE):
                 objects, kind = c.samplers, "Samplers"
+            elif op in (0xFB, 0x101):
+                objects, kind = c.pipelines, "ProgramPipelines"
             elif op in (50, 29):
                 objects, kind = c.fbos, "Framebuffers"
             elif op in (51, 31):
                 objects, kind = c.rbos, "Renderbuffers"
             else:
                 objects, kind = c.textures, "Textures"
-            generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF)
+            generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
             require(p and 0 < n <= 64, "buffer count")
             if generate:
-                s.take(8)
+                require(not s.get("Q"), f"recorded glGen{kind} error")
             names = s.blob(4, 256)
             require(len(names) == 4 * n, "buffer names")
             ids = struct.unpack("<" + "I" * n, names)
             if generate:
+                if op == 0x101:
+                    require(len(set(ids)) == n and all(i and i not in objects for i in ids),
+                            "invalid generated pipeline names")
                 values = (U * n)()
                 c.fn("glGen" + kind, "ip")(n, values)
                 objects.update(zip(ids, values, strict=True))
@@ -2024,6 +2046,7 @@ class Player:
                     if slot[0] not in values or not slot[0]
                 }
             else:
+                require(not s.get("Q"), f"recorded glDelete{kind} error")
                 values = (U * n)(*(objects.pop(i, 0) for i in ids))
                 c.fn("glDelete" + kind, "ip")(n, values)
                 if kind == "Queries":
@@ -2042,7 +2065,6 @@ class Player:
                         c.buffer_data.pop(key, None)
                         c.buffer_sizes.pop(key, None)
                         c.index_bounds.pop(key, None)
-                s.take(8)
         elif op in (3, 0x90):
             target = s.get()
             slot = s.get() if op == 0x90 else None
