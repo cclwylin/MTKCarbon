@@ -1,0 +1,107 @@
+{
+  "revision": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "driver": "Mesa lavapipe 25.0.7",
+  "name": "dEQP-VK.api.buffer.basic.max_size_sparse",
+  "original": {
+    "cause": "exit -11",
+    "seconds": 36.65,
+    "submitted": 256,
+    "row": [
+      83,
+      "dEQP-VK.api.buffer.basic.max_size_sparse",
+      "Interrupted",
+      "exit -11"
+    ]
+  },
+  "retries": [
+    {
+      "index": 83,
+      "previous": [
+        83,
+        "dEQP-VK.api.buffer.basic.max_size_sparse",
+        "Interrupted",
+        "exit -11"
+      ],
+      "cause": "exit -11",
+      "seconds": 33.635
+    },
+    {
+      "index": 83,
+      "previous": [
+        83,
+        "dEQP-VK.api.buffer.basic.max_size_sparse",
+        "Interrupted",
+        "exit -11"
+      ],
+      "cause": "",
+      "seconds": 0.109,
+      "qpa_upper_ns": [
+        101228737
+      ]
+    }
+  ],
+  "corrected": [
+    83,
+    "dEQP-VK.api.buffer.basic.max_size_sparse",
+    "Pass",
+    ""
+  ],
+  "controls": [
+    {
+      "seconds": 0.133,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          83,
+          "dEQP-VK.api.buffer.basic.max_size_sparse",
+          "Pass",
+          ""
+        ]
+      ],
+      "qpa_upper_ns": [
+        133062110
+      ]
+    },
+    {
+      "seconds": 0.101,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          83,
+          "dEQP-VK.api.buffer.basic.max_size_sparse",
+          "Pass",
+          ""
+        ]
+      ],
+      "qpa_upper_ns": [
+        101263846
+      ]
+    },
+    {
+      "seconds": 0.051,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          83,
+          "dEQP-VK.api.buffer.basic.max_size_sparse",
+          "Pass",
+          ""
+        ]
+      ],
+      "qpa_upper_ns": [
+        50869715
+      ]
+    }
+  ],
+  "observation": [
+    {
+      "case": "dEQP-VK.api.buffer.basic.max_size_sparse",
+      "status": "no_readback",
+      "observer": "observer",
+      "native": "Pass"
+    }
+  ]
+}

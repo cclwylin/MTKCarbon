@@ -45,6 +45,31 @@ class BatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mixed native trace modes"):
             vk_all.probe(self.args, sparse + normal, {})
 
+    def test_max_size_sparse_uses_qpa_bounds_only_for_exact_native_case(self):
+        prefix = "dEQP-VK.api.buffer.basic."
+        cases = list(enumerate(prefix + suffix for suffix in (
+            "max_size", "max_size_sparse", "size_max_uint64",
+        )))
+        self.assertEqual(vk_all.batch_length(cases), 1)
+        self.assertEqual(vk_all.batch_length(cases[1:]), 1)
+        self.assertEqual(vk_all.batch_length(cases, cross=True), 3)
+        self.assertFalse(vk_all.needs_qpa_bounds(prefix + "max_size_sparse_other"))
+        self.args.data = self.work
+        self.args.deqp = self.work / "deqp-vk"
+        self.args.timeout = 10
+
+        def timed(cmd, work, env, timeout, names, *, qpa_limit, qpa_bounds):
+            self.assertIsNotNone(qpa_bounds)
+            qpa_bounds.windows.append(123456)
+            return "", None
+
+        name = cases[1][1]
+        with patch.object(vk_all, "run_timed", timed), \
+                patch.object(vk_all, "parse", return_value={name: ["Fail", "native failure"]}):
+            result = vk_all.probe(self.args, cases[1:2], {})
+        self.assertEqual(result["qpa_upper_ns"], [123456])
+        self.assertEqual(result["rows"], [[1, name, "Fail", "native failure"]])
+
     def test_batch_boundaries(self):
         cases = list(enumerate(self.names))
         self.assertEqual(vk_all.batch_length(cases), 9)

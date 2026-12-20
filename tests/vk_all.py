@@ -54,6 +54,12 @@ SPARSE_DESCRIPTOR = (
 )
 
 
+def needs_qpa_bounds(name):
+    # Mesa 25.0.7 also crashes with tracing on this allocation-only test.
+    # Match exactly so adjacent buffer tests retain the draw watchdog.
+    return name == "dEQP-VK.api.buffer.basic.max_size_sparse" or name.startswith(SPARSE_DESCRIPTOR)
+
+
 def disposition(name):
     lower = name.lower()
     for key, pattern in EXCLUDED:
@@ -67,13 +73,13 @@ def batch_length(roster, *, cross=False):
     # On lavapipe a single depth3 case took 41 s. The timeout applies
     # to the entire process, including faster cases earlier in its list.
     limit = len(roster)
-    sparse = bool(roster) and roster[0][1].startswith(SPARSE_DESCRIPTOR)
-    if sparse and not cross:
+    bounded = not cross and bool(roster) and needs_qpa_bounds(roster[0][1])
+    if bounded:
         limit = min(limit, 32)
     for i, (_, name) in enumerate(roster):
         if i >= limit:
             break
-        if not cross and name.startswith(SPARSE_DESCRIPTOR) != sparse:
+        if not cross and needs_qpa_bounds(name) != bounded:
             return i
         # One multiple-set descriptor case can take over a minute on
         # lavapipe. Give each its own process budget, including cross-play.
@@ -174,7 +180,7 @@ def probe(args, roster, env):
             args.deqp,
             *FLAGS,
         ]
-        modes = {name.startswith(SPARSE_DESCRIPTOR) for name in selected}
+        modes = {needs_qpa_bounds(name) for name in selected}
         if len(modes) != 1:
             raise ValueError("mixed native trace modes")
         bounds = QpaBounds() if True in modes else None
@@ -201,7 +207,7 @@ def probe(args, roster, env):
         result = {"seconds": elapsed, "cause": cause, "submitted": len(selected), "rows": rows}
         if bounds is not None:
             if not cause and len(bounds.windows) != len(rows):
-                raise ValueError("missing flushed sparse descriptor QPA boundaries")
+                raise ValueError("missing flushed QPA boundaries")
             result["qpa_upper_ns"] = bounds.windows
         return result
 

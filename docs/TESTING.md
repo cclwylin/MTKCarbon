@@ -167,6 +167,12 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 
 這兩類原生測項獨立分批，每批最多 32 例，子程序不啟用 Gallium trace。測試程序以單調時鐘輪詢逐例寫出的 QPA，`qpa_upper_ns` 依完成順序保存每例經過時間的保守上界，包含輪詢誤差，首例也包含啟動耗時。上界在 5 秒內可排除該例有單次繪製超時。上界超過 5 秒時，無法據此確認單次 draw 的耗時，也不會因此中止或跳過。其他原生批次的直接繪製計時維持不變。原生 Pass 仍須等待雙向實際讀回的 SHA-256 比對。
 
+#### Vulkan 最大稀疏緩衝區
+
+`dEQP-VK.api.buffer.basic.max_size_sparse` 在 Mesa 25.0.7 啟用 Gallium trace 時，整批與單例重測都收到 SIGSEGV。關閉追蹤的單例對照通過。此例只建立、查詢和銷毀緩衝區，見[對應版本的 testLargeBuffer](https://github.com/KhronosGroup/VK-GL-CTS/blob/c9056165c920332b4a208142a567b50b7fe3ed51/external/vulkancts/modules/vulkan/api/vktApiBufferTests.cpp#L680-L726)。
+
+原生工作對這個完整測項名稱沿用 QPA 時間上界，前後項目仍使用原本的繪製監測。保留暫停記號並在原生指令加上 `--retry-incomplete`，即可在不送出新案例的情況下重測中斷項目。[重測與三次獨立對照](../reports/vk-max-size-sparse.json)皆取得原生 Pass。觀測器沒有取得讀回，分類為 `no_readback`，不計入雙向成功。
+
 ### 修復後再進入下一輪
 
 這個工作區的四個程序共用 `MTK_DEQP_PAUSE` 所指的檔案。發現新差異或錄放錯誤後，各程序會在當前測項或批次存檔後停止送件。排程確認 `regression_phase.py` 回傳 `deqp`、四個鎖均可取得後，才清除該次暫停記號並續跑。獨立重測不受這個記號影響。
