@@ -169,6 +169,12 @@ GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整
 - `texture.filtering.cube_array.formats` 每種格式各選基本的 `_nearest`，共 12 例。整個立方體陣列要求寬高相等，層數為 6 的倍數。子區域可單獨更新一層。逐張核對 288 張影像的原生矩形，另比對兩個播放器的完整影像。
 - `geometry_shading.query` 的 14 例 `max_*` 與 `layer_provoking_vertex` 核對純量狀態。這些測例沒有影像或緩衝區讀回，均列為 `NoReference`。
 
+#### GLES 3.1 模板紋理
+
+逐例測試 `dEQP-GLES31.functional.stencil_texturing` 下的 9 例 `format`、4 例 `render` 與 `misc.base_level`。第 48 批的 `format.depth32f_stencil8_2d_array` 使用 `glTexStorage3DEXT` 配置 41 × 13 × 7 的紋理，再用 `glTexSubImage3D` 上傳。錄製器保留 EXT 封包 `0x21f`，播放器與核心封包 `0xdc` 共用深度及 mip 層數檢查。陣列層數不參與 mip 層數計算。另核對 `GL_STENCIL_INDEX` 搭配 `GL_UNSIGNED_BYTE` 的單位元組上傳和解包對齊。
+
+以原生讀回為準，比對 MTK 錄製時的輸出、原廠錄至 MTK 播、MTK 錄至原廠播及 MTK 自播。陣列每例應有 7 筆 RGBA32UI 讀回，每筆 8,528 bytes。其餘測項各有 1 筆。使用 `MTKCarbon play` 單獨驗證時，`--frames` 取該例讀回筆數。[14 例逐案核對](../reports/gles31-stencil-texturing.json.gz)涵蓋 32 筆讀回，每個方向共 2,282,368 bytes。獨立測試不累加到全量統計。
+
 #### GLES 讀回比對
 
 針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。

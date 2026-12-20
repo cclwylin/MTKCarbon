@@ -313,6 +313,50 @@ class GLESWireTests(unittest.TestCase):
                     player.image(opcode)
                 storage.assert_called_once()
 
+    def test_storage_3d_core_and_ext_keep_array_depth(self):
+        for opcode in (0xDC, 0x21F):
+            with self.subTest(opcode=opcode):
+                player = Player.__new__(Player)
+                player.current = 1
+                storage = Mock()
+                player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=storage), check=Mock())
+                args = (0x8C1A, 1, 0x8CAD, 41, 13, 7)
+                player.s = stream(words(*args, 0, 0, 0x0200005A))
+                player.gl(opcode)
+                player.ctx.fn.assert_called_once_with("glTexStorage3D", "uiuiii")
+                storage.assert_called_once_with(*args)
+                self.assertEqual(player.s.get(), 0x0200005A)
+                for depth in (0, 2049):
+                    player.s = stream(words(*args[:-1], depth, 0, 0))
+                    with self.assertRaisesRegex(ValueError, "extent"):
+                        player.gl(opcode)
+                # Only 3D textures shrink along Z. Array layers cannot add mips.
+                player.s = stream(words(0x8C1A, 3, 0x8D48, 2, 2, 7, 0, 0))
+                with self.assertRaisesRegex(ValueError, "mip count"):
+                    player.gl(opcode)
+                storage.assert_called_once()
+                player.s = stream(words(0x806F, 3, 0x8058, 2, 2, 7, 0, 0))
+                player.gl(opcode)
+                storage.assert_called_with(0x806F, 3, 0x8058, 2, 2, 7)
+
+    def test_stencil_array_upload_checks_each_layer_and_packet_padding(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        upload = Mock()
+        player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=upload), check=Mock(),
+                                     bindings={}, unpack_offsets={}, unpack_alignment=1)
+        args = (0x8C1A, 0, 0, 0, 0, 3, 1, 3, 0x1901)
+        raw = bytes(range(9))
+        for kind, length in ((0x1401, 8), (0x1401, 10), (0x1406, 9)):
+            player.s = stream(words(*args, kind, 1, 0, length, 0) + raw + bytes(3) + bytes(8))
+            with self.assertRaisesRegex(ValueError, "upload"):
+                player.gl(0xDD)
+        upload.assert_not_called()
+        player.s = stream(words(*args, 0x1401, 1, 0, 9, 0) + raw + bytes(3) + words(0, 0, 0x0200003C))
+        player.gl(0xDD)
+        upload.assert_called_once_with(*args, 0x1401, raw)
+        self.assertEqual(player.s.get(), 0x0200003C)
+
     def test_pixel_pack_strided_read(self):
         state = {0xD05: 8, 0xD02: 3, 0xD03: 2, 0xD04: 1}
         ctx = SimpleNamespace(

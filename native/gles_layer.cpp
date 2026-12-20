@@ -861,6 +861,7 @@ extern "C" void GL_APIENTRY glDispatchCompute(GLuint x, GLuint y, GLuint z) {
 }
 // Packed types describe a whole texel, scalar types describe one component.
 static constexpr int texelBytes(GLenum fmt, GLenum type) {
+    if (fmt == GL_STENCIL_INDEX) return type == GL_UNSIGNED_BYTE ? 1 : 0;
     int channels = fmt == GL_RGBA || fmt == GL_RGBA_INTEGER ? 4 :
                    fmt == GL_RGB ? 3 : fmt == GL_RG || fmt == GL_LUMINANCE_ALPHA ? 2 :
                    fmt == GL_RED || fmt == GL_RED_INTEGER || fmt == GL_DEPTH_COMPONENT ||
@@ -882,6 +883,7 @@ static constexpr int texelBytes(GLenum fmt, GLenum type) {
     return bpp;
 }
 static_assert(texelBytes(GL_RED_INTEGER, GL_INT) == 4);
+static_assert(texelBytes(GL_STENCIL_INDEX, GL_UNSIGNED_BYTE) == 1);
 static_assert(texelBytes(GL_RGBA_INTEGER, GL_SHORT) == 8);
 static_assert(texelBytes(GL_RGBA, GL_BYTE) == 4);
 static_assert(texelBytes(GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV) == 4);
@@ -1640,6 +1642,8 @@ GL_EVENT(glFramebufferTextureLayer, (GLenum t, GLenum a, GLuint tex, GLint level
          (t,a,tex,level,layer), attach2D(t, a, 0); recordGL(172,t,a,tex,level,layer))
 GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
          (t,levels,fmt,w,h,d),recordGL(220,t,levels,fmt,w,h,d))
+GL_EVENT(glTexStorage3DEXT, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
+         (t,levels,fmt,w,h,d),recordGL(0x21f,t,levels,fmt,w,h,d))
 GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids), names(0xad, n, ids, true))
 GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids), names(0x9f, n, ids, false))
 GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id), recordGL(0x8e, target, id))
@@ -1811,6 +1815,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glSamplerParameterf);
     HOOK(glFramebufferTextureLayer);
     HOOK(glTexStorage3D);
+    HOOK(glTexStorage3DEXT);
     HOOK(glGenQueries);
     HOOK(glDeleteQueries);
     HOOK(glBeginQuery);

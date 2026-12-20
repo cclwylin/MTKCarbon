@@ -820,6 +820,7 @@ class Player:
             0xDB,
             0xDC,
             0x21E,
+            0x21F,
             0x6E,
             0x2F,
             0x2E,
@@ -1743,9 +1744,10 @@ class Player:
 
     def image(self, op):
         s, c = self.s, self.ctx
-        if op in (0x21E, 0xDB, 0xDC):
+        if op in (0x21E, 0x21F, 0xDB, 0xDC):
+            storage_3d = op in (0xDC, 0x21F)  # core and EXT_texture_storage
             target, levels, internal, w, h = s.get("5I")
-            d = s.get() if op == 0xDC else 1
+            d = s.get() if storage_3d else 1
             require(
                 0 < w <= 8192
                 and 0 < h <= 8192
@@ -1754,7 +1756,10 @@ class Player:
                 and 1 <= levels <= 15,
                 "texture storage extent",
             )
-            if op == 0xDC:
+            if storage_3d:
+                # Array layers stay constant at every mip level.
+                extent = max(w, h, d) if target == 0x806F else max(w, h)
+                require(levels <= extent.bit_length(), "invalid 3D texture mip count")
                 c.fn("glTexStorage3D", "uiuiii")(target, levels, internal, w, h, d)
             else:
                 require(levels <= max(w, h).bit_length(), "invalid 2D texture mip count")
@@ -1798,6 +1803,8 @@ class Player:
                 data = token
             elif token:
                 fmt, kind = args[-2:]
+                if fmt == 0x1901:
+                    require(kind == 0x1401, "invalid stencil upload type")
                 packed = {
                     0x8363: 2,
                     0x8033: 2,
@@ -1809,6 +1816,7 @@ class Player:
                     0x8DAD: 8,
                 }
                 units = {
+                    0x1901: 1,  # GL_STENCIL_INDEX
                     0x1903: 1,
                     0x1902: 1,
                     0x1906: 1,
