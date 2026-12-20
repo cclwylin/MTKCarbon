@@ -18,7 +18,8 @@ class MappingTests(unittest.TestCase):
                 *shlex.split(os.getenv("CXX", "c++")), *shlex.split(os.getenv("CPPFLAGS", "")),
                 "-std=c++17", str(source), "-o", str(binary),
             ], check=True)
-            for mode in ("initial", "large", "nonzero", "raw", "submit", "flush", "invalidate", "free"):
+            for mode in ("initial", "large", "nonzero", "raw", "submit", "flush", "invalidate", "free",
+                         "optimal", "explicit", "alias", "destroy", "suballocation"):
                 with self.subTest(mode=mode):
                     self.check_upload(binary, mode)
 
@@ -30,6 +31,10 @@ class MappingTests(unittest.TestCase):
         if mode != "raw":
             env["MTK_FULL_DATA"] = str(data)
         subprocess.run([binary, mode], env=env, check=True)
+        if mode == "optimal":
+            self.assertFalse(log.exists())
+            self.assertFalse(data.exists())
+            return
         calls = log.read_bytes()
         token = struct.unpack_from("<Q", calls, 4)[0]
         self.assertNotEqual(token, 0)
@@ -38,6 +43,10 @@ class MappingTests(unittest.TestCase):
             return struct.pack("<IQQQ", 0x04020003, token, offset, length)
 
         page = 4096
+        if mode in ("explicit", "alias", "destroy", "suballocation"):
+            self.assertEqual(calls, header(0, page) + b"\x07" + bytes(page - 1))
+            self.assertFalse(data.exists())
+            return
         first = b"\x02" + bytes(page - 1)
         tail = b"\x04\0\0"
         if mode == "large":

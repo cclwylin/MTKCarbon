@@ -43,6 +43,36 @@ struct Mapping {
 struct Allocations {
     std::unordered_map<VkDeviceMemory, uint64_t> sizes;
     std::map<VkDeviceMemory, Mapping> maps;
+    // A host-visible allocation can contain a device-written, opaque image.
+    // Sampling it between asynchronous submits would turn a partial GPU
+    // write into a host upload, overwriting the image during replay.
+    struct OptimalImage { VkDeviceSize size; VkDeviceMemory memory = VK_NULL_HANDLE; };
+    std::unordered_map<VkImage, OptimalImage> optimal;
+    std::unordered_map<VkDeviceMemory, VkImage> bindings;
+
+    void bind(VkDeviceMemory memory, VkImage image, VkDeviceSize offset) {
+        auto size = sizes.find(memory);
+        auto it = optimal.find(image);
+        if (offset || size == sizes.end() || it == optimal.end() || it->second.size != size->second)
+            image = VK_NULL_HANDLE;
+        // Keep automatic sampling for shared memory and buffer aliases.
+        auto slot = bindings.emplace(memory, image);
+        if (!slot.second) slot.first->second = VK_NULL_HANDLE;
+        else if (image) it->second.memory = memory;
+    }
+
+    bool imageOnly(VkDeviceMemory memory) const {
+        auto it = bindings.find(memory);
+        return it != bindings.end() && it->second != VK_NULL_HANDLE;
+    }
+
+    void destroyImage(VkImage image) {
+        auto it = optimal.find(image);
+        if (it == optimal.end()) return;
+        auto slot = bindings.find(it->second.memory);
+        if (slot != bindings.end() && slot->second == image) bindings.erase(slot);
+        optimal.erase(it);
+    }
 };
 
 struct Recorder {
@@ -229,11 +259,15 @@ inline void unmapped(VkDevice device, VkDeviceMemory memory, bool freeAllocation
     auto it = memoryState.maps.find(memory);
     if (it != memoryState.maps.end()) {
         size_t n = it->second.snapshot.size();
-        sample(it->second, 0, n, false, !freeAllocation);
+        if (!memoryState.imageOnly(memory))
+            sample(it->second, 0, n, false, !freeAllocation);
         s.shadowBytes -= n;
         memoryState.maps.erase(it);
     }
-    if (freeAllocation) memoryState.sizes.erase(memory);
+    if (freeAllocation) {
+        memoryState.sizes.erase(memory);
+        memoryState.bindings.erase(memory);
+    }
 }
 
 inline void beforeSubmit(VkDevice device) {
@@ -241,7 +275,8 @@ inline void beforeSubmit(VkDevice device) {
     Lock lock(s.mutex);
     auto &memoryState = s.allocations[device];
     for (auto &entry : memoryState.maps)
-        sample(entry.second, 0, entry.second.snapshot.size());
+        if (!memoryState.imageOnly(entry.first))
+            sample(entry.second, 0, entry.second.snapshot.size());
 }
 
 inline void ranges(VkDevice device, uint32_t n, const VkMappedMemoryRange *ranges, bool invalidate) {
@@ -584,6 +619,10 @@ std::invoke_result_t<Fn, Args...> forward_vk(const char *name, Args... args) {
             auto &s = full_layer::recorder();
             full_layer::Lock lock(s.mutex);
             s.forgetPrimaries(owner, std::get<1>(a));
+        } else if constexpr (std::is_same_v<Fn, PFN_vkDestroyImage>) {
+            auto &s = full_layer::recorder();
+            full_layer::Lock lock(s.mutex);
+            s.allocations[owner].destroyImage(std::get<1>(a));
         } else if constexpr (std::is_same_v<Fn, PFN_vkUnmapMemory>) {
             full_layer::unmapped(owner, std::get<1>(a));
         } else if constexpr (std::is_same_v<Fn, PFN_vkFreeMemory>) {
@@ -614,6 +653,15 @@ std::invoke_result_t<Fn, Args...> forward_vk(const char *name, Args... args) {
                     auto &s = full_layer::recorder();
                     full_layer::Lock lock(s.mutex);
                     s.allocations[owner].sizes[*std::get<3>(a)] = std::get<1>(a)->allocationSize;
+                }
+            } else if constexpr (std::is_same_v<Fn, PFN_vkBindImageMemory> ||
+                                 std::is_same_v<Fn, PFN_vkBindBufferMemory>) {
+                if (r == VK_SUCCESS) {
+                    auto &s = full_layer::recorder();
+                    full_layer::Lock lock(s.mutex);
+                    VkImage image = VK_NULL_HANDLE;
+                    if constexpr (std::is_same_v<Fn, PFN_vkBindImageMemory>) image = std::get<1>(a);
+                    s.allocations[owner].bind(std::get<2>(a), image, std::get<3>(a));
                 }
             } else if constexpr (std::is_same_v<Fn, PFN_vkMapMemory>) {
                 if (r == VK_SUCCESS)

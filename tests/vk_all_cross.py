@@ -57,12 +57,25 @@ def needs_initialization(name):
     ))
 
 
+def large_copy(name):
+    return ".use_after_copy." in name and ".1024x1024x" in name
+
+
+def probe_allowance(names, reserved):
+    # Five readbacks, two archives and uncompressed Vulkan data coexist.
+    # A two-layer MSAA case alone used 893 MiB. Keep the larger allowance
+    # local to one large copy. The live free-space guard still applies.
+    if len(names) == 1 and large_copy(names[0]):
+        return min(1280 * MIB, 1536 * MIB - reserved)
+    return min(192 * MIB, 384 * MIB - reserved)
+
+
 def isolated(name):
     # An invalid ignored pointer may abort a recorder for the entire batch.
     # X8_D24 image copies and blits can retain batch-dependent X8 values.
     # Run these in fresh processes. Keep all bytes, including the unused X8.
     # Attribute external-memory playback diagnostics to a single capture.
-    if name in FD_CASES or name.startswith("dEQP-VK.api.command_buffers."):
+    if large_copy(name) or name in FD_CASES or name.startswith("dEQP-VK.api.command_buffers."):
         return True
     if "x8_d24_unorm_pack32" in name:
         return any(
@@ -338,7 +351,7 @@ def run(args, manifest):
                         names = [name for _, name in selection]
                         start = time.monotonic()
                         try:
-                            result = probe(args, names, amber, min(192 * MIB, 384 * MIB - reserved))
+                            result = probe(args, names, amber, probe_allowance(names, reserved))
                         except StorageLimit:
                             if shutil.disk_usage(args.out).free < 768 * MIB:
                                 save(group)

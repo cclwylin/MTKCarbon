@@ -116,7 +116,9 @@ void observe(uint32_t count, const VkMappedMemoryRange *ranges) {
         auto delta = r.offset - m.offset;
         if (delta > m.size) fail();
         auto bytes = r.size == VK_WHOLE_SIZE ? m.size - delta : r.size;
-        if (!bytes || bytes > m.size - delta || bytes > 16u << 20) fail();
+        // use_after_copy can read two full 1024x1024 RGBA32F layers at once.
+        constexpr VkDeviceSize maxRead = 1024u * 1024u * 2u * 16u;
+        if (!bytes || bytes > m.size - delta || bytes > maxRead) fail();
         if (std::fwrite(&bytes, 1, 8, f) != 8 || std::fwrite(m.bytes + delta, 1, bytes, f) != bytes) fail();
     }
     if (std::fclose(f)) fail();

@@ -371,6 +371,7 @@ queries = {
     "vkGetPhysicalDeviceFeatures",
     "vkGetPhysicalDeviceQueueFamilyProperties",
     "vkGetPhysicalDeviceFormatProperties",
+    "vkGetPhysicalDeviceFormatProperties2",
     "vkGetPhysicalDeviceExternalBufferProperties",
     "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceFeatures2KHR",
     "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceProperties2KHR",
@@ -427,7 +428,8 @@ def forwards(names):
                 print("  if (pLayerName) return result;")
             if array is not None:
                 print(f"  if (!{count} || ({pointer} && (*{count} > capacity || *{count} > 4096))) {leave}")
-            if n.startswith(("vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceProperties2")):
+            if n.startswith(("vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceProperties2",
+                             "vkGetPhysicalDeviceFormatProperties2")):
                 output = ps[-1].findtext("name")
                 print(f"  if (!{output} || !query_chain({output}->pNext)) return;")
             if "DebugUtils" in n and len(ps) > 1:
@@ -483,13 +485,19 @@ def forwards(names):
             "vkCreateRayTracingPipelinesKHR",
         ):
             print("  e.put(uint64_t(0));")
-        if n in ("vkCreateImage", "vkCreateBuffer"):
-            b = n[8:]
-            index = 1 if b == "Image" else 2
-            extra = ", sparse" if b == "Image" else ""
-            print(
-                f"  if(result==VK_SUCCESS) requirements(e,{index},device,*p{b},full_{b.lower()}_requirements(device,*p{b}){extra});"
-            )
+        if n == "vkCreateImage":
+            print("""
+  if (result == VK_SUCCESS) {
+    auto req = full_image_requirements(device, *pImage);
+    if (pCreateInfo->tiling == VK_IMAGE_TILING_OPTIMAL &&
+        pCreateInfo->initialLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+        !(pCreateInfo->flags & (VK_IMAGE_CREATE_ALIAS_BIT | VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
+                                VK_IMAGE_CREATE_DISJOINT_BIT)))
+        full_layer::recorder().allocations[device].optimal[*pImage] = {req.size};
+    requirements(e, 1, device, *pImage, req, sparse);
+  }""")
+        elif n == "vkCreateBuffer":
+            print("  if (result == VK_SUCCESS) requirements(e,2,device,*pBuffer,full_buffer_requirements(device,*pBuffer));")
         elif n == "vkCreateDescriptorUpdateTemplate":
             print("""
   if (result == VK_SUCCESS) {

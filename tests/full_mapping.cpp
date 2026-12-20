@@ -1,5 +1,6 @@
 // Drive the actual map/submit/unmap hooks with host bytes and no Vulkan driver.
 #include "../native/full_layer.hpp"
+#include <cassert>
 
 // The sample never dispatches a Vulkan command.
 static PFN_vkVoidFunction generated(const char *) { return nullptr; }
@@ -16,8 +17,28 @@ int main(int argc, char **argv) {
     using namespace full_layer;
     VkDevice device{};
     VkDeviceMemory memory{};
-    recorder().allocations[device].sizes[memory] = bytes.size();
+    auto &alloc = recorder().allocations[device];
+    alloc.sizes[memory] = bytes.size();
     mapped(device, memory, 0, bytes.size(), bytes.data());
+    if (mode == "optimal" || mode == "explicit" || mode == "alias" ||
+        mode == "destroy" || mode == "suballocation") {
+        auto image = reinterpret_cast<VkImage>(&bytes);
+        alloc.optimal[image] = {mode == "suballocation" ? page : bytes.size()};
+        alloc.bind(memory, image, 0);
+        assert(alloc.imageOnly(memory) == (mode != "suballocation"));
+        if (mode == "alias") alloc.bind(memory, VK_NULL_HANDLE, 0);
+        if (mode == "destroy") alloc.destroyImage(image);
+        // A device may still be copying the first page between submits.
+        bytes[0] = 7;
+        beforeSubmit(device);
+        if (mode == "explicit") {
+            VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, memory, 0, page};
+            ranges(device, 1, &range, false);
+        }
+        unmapped(device, memory, true);
+        assert(alloc.bindings.empty() && !recorder().shadowBytes);
+        return recorder().failed;
+    }
     if (mode == "submit") beforeSubmit(device);
     if (mode == "flush" || mode == "invalidate") {
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, memory, 0, 64};

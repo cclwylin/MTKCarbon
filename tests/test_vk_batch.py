@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import vk_all
 from vk_groups import check_fd_diagnostic
-from vk_all_cross import RETRYABLE, isolated, needs_initialization, retry_indices
+from vk_all_cross import MIB, RETRYABLE, isolated, needs_initialization, probe_allowance, retry_indices
 
 
 class BatchTests(unittest.TestCase):
@@ -217,6 +217,17 @@ class BatchTests(unittest.TestCase):
 
 
 class ImageCopyTests(unittest.TestCase):
+    def test_large_copy_gets_a_single_bounded_probe(self):
+        base = "dEQP-VK.api.copy_and_blit.core.use_after_copy.a1r5g5b5_unorm_pack16."
+        case = base + "transfer_dst_optimal.1024x1024x2_color_att_flag"
+        small = base + "general.32x32x2_img2img"
+        self.assertTrue(isolated(case))
+        self.assertFalse(isolated(small))
+        self.assertEqual(probe_allowance([case], 0), 1280 * MIB)
+        self.assertEqual(probe_allowance([case], 300 * MIB), 1236 * MIB)
+        self.assertEqual(probe_allowance([small], 0), 192 * MIB)
+        self.assertEqual(probe_allowance([case, case], 0), 192 * MIB)
+
     def test_retry_prefix_keeps_prior_unrelated_failures(self):
         prefix = "dEQP-VK.api.copy_and_blit.core.resolve_image."
         done = {

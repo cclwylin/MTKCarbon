@@ -118,6 +118,7 @@
   "vkGetMemoryFdKHR": 67109075,
   "vkGetPhysicalDeviceExternalBufferProperties": 67109141,
   "vkGetPhysicalDeviceFeatures2": 67109144,
+  "vkGetPhysicalDeviceFormatProperties2": 67109145,
   "vkGetPhysicalDeviceProperties2": 67109148,
   "vkCmdBeginDebugUtilsLabelEXT": 67109153,
   "vkCmdEndDebugUtilsLabelEXT": 67109154,

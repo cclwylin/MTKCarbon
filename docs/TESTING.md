@@ -292,6 +292,14 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 
 在原批次 `00173272` 的首例，未記錄解析指令時仍可能得到相同讀回。因此另比對兩份錄檔的影像 layout、區域數目及每筆 68 bytes 的 `VkImageResolve`。首例有兩個區域。`make test` 以替代驅動核對兩筆區域的實際序列化內容。[11 例重測](../reports/vk-resolve-regions.json.gz)的 13 筆區域都相同。兩種錄製、兩向交叉播放及 MTK 自播逐位元組符合原生結果，每方向共 8,671,232 bytes，另比對 11 個各 8 bytes 的長度欄位。
 
+#### Vulkan 複製後使用影像
+
+批次 `00173528` 的第 1 例單獨執行時通過。觀測器在第 46 例 `use_after_copy.a1r5g5b5_unorm_pack16.transfer_dst_optimal.1024x1024x2_color_att_flag` 才停止。兩層 RGBA32F 各 16 MiB，單次讀回需 32 MiB，仍必須完全落在映射範圍內。交叉工作將這組 1024 × 1024 測項逐例執行。MSAA 單例的錄檔、解壓資料及讀回曾共用 893 MiB 暫存，因此大型單例上限調為 1,280 MiB，仍受剩餘空間檢查限制。其他測項沿用原本上限。
+
+錄放支援 `vkGetPhysicalDeviceFormatProperties2`（`0x04000119`）及其 `VkFormatProperties3` 輸出鏈。曾在兩次提交間將裝置仍在更新的影像內容當成主機寫入，導致播放時覆蓋影像。對以 `UNDEFINED` 起始、使用 optimal tiling、從零偏移占滿獨立配置的影像，錄製器不再於提交或解除映射時自動擷取其內容。保留顯式 flush、invalidate 和一般緩衝區追蹤。這項處理只適用於已追蹤的繫結，排除 alias、sparse 和 disjoint 影像。使用 `make test` 檢查獨立配置、子配置、共享配置、顯式上傳與銷毀後的處理。
+
+[原批次及獨立核對](../reports/vk-copy-image-mapping.json.gz)保留 48 例的原生雜湊、讀回次數和 5 個單例的兩向與 MTK 自播結果。全量統計只計入原批次。
+
 #### X8_D24 三維影像複製
 
 在 Mesa 25.0.7 lavapipe 上，`copy_commands2.image_to_image.all_formats.depth_stencil.3d_to_3d` 的四種 X8_D24 布局單例重測各兩輪。每次原生與錄製的 16,384 bytes 讀回有兩個 X8 位元組不同。各次錄製與其交叉播放均相同。24 位元深度值在所有測試中都一致。

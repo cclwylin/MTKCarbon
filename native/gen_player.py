@@ -61,6 +61,7 @@ structures = shapes(
     + [
         "vkGetPhysicalDeviceProperties2",
         "vkGetPhysicalDeviceExternalBufferProperties",
+        "vkGetPhysicalDeviceFormatProperties2",
         "vkCreateInstance",
         "vkGetPhysicalDeviceImageFormatProperties2",
         "vkGetBufferMemoryRequirements2",
@@ -348,6 +349,11 @@ case 0x04000115:
     s.skip(8);
     s.require(read_pointer<VkPhysicalDeviceExternalBufferInfo>(s), "missing external buffer info");
     s.require(read_pointer<VkExternalBufferProperties>(s), "missing external buffer properties");
+    break;
+case 0x04000119:
+    s.name="vkGetPhysicalDeviceFormatProperties2";
+    s.skip(8 + 4); // physical device token and VkFormat
+    s.require(read_pointer<VkFormatProperties2>(s), "missing format properties");
     break;
 case 0x0400011a:
     s.name="vkGetPhysicalDeviceImageFormatProperties2";

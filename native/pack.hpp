@@ -58,6 +58,7 @@ static bool query_chain(const void *next) {
     for (; p; p = p->pNext) {
         if (++depth > 16) return false;
         switch (p->sType) {
+        case VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR:
