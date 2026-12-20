@@ -16,6 +16,11 @@ Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cro
 
 <!-- deqp-report-end -->
 
+### 2026-12-21 07:13 台灣時間的 GLES 影像與紋理修正
+
+- 第 46 批的 `dEQP-GLES31.functional.image_load_store.2d.store.rgba32f` 在交叉環境編譯失敗。三組單例的 QPA 都指出 Mesa 擴充被隱藏後無法使用 GLSL ES 3.20。[修正 ac14f06](https://github.com/cclwylin/MTKCarbon/commit/ac14f06d6ee011dc2a66c818c4edcf83f6f6e5b1) 為影像讀寫、同步和幾何著色器保留原生擴充，並補上帶符號整數和打包紋素的上傳大小、立方體陣列錄製與幾何狀態查詢。原例的 65,536 bytes SSBO 已通過雙向重試，07:17 恢復四個工作。原批次、暫停記號和單例保存在 `$WORK/resumed/gles-image-load`。
+- [54 例獨立驗證](reports/gles31-image-uploads.json.gz)含 26 例影像讀寫、1 例同步、12 例立方體陣列，這 39 例雙向每方向各 2,869,248 bytes 均與原生相同，兩個播放器對同一份 MTK 錄檔的輸出也相同。15 例幾何狀態查詢沒有可比讀回，不算雙向成功。已核對全量批次中上述 26 例的讀回種類、長度和雜湊。獨立重測均不加進全量統計。詳見[重現方式](docs/TESTING.md#gles-31-影像讀寫與紋理上傳)。
+
 ### 2026-12-21 07:10 台灣時間的 UBO 陣列修正
 
 - 第 45 批的 `dEQP-GLES31.functional.ubo.2_level_array.shared.float_vertex` 在 07:09:56 快照後觸發暫停。PVRCarbon 2026 R2 在四個單例的 32 筆 `glGetActiveUniformsiv` 中，每筆傳入 3 個索引，只記下第一個結果。MTK 播放器原先要求結果數等於索引數。[修正 1eb17b5](https://github.com/cclwylin/MTKCarbon/commit/1eb17b59c5e0a0e5950b3e1cbf7a47fc1781e55e) 仍查詢全部索引，接受單值或完整陣列，逐位元組核對錄檔中所有結果。空值、其他長度和數值不符仍會報錯。
