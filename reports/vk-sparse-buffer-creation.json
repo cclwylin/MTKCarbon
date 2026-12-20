@@ -1,0 +1,256 @@
+{
+  "revision": "c9056165c920332b4a208142a567b50b7fe3ed51",
+  "driver": "Mesa lavapipe 25.0.7",
+  "name": "dEQP-VK.api.buffer.suballocation.index.create.binding",
+  "retries": [
+    {
+      "index": 603,
+      "previous": [
+        603,
+        "dEQP-VK.api.buffer.suballocation.index.create.binding",
+        "Interrupted",
+        "exit -7"
+      ],
+      "cause": "exit -7",
+      "seconds": 0.113
+    },
+    {
+      "index": 603,
+      "previous": [
+        603,
+        "dEQP-VK.api.buffer.suballocation.index.create.binding",
+        "Interrupted",
+        "exit -7"
+      ],
+      "cause": "",
+      "seconds": 0.133,
+      "qpa_upper_ns": [
+        132792110
+      ]
+    }
+  ],
+  "corrected": [
+    603,
+    "dEQP-VK.api.buffer.suballocation.index.create.binding",
+    "Pass",
+    ""
+  ],
+  "trace_on": [
+    {
+      "seconds": 0.088,
+      "cause": "exit -7",
+      "submitted": 1,
+      "rows": [
+        [
+          603,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding",
+          "Interrupted",
+          "exit -7"
+        ]
+      ]
+    },
+    {
+      "seconds": 0.112,
+      "cause": "exit -7",
+      "submitted": 1,
+      "rows": [
+        [
+          604,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_aliased",
+          "Interrupted",
+          "exit -7"
+        ]
+      ]
+    },
+    {
+      "seconds": 0.077,
+      "cause": "exit -7",
+      "submitted": 1,
+      "rows": [
+        [
+          605,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_residency",
+          "Interrupted",
+          "exit -7"
+        ]
+      ]
+    },
+    {
+      "seconds": 0.047,
+      "cause": "exit -7",
+      "submitted": 1,
+      "rows": [
+        [
+          606,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_residency_aliased",
+          "Interrupted",
+          "exit -7"
+        ]
+      ]
+    },
+    {
+      "seconds": 0.051,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          607,
+          "dEQP-VK.api.buffer.suballocation.index.create.zero",
+          "Pass",
+          ""
+        ]
+      ]
+    }
+  ],
+  "trace_off": [
+    {
+      "seconds": 0.114,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          603,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding",
+          "Pass",
+          ""
+        ]
+      ]
+    },
+    {
+      "seconds": 0.064,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          604,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_aliased",
+          "Pass",
+          ""
+        ]
+      ]
+    },
+    {
+      "seconds": 0.064,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          605,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_residency",
+          "Pass",
+          ""
+        ]
+      ]
+    },
+    {
+      "seconds": 0.064,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          606,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_residency_aliased",
+          "Pass",
+          ""
+        ]
+      ]
+    },
+    {
+      "seconds": 0.064,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          607,
+          "dEQP-VK.api.buffer.suballocation.index.create.zero",
+          "Pass",
+          ""
+        ]
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "seconds": 0.101,
+      "cause": "",
+      "submitted": 4,
+      "rows": [
+        [
+          603,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding",
+          "Pass",
+          ""
+        ],
+        [
+          604,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_aliased",
+          "Pass",
+          ""
+        ],
+        [
+          605,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_residency",
+          "Pass",
+          ""
+        ],
+        [
+          606,
+          "dEQP-VK.api.buffer.suballocation.index.create.binding_residency_aliased",
+          "Pass",
+          ""
+        ]
+      ],
+      "qpa_upper_ns": [
+        101327422,
+        50279981,
+        50279981,
+        50279981
+      ]
+    },
+    {
+      "seconds": 0.048,
+      "cause": "",
+      "submitted": 1,
+      "rows": [
+        [
+          607,
+          "dEQP-VK.api.buffer.suballocation.index.create.zero",
+          "Pass",
+          ""
+        ]
+      ]
+    }
+  ],
+  "observation": [
+    {
+      "case": "dEQP-VK.api.buffer.suballocation.index.create.binding",
+      "status": "no_readback",
+      "observer": "observer",
+      "native": "Pass"
+    },
+    {
+      "case": "dEQP-VK.api.buffer.suballocation.index.create.binding_aliased",
+      "status": "no_readback",
+      "observer": "observer",
+      "native": "Pass"
+    },
+    {
+      "case": "dEQP-VK.api.buffer.suballocation.index.create.binding_residency",
+      "status": "no_readback",
+      "observer": "observer",
+      "native": "Pass"
+    },
+    {
+      "case": "dEQP-VK.api.buffer.suballocation.index.create.binding_residency_aliased",
+      "status": "no_readback",
+      "observer": "observer",
+      "native": "Pass"
+    },
+    {
+      "case": "dEQP-VK.api.buffer.suballocation.index.create.zero",
+      "status": "no_readback",
+      "observer": "observer",
+      "native": "Pass"
+    }
+  ]
+}

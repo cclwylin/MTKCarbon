@@ -55,9 +55,19 @@ SPARSE_DESCRIPTOR = (
 
 
 def needs_qpa_bounds(name):
-    # Mesa 25.0.7 also crashes with tracing on this allocation-only test.
-    # Match exactly so adjacent buffer tests retain the draw watchdog.
-    return name == "dEQP-VK.api.buffer.basic.max_size_sparse" or name.startswith(SPARSE_DESCRIPTOR)
+    # Mesa 25.0.7 also crashes when tracing these sparse buffer allocation
+    # tests. The adjacent non-sparse create.zero controls still use tracing.
+    return (
+        name == "dEQP-VK.api.buffer.basic.max_size_sparse"
+        or name.startswith(SPARSE_DESCRIPTOR)
+        or (
+            name.startswith("dEQP-VK.api.buffer.suballocation.")
+            and name.endswith((
+                ".create.binding", ".create.binding_aliased",
+                ".create.binding_residency", ".create.binding_residency_aliased",
+            ))
+        )
+    )
 
 
 def disposition(name):

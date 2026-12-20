@@ -70,6 +70,18 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result["qpa_upper_ns"], [123456])
         self.assertEqual(result["rows"], [[1, name, "Fail", "native failure"]])
 
+    def test_sparse_buffer_create_keeps_non_sparse_control_traced(self):
+        prefix = "dEQP-VK.api.buffer.suballocation.transfer_src.index.create."
+        cases = list(enumerate(prefix + flags for flags in (
+            "binding", "binding_aliased", "binding_residency",
+            "binding_residency_aliased", "zero",
+        )))
+        self.assertEqual(vk_all.batch_length(cases), 4)
+        self.assertEqual(vk_all.batch_length(cases[-1:] + cases), 1)
+        self.assertEqual(vk_all.batch_length(cases, cross=True), 5)
+        self.assertFalse(vk_all.needs_qpa_bounds(prefix + "zero"))
+        self.assertFalse(vk_all.needs_qpa_bounds("dEQP-VK.other.create.binding"))
+
     def test_batch_boundaries(self):
         cases = list(enumerate(self.names))
         self.assertEqual(vk_all.batch_length(cases), 9)
