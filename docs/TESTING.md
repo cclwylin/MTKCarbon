@@ -177,6 +177,10 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 
 在 `dEQP-VK.api.buffer.suballocation.index.create.*` 的單例對照中，四個稀疏繫結變體在啟用 Gallium trace 時均收到 SIGBUS，停用後均取得原生 Pass。`zero` 在兩種設定下都通過。原生批次只對這個 suballocation 群組下的 `create.binding`、`create.binding_aliased`、`create.binding_residency` 與 `create.binding_residency_aliased` 改用 QPA 時間上界。非稀疏的 `create.zero` 照常追蹤。五例均無讀回，見[原始結果與重測紀錄](../reports/vk-sparse-buffer-creation.json)。
 
+#### Vulkan 稀疏緩衝區記憶體需求
+
+`dEQP-VK.api.buffer_memory_requirements` 的四種 `create_sparse_binding` 旗標組合，在啟用 Gallium trace 時各有一例可重現 SIGBUS。這四組的原生篩選沿用 QPA 時間上界，`create_no_flags` 和 `create_protected` 維持追蹤。索引 3394 單獨重測取得 Pass。四組共 160 例中有 128 例 Pass、32 例 NotSupported。四個原始故障案例重測皆無讀回，不計入雙向成功。詳見[單例對照與分批結果](../reports/vk-sparse-requirements.json.gz)。
+
 ### 修復後再進入下一輪
 
 這個工作區的四個程序共用 `MTK_DEQP_PAUSE` 所指的檔案。發現新差異或錄放錯誤後，各程序會在當前測項或批次存檔後停止送件。排程確認 `regression_phase.py` 回傳 `deqp`、四個鎖均可取得後，才清除該次暫停記號並續跑。獨立重測不受這個記號影響。

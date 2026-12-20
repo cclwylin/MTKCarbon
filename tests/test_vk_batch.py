@@ -82,6 +82,18 @@ class BatchTests(unittest.TestCase):
         self.assertFalse(vk_all.needs_qpa_bounds(prefix + "zero"))
         self.assertFalse(vk_all.needs_qpa_bounds("dEQP-VK.other.create.binding"))
 
+    def test_sparse_memory_requirements_stay_separate_from_controls(self):
+        prefix = "dEQP-VK.api.buffer_memory_requirements.create_"
+        suffix = ".ext_mem_flags_excluded.method1.acc_struct_usage_bits"
+        sparse = [(i, prefix + "sparse_binding" + flag + suffix)
+                  for i, flag in enumerate(("", "_sparse_aliased", "_sparse_residency",
+                                            "_sparse_residency_sparse_aliased"))]
+        for flag in ("no_flags", "protected", "sparse_binding_unknown"):
+            control = [(4, prefix + flag + suffix)]
+            self.assertEqual(vk_all.batch_length(control + sparse), 1)
+            self.assertEqual(vk_all.batch_length(sparse + control), 4)
+            self.assertEqual(vk_all.batch_length(sparse + control, cross=True), 5)
+
     def test_batch_boundaries(self):
         cases = list(enumerate(self.names))
         self.assertEqual(vk_all.batch_length(cases), 9)

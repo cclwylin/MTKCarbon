@@ -48,9 +48,13 @@ EXCLUDED = [(key, re.compile(rule)) for key, rule in EXCLUDE.items()]
 COMPUTE = re.compile(r"\.(?:compute|cs)(?:\.|$)")
 # Mesa 25.0.7 maps sparse buffers with an empty pipe_box. Gallium trace
 # tries to dump this mapping on unmap and faults after the real dispatch.
-SPARSE_DESCRIPTOR = (
+SPARSE_TRACE_EXCEPTIONS = (
     "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.",
     "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.",
+    "dEQP-VK.api.buffer_memory_requirements.create_sparse_binding.",
+    "dEQP-VK.api.buffer_memory_requirements.create_sparse_binding_sparse_aliased.",
+    "dEQP-VK.api.buffer_memory_requirements.create_sparse_binding_sparse_residency.",
+    "dEQP-VK.api.buffer_memory_requirements.create_sparse_binding_sparse_residency_sparse_aliased.",
 )
 
 
@@ -59,7 +63,7 @@ def needs_qpa_bounds(name):
     # tests. The adjacent non-sparse create.zero controls still use tracing.
     return (
         name == "dEQP-VK.api.buffer.basic.max_size_sparse"
-        or name.startswith(SPARSE_DESCRIPTOR)
+        or name.startswith(SPARSE_TRACE_EXCEPTIONS)
         or (
             name.startswith("dEQP-VK.api.buffer.suballocation.")
             and name.endswith((
