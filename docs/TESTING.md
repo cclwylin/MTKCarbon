@@ -120,6 +120,21 @@ PVRCarbon 0.17 預設關閉二進位著色器支援。在 `dEQP-GLES3.functional
 
 首例保留原先的 SHA-256 和矩形，正式重測雙向逐位元相符。獨立重測包含 `fbo_4_samples` 全部 16 例和 `fbo_max_samples.num_samples_polygon`，共 162 張影像，另測 3 個其他群組的對照案例。詳見[多重取樣修復與重測紀錄](../reports/gles-multisample.json.gz)。獨立重測不另加到正式進度。
 
+### GLES3 各繪圖緩衝區的混色與色彩遮罩
+
+在 Mesa llvmpipe 25.0.7 和 PVRCarbon 0.17 下，先確認 `GLES_SUITE` 與 `PVR` 的路徑，再用新目錄重測 76 例。
+
+```bash
+make gles
+python3 tests/gles_coverage.py "$GLES_SUITE" "$PVR" "$WORK/indexed" \
+  --prefix dEQP-GLES3.functional.draw_buffers_indexed --all \
+  --jobs 3 --timeout 180 --cross-timeout 180
+```
+
+修正前，原廠錄製 → MTK 播放的 76 例都在解碼時停止。MTK 錄製 → 原廠播放有 42 例相同，另 34 例讀回不同。錄製器現在依呼叫順序保存全域和個別緩衝區設定。原廠播放器遇到 `glEnableiOES` 時會回報 `Unimplemented`，因此錄製器將等價的 OES、EXT 呼叫寫成核心指令。播放器接受這三種編碼，並處理 `glBlendBarrierKHR` 與不含陣列的 `glDrawBuffers(0, NULL)`。
+
+修正後 76 例雙向逐位元相同。每方向比對 302 次讀回，共 13,107,200 bytes，包含 136 次 RGBA8、84 次 RGBA32I 與 82 次 RGBA32UI。[逐例紀錄](../reports/gles-draw-buffers-indexed.json.gz)保留修正前後的原生雜湊、讀回區域與兩方向結果。這是獨立重測，未另加到全量進度。
+
 ### GLES3 像素列間距與起點
 
 在建置 `fbae0b1d27646dd8`，`read_pixels.rowlength.rgba_ubyte_17` 已從無讀回改為雙向逐位元相同。dEQP 從原點讀取 13×13 RGBA8，設定一列的儲存空間為 17 個像素。相鄰兩列起點相隔 68 bytes，每列有效資料為 52 bytes，共 676 bytes。這個案例先前缺少讀回是觀察器拒絕非零列長造成的。

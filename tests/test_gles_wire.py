@@ -19,6 +19,64 @@ def stream(payload, external=None):
 
 
 class GLESWireTests(unittest.TestCase):
+    def test_indexed_draw_buffer_state_and_blend_barriers(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        # PVRCarbon mixes OES enable calls with EXT blend state. MTKCarbon
+        # records core calls, all with the same argument order and widths.
+        for opcodes, name, fmt, args in (
+            ((0x144, 0x1A4, 0x32B), "glDisablei", "uu", (0xBE2, 1)),
+            ((0x148, 0x1A5, 0x32C), "glEnablei", "uu", (0xBE2, 2)),
+            ((0x13B, 0x19F, 0x304), "glBlendEquationSeparatei", "uuu", (1, 0x800A, 0x8006)),
+            ((0x13C, 0x1A0, 0x305), "glBlendEquationi", "uu", (2, 0x8006)),
+            ((0x13D, 0x1A1, 0x306), "glBlendFuncSeparatei", "uuuuu", (3, 1, 0, 0x302, 0x303)),
+            ((0x13E, 0x1A2, 0x307), "glBlendFunci", "uuu", (2, 0x304, 0x302)),
+            ((0x13F, 0x1A3, 0x308), "glColorMaski", "ubbbb", (1, 0, 1, 0, 1)),
+            ((0x13A,), "glBlendBarrier", "", ()),
+            ((0x23C,), "glBlendBarrierKHR", "", ()),
+        ):
+            payload = struct.pack("<I4B", *args) if fmt == "ubbbb" else words(*args)
+            for op in opcodes:
+                with self.subTest(op=hex(op)):
+                    player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock())
+                    player.s = stream(payload + words(0, 0, 0x0200003C))
+                    player.gl(op)
+                    player.ctx.fn.assert_called_once_with(name, fmt)
+                    player.ctx.fn.return_value.assert_called_once_with(*args)
+                    self.assertEqual(player.s.get(), 0x0200003C)
+
+    def test_indexed_enable_query_checks_live_state(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        for op in (0x156, 0x1A6, 0x32D):
+            call = Mock(return_value=1)
+            player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=call), check=Mock())
+            player.s = stream(words(0xBE2, 2, 0, 0, 1, 0x0200003C))
+            player.gl(op)
+            call.assert_called_once_with(0xBE2, 2)
+            self.assertEqual(player.s.get(), 0x0200003C)
+            player.s = stream(words(0xBE2, 2, 0, 0, 0))
+            with self.assertRaisesRegex(ValueError, "glIsEnabledi result differs"):
+                player.gl(op)
+
+    def test_draw_buffers_zero_count_and_null_pointer(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        for args in (words(0, 0, 0), words(0, PTR, 0, 0, 0)):
+            player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock())
+            player.s = stream(args + words(0, 0, 0x0200003C))
+            player.gl(0xA5)
+            player.ctx.fn.assert_called_once_with("glDrawBuffers", "ip")
+            player.ctx.fn.return_value.assert_called_once_with(0, None)
+            self.assertEqual(player.s.get(), 0x0200003C)
+        for bad in (words(1, 0, 0, 0, 0), words(0, 0, 0, 1, 0, 0x501),
+                    words(2, PTR, 0, 1, 0, 0x8CE0, 0, 0), words(0, 0, 0)):
+            player.ctx.fn.reset_mock()
+            player.s = stream(bad)
+            with self.assertRaises(ValueError):
+                player.gl(0xA5)
+            player.ctx.fn.assert_not_called()
+
     def test_program_binary_requires_identical_mesa_export_for_reload(self):
         player = Player.__new__(Player)
         player.current = 1

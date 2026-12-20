@@ -1519,6 +1519,47 @@ GL_EVENT(glBlendEquation, (GLenum a), (a), recordGL(8, a))
 GL_EVENT(glBlendEquationSeparate, (GLenum a, GLenum b), (a, b), recordGL(9, a, b))
 GL_EVENT(glBlendFunc, (GLenum a, GLenum b), (a, b), recordGL(10, a, b))
 GL_EVENT(glBlendFuncSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(11, a, b, c, d))
+GL_EVENT(glBlendBarrier, (), (), recordGL(0x13a))
+GL_EVENT(glBlendBarrierKHR, (), (), recordGL(0x13a))
+
+// All three spellings share draw-buffer state. Forward the requested entry
+// point, but emit core packets. PVRCarbon 0.17 records glEnableiOES
+// and then rejects that opcode as unimplemented during playback.
+// Keep setters before the first draw and in order with the global setters.
+static bool drawBufferIndex(GLuint index, GLenum target = GL_BLEND) {
+    if (!commands())
+        return false;
+    const GLint limit = state(GL_MAX_DRAW_BUFFERS);
+    if (target != GL_BLEND || limit <= 0 || index >= GLuint(limit)) {
+        event(0xffffffffu);
+        return false;
+    }
+    return true;
+}
+#define INDEXED_EVENT(name, decl, args, code)                                                      \
+    GL_EVENT(name, decl, args, code)                                                               \
+    GL_EVENT(name##EXT, decl, args, code)                                                          \
+    GL_EVENT(name##OES, decl, args, code)
+INDEXED_EVENT(glEnablei, (GLenum target, GLuint i), (target, i),
+              if (drawBufferIndex(i, target)) recordGL(0x148, target, i))
+INDEXED_EVENT(glDisablei, (GLenum target, GLuint i), (target, i),
+              if (drawBufferIndex(i, target)) recordGL(0x144, target, i))
+INDEXED_EVENT(glBlendEquationi, (GLuint i, GLenum mode), (i, mode),
+              if (drawBufferIndex(i)) recordGL(0x13c, i, mode))
+INDEXED_EVENT(glBlendEquationSeparatei, (GLuint i, GLenum rgb, GLenum alpha), (i, rgb, alpha),
+              if (drawBufferIndex(i)) recordGL(0x13b, i, rgb, alpha))
+INDEXED_EVENT(glBlendFunci, (GLuint i, GLenum src, GLenum dst), (i, src, dst),
+              if (drawBufferIndex(i)) recordGL(0x13e, i, src, dst))
+INDEXED_EVENT(glBlendFuncSeparatei, (GLuint i, GLenum sr, GLenum dr, GLenum sa, GLenum da),
+              (i, sr, dr, sa, da), if (drawBufferIndex(i)) recordGL(0x13d, i, sr, dr, sa, da))
+INDEXED_EVENT(glColorMaski, (GLuint i, GLboolean r, GLboolean g, GLboolean b, GLboolean a),
+              (i, r, g, b, a), if (drawBufferIndex(i)) {
+                  const uint32_t mask = uint32_t(r) | (uint32_t(g) << 8) |
+                                        (uint32_t(b) << 16) | (uint32_t(a) << 24);
+                  recordGL(0x13f, i, mask);
+              })
+#undef INDEXED_EVENT
+
 GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
          recordGL(0x18b, origin, depth))
 GL_EVENT(glCullFace, (GLenum a), (a), recordGL(27, a))
@@ -1585,10 +1626,12 @@ GL_EVENT(glTransformFeedbackVaryings,
              }
              rec.fields(mode,noErrors);
          })
-GL_EVENT(glDrawBuffers,(GLsizei n, const GLenum *p),(n,p), if (commands() && n) {
-    if (!p || n < 0 || n > 32) { event(0xffffffffu); return; }
-    Packet rec(165,n,token);
-    rec.blob(p,n,4);
+GL_EVENT(glDrawBuffers, (GLsizei n, const GLenum *p), (n, p), if (commands()) {
+    if (n < 0 || n > 32 || (n && !p)) { event(0xffffffffu); return; }
+    // Zero disables all draw buffers. Encode a null pointer with no array.
+    Packet rec(0xa5, n, n ? token : 0);
+    if (n)
+        rec.blob(p, n, sizeof(GLenum));
     rec.append(noErrors);
 })
 GL_EVENT(glBlitFramebuffer,(GLint ax,GLint ay,GLint bx,GLint by,GLint cx,GLint cy,GLint dx,GLint dy,
@@ -1690,6 +1733,17 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBlendEquationSeparate);
     HOOK(glBlendFunc);
     HOOK(glBlendFuncSeparate);
+    HOOK(glBlendBarrier);
+    HOOK(glBlendBarrierKHR);
+#define HOOK_INDEXED(f) HOOK(f); HOOK(f##EXT); HOOK(f##OES)
+    HOOK_INDEXED(glEnablei);
+    HOOK_INDEXED(glDisablei);
+    HOOK_INDEXED(glBlendEquationi);
+    HOOK_INDEXED(glBlendEquationSeparatei);
+    HOOK_INDEXED(glBlendFunci);
+    HOOK_INDEXED(glBlendFuncSeparatei);
+    HOOK_INDEXED(glColorMaski);
+#undef HOOK_INDEXED
     HOOK(glClipControlEXT);
     HOOK(glCullFace);
     HOOK(glFrontFace);

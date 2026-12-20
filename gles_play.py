@@ -463,6 +463,24 @@ def query_integer64(s, c):
     require(bytes(values)[:len(expected)] == expected, "64-bit GLES state or limit mismatch")
 
 
+# Carbon 0.17 can mix core, EXT and OES draw-buffer calls in one capture.
+# They have identical argument layouts. Dispatch each through the core API.
+INDEXED_ALIASES = {
+    alias: core
+    for core, ext, oes in (
+        (0x13B, 0x19F, 0x304),  # BlendEquationSeparatei
+        (0x13C, 0x1A0, 0x305),  # BlendEquationi
+        (0x13D, 0x1A1, 0x306),  # BlendFuncSeparatei
+        (0x13E, 0x1A2, 0x307),  # BlendFunci
+        (0x13F, 0x1A3, 0x308),  # ColorMaski
+        (0x144, 0x1A4, 0x32B),  # Disablei
+        (0x148, 0x1A5, 0x32C),  # Enablei
+        (0x156, 0x1A6, 0x32D),  # IsEnabledi
+    )
+    for alias in (ext, oes)
+}
+
+
 # Scalar entries. GLboolean parameters occupy a packed, padded byte array.
 SCALAR = {
     0: ("ActiveTexture", "u"),
@@ -521,9 +539,14 @@ SCALAR = {
     0xEF: ("VertexAttribDivisor", "uu"),
     0xF0: ("VertexAttribI4i", "uiiii"),
     0xF2: ("VertexAttribI4ui", "uuuuu"),
-    0x32B: ("Disablei", "uu"),
-    0x1A2: ("BlendFunci", "uuu"),
-    0x1A0: ("BlendEquationi", "uu"),
+    0x13A: ("BlendBarrier", ""),
+    0x23C: ("BlendBarrierKHR", ""),
+    0x144: ("Disablei", "uu"),
+    0x148: ("Enablei", "uu"),
+    0x13B: ("BlendEquationSeparatei", "uuu"),
+    0x13C: ("BlendEquationi", "uu"),
+    0x13D: ("BlendFuncSeparatei", "uuuuu"),
+    0x13E: ("BlendFunci", "uuu"),
     0x1D3: ("PrimitiveBoundingBox", "ffffffff"),
     0x212: ("PatchParameteri", "ui"),
 }
@@ -710,6 +733,7 @@ class Player:
             c.pack_read = None
 
     def gl(self, op):
+        op = INDEXED_ALIASES.get(op, op)
         # GLES 3 core VAO calls share their wire layout with the OES entries.
         if op in (0x94, 0xA3, 0xB0):
             op = {0x94: 0x327, 0xA3: 0x328, 0xB0: 0x329}[op]
@@ -1034,10 +1058,12 @@ class Player:
             s.take(8)
         elif op == 0xA5:
             n, addr = s.get("IQ")
-            buf = s.blob(4, 128)
-            require(addr and 4 * n == len(buf), "draw buffer count")
-            c.fn("glDrawBuffers", "ip")(n, C.create_string_buffer(buf))
-            s.take(8)
+            # glDrawBuffers(0, NULL) disables every draw buffer. A null
+            # pointer omits the array length, leaving only the error list.
+            buf = s.blob(4, 128) if addr else b""
+            require(4 * n == len(buf), "draw buffer count")
+            require(not s.get("Q"), "recorded glDrawBuffers error")
+            c.fn("glDrawBuffers", "ip")(n, C.create_string_buffer(buf) if n else None)
         elif op == 0xBD:
             s.take(8)
             out = s.get("Q")
@@ -1240,9 +1266,17 @@ class Player:
                 target, pname, C.create_string_buffer(values)
             )
             s.take(8)
-        elif op == 0x1A3:
-            c.fn("glColorMaski", "ubbbb")(s.get(), *s.take(4))
-            s.take(8)
+        elif op == 0x13F:
+            mask = s.get("I4B")
+            require(not s.get("Q"), "recorded glColorMaski error")
+            c.fn("glColorMaski", "ubbbb")(*mask)
+        elif op == 0x156:
+            target, index, errors, expected = s.get("IIQI")
+            require(not errors, "recorded glIsEnabledi error")
+            require(
+                c.fn("glIsEnabledi", "uu", B)(target, index) == expected,
+                "glIsEnabledi result differs",
+            )
         elif op == 0x23D:
             require(s.get("QQ") == (0, 0), "non-null debug callback")
             s.take(8)
