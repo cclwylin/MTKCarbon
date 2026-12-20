@@ -46,7 +46,7 @@ def needs_initialization(name):
     # retain non-deterministic X8 values even in a fresh dEQP process.
     if ".image_to_image" in name and "x8_d24_unorm_pack32" in name:
         return any(d in name for d in (
-            ".1d_to_1d.", ".1d_to_3d.", ".2d_to_1d.", ".2d_to_2d.", ".3d_to_1d.",
+            ".1d_to_1d.", ".1d_to_3d.", ".2d_to_1d.", ".2d_to_2d.", ".3d_to_1d.", ".3d_to_3d.",
         ))
     # These copies write a stencil plane before the packed D24 plane.
     # Some X8 lanes in the row gaps retain the original host allocation.

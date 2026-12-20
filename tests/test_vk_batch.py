@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import vk_all
+from vk_all_cross import isolated, needs_initialization
 
 
 class BatchTests(unittest.TestCase):
@@ -167,3 +168,14 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(seen, self.names[:11] + self.names[10:])
             summary = json.loads((self.work / "progress.json").read_text())
             self.assertEqual(summary["all"]["native"], {"Pass": len(self.names)})
+
+
+class ImageCopyTests(unittest.TestCase):
+    def test_3d_x8_d24_uses_deterministic_host_memory(self):
+        prefix = "dEQP-VK.api.copy_and_blit.copy_commands2.image_to_image."
+        case = prefix + "all_formats.depth_stencil.3d_to_3d.x8_d24_unorm_pack32_x8_d24_unorm_pack32."
+        for layout in ("general_general", "general_optimal", "optimal_general", "optimal_optimal"):
+            self.assertTrue(isolated(case + layout))
+            self.assertTrue(needs_initialization(case + layout))
+        self.assertFalse(needs_initialization(case.replace("x8_d24_unorm_pack32", "d32_sfloat")))
+        self.assertFalse(needs_initialization(case.replace(".image_to_image.", ".blit_image.")))

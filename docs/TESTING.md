@@ -229,6 +229,12 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 
 `dEQP-VK.api.buffer_memory_requirements` 的四種 `create_sparse_binding` 旗標組合，在啟用 Gallium trace 時各有一例可重現 SIGBUS。這四組的原生篩選沿用 QPA 時間上界，`create_no_flags` 和 `create_protected` 維持追蹤。索引 3394 單獨重測取得 Pass。四組共 160 例中有 128 例 Pass、32 例 NotSupported。四個原始故障案例重測皆無讀回，不計入雙向成功。詳見[單例對照與分批結果](../reports/vk-sparse-requirements.json.gz)。
 
+#### X8_D24 三維影像複製
+
+在 Mesa 25.0.7 lavapipe 上，`copy_commands2.image_to_image.all_formats.depth_stencil.3d_to_3d` 的四種 X8_D24 布局單例重測各兩輪。每次原生與錄製的 16,384 bytes 讀回有兩個 X8 位元組不同。各次錄製與其交叉播放均相同。24 位元深度值在所有測試中都一致。
+
+`tests/vk_all_cross.py` 對此組沿用其他 X8_D24 影像複製的配置。在各個獨立的原生、錄製及播放程序設定 `MALLOC_PERTURB_=42` 與 `GLIBC_TUNABLES=glibc.malloc.tcache_count=0`，避免重用未初始化的主機記憶體。新舊環境的 X8 內容不同，保留舊雜湊和重測資料。通過條件仍比對長度及全部原始位元組，包含 X8。兩輪共 8 例通過，另 8 例 core 和 dedicated_allocation 對照也通過。個別測試不另計入總數。見[原批次與 24 次對照](../reports/vk-x8-3d.json)。
+
 ### 修復後再進入下一輪
 
 這個工作區的四個程序共用 `MTK_DEQP_PAUSE` 所指的檔案。發現新差異或錄放錯誤後，各程序會在當前測項或批次存檔後停止送件。排程確認 `regression_phase.py` 回傳 `deqp`、四個鎖均可取得後，才清除該次暫停記號並續跑。獨立重測不受這個記號影響。
