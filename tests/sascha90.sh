@@ -17,6 +17,10 @@ status=0
 for stage in reference play record summary; do
     python3 tests/bitexact.py "$stage" "$bin" "$out/recordings" "$out/exact" --jobs "${JOBS:-3}" || status=1
 done
-python3 tests/summary90.py "$out" || status=1
+if python3 tests/summary90.py "$out"; then
+    python3 tests/sascha_sizes.py "$out" | tee "$out/sascha90-sizes.json" || status=1
+else
+    status=1
+fi
 python3 tests/gallery.py "$out/exact" "$out/renderheadless" "$out/gallery.html" --recordings "$out/recordings" || status=1
 exit "$status"
