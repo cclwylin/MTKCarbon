@@ -2,7 +2,7 @@
 // continues to draw through its own GLES implementation. GPU readbacks
 // go only to the optional comparison file. The command log contains inputs.
 #include <EGL/egl.h>
-#include <GLES3/gl31.h>
+#include <GLES3/gl32.h>
 #include <dlfcn.h>
 #include <cstdio>
 #include <cstdlib>
@@ -473,6 +473,15 @@ bool textureBound = false;
 bool pboBound = false;
 bool framebufferBound = false;
 GLint activeTexture = GL_TEXTURE0;
+void setupTypedGraphics() {
+    // Register graphics metadata before the first typed read, without a
+    // synthetic swap that would convert the client's 32-bit channels to RGBA8.
+    static bool typedGraphics = false;
+    if (commands() && graphics && !compute && !typedGraphics) {
+        shot(false, 0, 0, true);
+        typedGraphics = true;
+    }
+}
 void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *dst) {
     if (fmt == bgraExt && type == GL_UNSIGNED_BYTE && !pboBound && dst) {
         shot(true, w, h, false, x, y, dst, true);
@@ -523,13 +532,7 @@ void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type,
         event(0xffffffffu);
         return;
     }
-    // Register graphics metadata before the first typed read, without a
-    // synthetic swap that would convert the client's 32-bit channels to RGBA8.
-    static bool typedGraphics = false;
-    if (commands() && graphics && !compute && !typedGraphics) {
-        shot(false, 0, 0, true);
-        typedGraphics = true;
-    }
+    setupTypedGraphics();
     recordGL(92, x, y, w, h, fmt, type, token, uint64_t(0));
     recordRect(x, y, w, h);
     const auto *src = static_cast<const unsigned char *>(dst) + layout.start;
@@ -553,12 +556,15 @@ extern "C" GLuint GL_APIENTRY glCreateProgram() {
 extern "C" GLuint GL_APIENTRY glCreateShader(GLenum type) {
     GLuint id = gl<decltype(&glCreateShader)>("glCreateShader")(type);
     if (commands()) {
-        if (type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER)
+        if (type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER ||
+            type == GL_GEOMETRY_SHADER || type == GL_TESS_CONTROL_SHADER ||
+            type == GL_TESS_EVALUATION_SHADER)
             graphics = true;
-        if (type != GL_COMPUTE_SHADER && type != GL_VERTEX_SHADER && type != GL_FRAGMENT_SHADER)
+        else if (type != GL_COMPUTE_SHADER) {
             event(0x105u);
-        else
-            Packet(26, type, noErrors, id);
+            return id;
+        }
+        Packet(26, type, noErrors, id);
     }
     return id;
 }
@@ -807,9 +813,16 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     if (commands())
         Packet(0xcf, target, uint64_t(offset), uint64_t(length), access, noErrors, token,
                uint64_t(0));
-    if (access == GL_MAP_READ_BIT &&
-        (probe || (!graphics && target != GL_PIXEL_PACK_BUFFER && target != GL_TRANSFORM_FEEDBACK_BUFFER)))
+    // Tessellation shaders can write their results directly to an SSBO.
+    // Record the map call without embedding its output in the command stream.
+    if (access == GL_MAP_READ_BIT && target == GL_SHADER_STORAGE_BUFFER) {
+        setupTypedGraphics();
         resultBytes(ptr, length);
+    } else if (access == GL_MAP_READ_BIT &&
+               (probe || (!graphics && target != GL_PIXEL_PACK_BUFFER &&
+                          target != GL_TRANSFORM_FEEDBACK_BUFFER))) {
+        resultBytes(ptr, length);
+    }
     return ptr;
 }
 extern "C" GLboolean GL_APIENTRY glUnmapBuffer(GLenum target) {
@@ -1089,6 +1102,9 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
     }
     return true;
 }
+bool supportedDrawMode(GLenum mode) {
+    return mode <= GL_TRIANGLE_FAN || mode == GL_PATCHES;
+}
 void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
     dirty = true;
     if (!commands())
@@ -1100,7 +1116,7 @@ void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
         packet.fields(uint64_t(0), noErrors);
         return;
     }
-    if (!graphics || mode > GL_TRIANGLE_FAN || first < 0 || first > maxDrawCount || count < 1 ||
+    if (!graphics || !supportedDrawMode(mode) || first < 0 || first > maxDrawCount || count < 1 ||
         count > maxDrawCount - first) {
         event(0x105u);
         return;
@@ -1118,7 +1134,7 @@ void drawElements(GLenum mode, GLsizei count, GLenum type, const void *p, bool u
         return;
     bool buffer = state(GL_ELEMENT_ARRAY_BUFFER_BINDING) != 0;
     const bool empty = !count || !instances;
-    if (!graphics || mode > GL_TRIANGLE_FAN || count < 0 || count > maxDrawCount ||
+    if (!graphics || !supportedDrawMode(mode) || count < 0 || count > maxDrawCount ||
         (range && range->start > range->end) ||
         (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT) ||
         (!empty && !buffer && (useBase || !p))) {
@@ -1186,7 +1202,7 @@ void drawIndirect(GLenum mode, GLenum type, const void *offset) {
     dirty = true;
     if (!commands())
         return;
-    if (!graphics || mode > GL_TRIANGLE_FAN || uint64_t(offset) % 4 ||
+    if (!graphics || !supportedDrawMode(mode) || uint64_t(offset) % 4 ||
         !state(GL_DRAW_INDIRECT_BUFFER_BINDING) ||
         (type &&
          (!state(GL_ELEMENT_ARRAY_BUFFER_BINDING) ||
@@ -1565,6 +1581,9 @@ GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
 GL_EVENT(glCullFace, (GLenum a), (a), recordGL(27, a))
 GL_EVENT(glFrontFace, (GLenum a), (a), recordGL(48, a))
 GL_EVENT(glGenerateMipmap, (GLenum a), (a), recordGL(53, a))
+GL_EVENT(glPatchParameteri, (GLenum a, GLint b), (a, b), recordGL(0x212, a, b))
+GL_EVENT(glPatchParameteriEXT, (GLenum a, GLint b), (a, b), recordGL(0x212, a, b))
+GL_EVENT(glPatchParameteriOES, (GLenum a, GLint b), (a, b), recordGL(0x212, a, b))
 GL_EVENT(glPixelStorei, (GLenum a, GLint b), (a, b), recordGL(90, a, b))
 GL_EVENT(glPolygonOffset, (GLfloat a, GLfloat b), (a, b), recordGL(91, a, b))
 GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d), recordGL(100, a, b, c, d))
@@ -1748,6 +1767,9 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glCullFace);
     HOOK(glFrontFace);
     HOOK(glGenerateMipmap);
+    HOOK(glPatchParameteri);
+    HOOK(glPatchParameteriEXT);
+    HOOK(glPatchParameteriOES);
     HOOK(glPixelStorei);
     HOOK(glPolygonOffset);
     HOOK(glStencilFuncSeparate);

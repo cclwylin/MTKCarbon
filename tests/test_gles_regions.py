@@ -2,7 +2,21 @@
 
 import unittest
 
-from gles_coverage import direct_regions_match, replay_regions
+from gles_coverage import cross_environment, direct_regions_match, replay_regions
+
+
+class ShaderEnvironmentTests(unittest.TestCase):
+    def test_glsl_320_keeps_native_extensions(self):
+        prefix = "dEQP-GLES31.functional."
+        for stage in ("geometry", "tess_control", "tess_eval", "compute"):
+            env = cross_environment(prefix + "shaders.builtin_functions.common.abs.float_lowp_" + stage)
+            self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+            self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+        compute = cross_environment(prefix + "compute.basic.empty")
+        self.assertEqual(compute["MESA_GLES_VERSION_OVERRIDE"], "3.1")
+        self.assertIn("MESA_EXTENSION_OVERRIDE", compute)
+        self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment("dEQP-GLES3.functional.shaders.basic"))
+        self.assertNotIn("MESA_EXTENSION_OVERRIDE", cross_environment("dEQP-GLES3.functional.draw_buffers_indexed.basic"))
 
 
 class ReadRegionsTests(unittest.TestCase):

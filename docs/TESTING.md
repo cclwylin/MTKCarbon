@@ -146,6 +146,14 @@ GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整
 
 程式對照四份摘要、交叉批次及目前執行中的程序。它核對通過案例的原生和交叉讀回雜湊，另外列出原廠錄製及播放錯誤、無讀回、驅動計時及待查差異。若批次與摘要正在先後發布，會重新取樣。持續不同時保留上次報告並檢查日誌。報告程式只讀取執行資料，排程另負責回報、處理差異與推送到 GitHub。
 
+#### GLES 3.1 幾何與細分著色器
+
+`dEQP-GLES31.functional.shaders` 包含使用 `#version 320 es` 的測項。Mesa 25.0.7 隱藏 `draw_buffers_indexed` 或 `primitive_bounding_box` 的 OES、EXT 擴充後，只提供 GLSL ES 3.10。這組測項的觀測、錄製和播放都保留原生擴充。獨立的 `dEQP-GLES31.functional.compute` 仍使用原有 GLES 3.1 設定。
+
+首個中斷位置是 `dEQP-GLES31.functional.shaders.builtin_functions.common.abs.float_lowp_geometry`。原批次的三次編譯均失敗。舊設定單獨重跑幾何測項時也遇到 SIGSEGV，細分測項的 QPA 明確記載不支援 GLSL ES 3.20。恢復原生設定後，原廠檔在 MTK 的 `glCreateShader`（`0x0200001a`）被拒。修正後可處理幾何、細分控制與細分求值階段。錄製器另支援 `GL_PATCHES`、`glPatchParameteri` 的核心、EXT 和 OES 入口，以及圖形程式讀取的 SSBO。錄檔保留映射指令，實際輸出只寫入獨立比對檔。
+
+重現時先執行 `make gles`。在相同環境以 `tests/gles_all_cross.py` 逐例錄放。選用 `dEQP-GLES31.functional.shaders.builtin_functions.common.abs.` 下的 `{float,vec2,vec3,vec4}_{lowp,mediump,highp}_{geometry,tess_control,tess_eval,compute}`，共 48 例。細分求值的 `float_lowp` 需要先設定每個 patch 有 2 個頂點，繪製後還原為 3。漏記時，反向播放的 100 筆輸出從第 67 筆起未正確寫入。驗證時逐例比對原生、MTK 錄製、兩向交叉播放及 MTK 自播的完整讀回，包含資料型別、長度和適用的矩形。[48 例及原批次重測證據](../reports/gles31-shader-stages.json.gz)每個播放方向合計 58,800 bytes。獨立測試不另計入全量報告。
+
 #### GLES 讀回比對
 
 針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。

@@ -2320,7 +2320,8 @@ class Player:
             if op == 26:
                 shader_type = s.get()
                 require(
-                    shader_type in (0x8B30, 0x8B31, 0x91B9), "unsupported shader stage"
+                    shader_type in (0x8B30, 0x8B31, 0x91B9, 0x8DD9, 0x8E88, 0x8E87),
+                    "unsupported shader stage",
                 )
                 obj = c.fn("glCreateShader", "u", U)(shader_type)
             else:

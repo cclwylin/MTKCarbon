@@ -642,6 +642,41 @@ class GLESWireTests(unittest.TestCase):
                 player.draw(40)
         self.assertEqual(draw.call_count, 1)
 
+    def test_geometry_and_tessellation_shaders_use_live_ids(self):
+        player = Player.__new__(Player)
+        for stage in (0x8DD9, 0x8E88, 0x8E87):
+            create = Mock(return_value=11)
+            player.ctx = SimpleNamespace(objects={}, fn=Mock(return_value=create))
+            player.s = stream(words(stage, 0, 0, 7, 0x02000062))
+            player.shader(26)
+            create.assert_called_once_with(stage)
+            self.assertEqual(player.ctx.objects, {7: 11})
+            self.assertEqual(player.s.get(), 0x02000062)
+        player.s = stream(words(0x8E72, 0, 0, 7))
+        with self.assertRaisesRegex(ValueError, "unsupported shader stage"):
+            player.shader(26)
+        self.assertEqual(create.call_count, 1)
+
+    def test_patch_vertices_precede_patch_draw_and_restore_default(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        calls = []
+        def resolve(name, fmt):
+            return lambda *args: calls.append((name, args))
+        player.ctx = SimpleNamespace(context=1, fn=resolve, check=Mock(), arrays={},
+                                     enabled=set(), bindings={}, divisors={}, vao=0)
+        player.s = stream(words(0x8E72, 2, 0, 0, 0x02000028, 14, 0, 100, 0, 0, 0, 0,
+                                0x02000212, 0x8E72, 3, 0, 0))
+        player.gl(0x212)
+        self.assertEqual(player.s.get(), 0x02000028)
+        player.draw(40)
+        self.assertEqual(player.s.get(), 0x02000212)
+        player.gl(0x212)
+        self.assertEqual(calls, [("glPatchParameteri", (0x8E72, 2)),
+                                 ("glDrawArrays", (14, 0, 100)),
+                                 ("glPatchParameteri", (0x8E72, 3))])
+        self.assertFalse(player.s.ready())
+
     def test_recorded_compile_failure_must_reproduce(self):
         player = Player.__new__(Player)
         # Mock compiler leaves the initialized GL_COMPILE_STATUS at zero.
