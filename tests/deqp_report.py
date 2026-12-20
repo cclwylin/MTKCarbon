@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Publish a checked dEQP snapshot without stopping or changing the workers."""
+
+import argparse
+from collections import Counter
+from datetime import datetime
+import gzip
+import json
+from pathlib import Path
+import re
+import time
+from zoneinfo import ZoneInfo
+
+from gles_all_cross import BATCH, DRIVER_TIMING
+from progress import ROOT, replace, snapshot, table
+from regression_pause import gles_issue
+from repair_status import DIRECTIONS, current_verdict
+
+
+END = "<!-- deqp-report-end -->"
+REPORT = "reports/deqp-resumed.json"
+
+
+class MovingJournal(ValueError):
+    """A batch and its summary may have been published at different instants."""
+
+
+def batch(path):
+    return json.loads(gzip.decompress(path.read_bytes()))
+
+
+def verify_vk(folder, expected, outputs, issues):
+    failures, playback = [], []
+    counts, matches = Counter(), Counter()
+    # Read the newest file in the active family first. Workers replace complete
+    # files atomically. Avoid rescanning a growing suffix while checking old rows.
+    families = expected["families"]
+    for group in sorted(families, key=lambda key: key != expected["current"]):
+        seen, indices, statuses = set(), set(), Counter()
+        for path in sorted((folder / group).glob("*.json.gz"), reverse=True):
+            for row in batch(path)["rows"]:
+                name, index, status = row["case"], row["index"], row["status"]
+                if not name.startswith(f"dEQP-VK.{group}.") or name in seen or index in indices:
+                    raise ValueError(f"duplicate or unexpected Vulkan case {name}")
+                seen.add(name)
+                indices.add(index)
+                statuses[status] += 1
+                for side in DIRECTIONS:
+                    if row.get(side, {}).get("match") is True:
+                        matches[side] += 1
+                if status == "no_readback":
+                    if row["native"] != "Pass" or row.get("readbacks") or any(s in row for s in DIRECTIONS):
+                        raise ValueError(f"inconsistent no-readback result {name}")
+                    continue
+                verdict = current_verdict(row)
+                if verdict == "both":
+                    outputs["Vulkan"] += row["readbacks"]
+                elif verdict == "driver_probe_vendor_record_error":
+                    # Keep the diagnostic class without process addresses or paths.
+                    error = row["pvr_to_mtk"]["error"]
+                    keys = ("case", "index", "native_sha256", "status", "readbacks", "mtk_to_pvr")
+                    item = {k: row[k] for k in keys}
+                    item["pvr_to_mtk"] = ("pvr exit -11" if error.startswith("pvr exit -11 ")
+                                          else "pvr exit 0 PVRCarbon|ERROR: Invalid address pointed to by pNext")
+                    failures.append(item)
+                elif verdict == "vendor_fd_play_unimplemented":
+                    keys = ("case", "index", "status", "native_sha256", "readbacks", *DIRECTIONS, "vendor_self")
+                    playback.append({k: row[k] for k in keys})
+                elif status == "pass":
+                    raise ValueError(f"unverified Vulkan pass {name}")
+                else:
+                    issues.append({"case": name, "status": status})
+        if statuses != Counter(families[group]["status"]) or len(seen) != families[group]["checked"]:
+            raise MovingJournal(f"Vulkan {group} counts changed")
+        counts.update(statuses)
+    if counts != Counter(expected["status"]) or any(
+        matches[s] != expected["directions"][s].get("pass", 0) for s in DIRECTIONS
+    ):
+        raise MovingJournal("Vulkan direction totals changed")
+    return (sorted(failures, key=lambda item: item["index"]),
+            sorted(playback, key=lambda item: item["index"]))
+
+
+def verify_gles(folder, expected, outputs, issues):
+    seen, timing, counts, matches = set(), set(), Counter(), Counter()
+    total = expected["results"]["total"]
+    # Journal.save may append another case before Journal.progress. Only the
+    # prefix already counted by the summary belongs to this report.
+    for start in range(0, expected["attempted"], BATCH):
+        rows = batch(folder / f"{start // BATCH + 1:08}.json.gz")
+        for row in rows[:expected["attempted"] - start]:
+            name, status = row["name"], row["cross"]
+            if name in seen:
+                raise ValueError(f"duplicate GLES case {name}")
+            seen.add(name)
+            counts[status] += 1
+            for side in DIRECTIONS:
+                if row[side + "_result"] == "Match":
+                    matches[side] += 1
+            if status == "DriverTiming":
+                if name not in DRIVER_TIMING or row["reference"] != "ExcludedDriver":
+                    raise ValueError(f"unexpected timing exclusion {name}")
+                timing.add(name)
+            elif status == "Both":
+                ref = row.get("reference_sha256", "")
+                keys = ("mtk_play_sha256", "mtk_live_sha256", "pvr_play_sha256")
+                if (gles_issue(row) or not re.fullmatch("[0-9a-f]{64}", ref)
+                        or any(row.get(k) != ref for k in keys)
+                        or any(row[s + "_result"] != "Match" for s in DIRECTIONS)):
+                    raise ValueError(f"unverified GLES pass {name}")
+                if row["images"] > 0:
+                    outputs["GLES_images"] += row["images"]
+                else:
+                    reads = row.get("reads", [])
+                    size = sum(n for _, n in reads)
+                    if size <= 0 or row.get("typed_sha256") != ref or reads != row.get("pvr_play_reads"):
+                        raise ValueError(f"missing typed readback {name}")
+                    outputs["GLES_typed_cases"] += 1
+                    outputs["GLES_typed_bytes"] += size
+            elif gles_issue(row):
+                issues.append({"case": name, "status": status})
+    if (counts != Counter(total["cross"]) or sorted(timing) != expected["driver_timing"]
+            or any(matches[s] != total[s + "_result"].get("Match", 0) for s in DIRECTIONS)):
+        raise MovingJournal("GLES counts changed")
+    return sorted(timing)
+
+
+def active_workers(scratch):
+    """A PID file alone may describe zombies or a recycled process ID."""
+    active = []
+    scripts = ("vk_all", "gles_all", "vk_all_cross", "gles_all_cross")
+    path = scratch / "pids"
+    if path.is_file():
+        for name, pid in zip(scripts, path.read_text().split()):
+            if not pid.isdecimal():
+                continue
+            try:
+                args = (Path("/proc") / pid / "cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if any(arg.endswith(f"/{name}.py".encode()) for arg in args):
+                active.append(name)
+    return active
+
+
+def delta(report, previous):
+    def difference(new, old):
+        return {key: new[section][key] - old[section][key] for section, key in (
+            ("native", "processed"), ("native", "pass"), ("cross", "checked"), ("cross", "both")
+        )}
+
+    return {
+        "since_utc": previous["updated_utc"],
+        "totals": difference(report["totals"], previous["totals"]),
+        "apis": {api: difference(row, previous["apis"][api]) for api, row in report["apis"].items()},
+    }
+
+
+def checked_report(scratch, previous=None):
+    for attempt in range(5):
+        state = snapshot(scratch)
+        vk, gl = (state["workers"][k] for k in ("vk_cross", "gles_cross"))
+        outputs, issues = Counter(), []
+        try:
+            failures, playback = verify_vk(scratch / "fullvk-cross/batches", vk, outputs, issues)
+            timing = verify_gles(scratch / "fullgles-cross/batches", gl, outputs, issues)
+            break
+        except MovingJournal:
+            if attempt == 4:
+                raise
+            time.sleep(0.15)
+    report = {k: state[k] for k in ("updated_utc", "totals", "apis")}
+    report.update(
+        updated_taipei=datetime.fromisoformat(state["updated_utc"]).astimezone(ZoneInfo("Asia/Taipei")).isoformat(),
+        snapshot_sources={k: v["updated_utc"] for k, v in state["workers"].items()},
+        verified_outputs=outputs,
+        vk_cross_status=vk["status"],
+        gles_cross_status=gl["results"]["total"]["cross"],
+        vendor_recording_failures=failures,
+        vendor_playback_failures=playback,
+        driver_timing=timing,
+        unresolved=issues,
+        active_workers=active_workers(scratch),
+        pause_requested=(scratch / "repair-request.json").exists(),
+    )
+    if previous:
+        report["delta"] = delta(report, previous)
+    return report
+
+
+def render(report):
+    timing = len(report["driver_timing"])
+    lines = []
+    for label, data in [*report["apis"].items(), ("合計", report["totals"])]:
+        n, c = data["native"], data["cross"]
+        lines.append([label, f"{n['processed']:,} / {n['eligible']:,}", n["pass"], n["fail"],
+                      c["checked"], c["both"], c["one_direction"], c["no_reference"],
+                      0 if label == "Vulkan" else timing, c["pending_native_pass"]])
+    counts = table(["API", "原生已處理 / 符合條件", "原生 Pass", "原生 Fail", "交叉已查",
+                    "雙向相同", "僅單向", "無可比讀回", "DriverTiming", "Pass 待驗"], lines)
+    taipei = datetime.fromisoformat(report["updated_taipei"]).strftime("%Y-%m-%d %H:%M:%S")
+    active = len(report["active_workers"])
+    pause = "有暫停記號，請核對本輪檢查點。" if report["pause_requested"] else ""
+    change = ""
+    if "delta" in report:
+        diff = report["delta"]["totals"]
+        before = datetime.fromisoformat(report["delta"]["since_utc"]).astimezone(ZoneInfo("Asia/Taipei"))
+        change = (f"相較台灣時間 {before:%Y-%m-%d %H:%M:%S} 的快照，原生已處理 {diff['processed']:+,} 例，"
+                  f"交叉已查 {diff['checked']:+,} 例，雙向相同 {diff['both']:+,} 例。\n\n")
+    errors = len(report["unresolved"])
+    vendor = len(report["vendor_recording_failures"])
+    playback = len(report["vendor_playback_failures"])
+    slow = report["totals"]["native"]["slow_skipped"]
+    return (
+        f"**dEQP 雙向回歸**　台灣時間 {taipei}（{report['updated_utc']}）的[檢查點]({REPORT})。"
+        f"核對程序時有 {active}/4 個工作在執行。{pause}\n\n"
+        f"## 全量進度\n\n{counts}\n\n{change}"
+        f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。"
+        f"原生單次繪製逾 5 秒共 {slow} 例，未列入 Pass 或交叉檢查。"
+        f"GLES 有 {timing} 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。"
+        f"其他待查交叉問題共 {errors} 例。\n\n"
+    )
+
+
+def update(root, scratch, write=False):
+    path = root / REPORT
+    previous = json.loads(path.read_text()) if path.exists() else None
+    report = checked_report(scratch, previous)
+    text = render(report)
+    if write:
+        handoff = root / "handoff.md"
+        original = handoff.read_bytes().decode("utf-8")
+        line, _, tail = original.partition("\n")
+        if not line.startswith("# "):
+            raise ValueError("unrecognized handoff title")
+        if END in tail:
+            suffix = tail.split(END, 1)[1]
+        else:
+            # Migrate the old hand-written progress block once. Keep the
+            # resume notes and later results outside the replaceable region.
+            start = tail.index("Vulkan compute 的")
+            history = tail.find("本次從 ", 0, start)
+            suffix = "\n\n"
+            if history >= 0:
+                suffix += "### 前次暫停與恢復紀錄\n\n" + tail[history:start]
+            suffix += tail[start:]
+        path.parent.mkdir(exist_ok=True)
+        replace(path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        replace(handoff, f"{line}\n\n{text}{END}{suffix}")
+    return text
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scratch", required=True, type=Path)
+    parser.add_argument("--output-root", type=Path, default=ROOT)
+    parser.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    print(update(args.output_root, args.scratch, args.write), end="")

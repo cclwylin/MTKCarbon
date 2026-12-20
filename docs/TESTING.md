@@ -140,6 +140,14 @@ python3 tests/progress.py --scratch "$WORK" --write
 
 GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整個 framebuffer，腳本依原生 `glReadPixels` 的座標擷取相同區域，保留整幀及該區域的雜湊。間接派送則比較完整的 SSBO。原廠錄製預設會把儲存緩衝區對齊調整成 256 bytes，本輪以 `PVRCARBON_align_recommended=false` 保留 llvmpipe 回報的 16 bytes。較早的[獨立 SSBO 測試](../reports/gles-ssbo.md)直接指定 16 bytes。兩輪採用不同的分批與觀測方式，逐例測試沒有讀回時，即使同名案例在專項批次有輸出，也不會補計為通過。
 
+#### 每半小時進度報告
+
+在同一工作區執行 `python3 tests/deqp_report.py --scratch "$WORK"` 檢查預覽。加上 `--write` 會更新 [handoff.md](../handoff.md) 的進度表及 [deqp-resumed.json](../reports/deqp-resumed.json)。每次正式回報只寫入一次，程式會根據上次寫入的快照計算增量。另行維護的修正說明放在交接紀錄的 `<!-- deqp-report-end -->` 標記下方。
+
+程式對照四份摘要、交叉批次及目前執行中的程序。它核對通過案例的原生和交叉讀回雜湊，另外列出原廠錄製及播放錯誤、無讀回、驅動計時及待查差異。若批次與摘要正在先後發布，會重新取樣。持續不同時保留上次報告並檢查日誌。報告程式只讀取執行資料，排程另負責回報、處理差異與推送到 GitHub。
+
+#### GLES 讀回比對
+
 針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。
 
 GLES3 `vertex_array_objects.diff_integer` 的四次讀回要分別保留順序。這個測項讀取已啟用的頂點陣列，即使漏掉目前的整數屬性值，畫面仍可能相同。額外測試停用陣列，讓頂點著色器從 `glVertexAttribI4i`、`I4ui`、`I4iv`、`I4uiv` 各取一個分量。此環境中原廠自錄自播得到 RGBA8 `(11, 22, 0, 0)`，原生值為 `(11, 22, 33, 244)`。MTKCarbon 播放時解析四種格式，錄製時用等價的純量指令寫出向量，完整保留每個 32 位元分量。兩個交叉方向都必須與原生資料逐位元相同。這個額外測試不列入 dEQP 總數。
@@ -228,6 +236,20 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 #### Vulkan 稀疏緩衝區記憶體需求
 
 `dEQP-VK.api.buffer_memory_requirements` 的四種 `create_sparse_binding` 旗標組合，在啟用 Gallium trace 時各有一例可重現 SIGBUS。這四組的原生篩選沿用 QPA 時間上界，`create_no_flags` 和 `create_protected` 維持追蹤。索引 3394 單獨重測取得 Pass。四組共 160 例中有 128 例 Pass、32 例 NotSupported。四個原始故障案例重測皆無讀回，不計入雙向成功。詳見[單例對照與分批結果](../reports/vk-sparse-requirements.json.gz)。
+
+#### Vulkan 描述元集和外部記憶體的原生監測
+
+[這版 CTS 的描述元集重置測試](https://github.com/KhronosGroup/VK-GL-CTS/blob/c9056165c920332b4a208142a567b50b7fe3ed51/external/vulkancts/modules/vulkan/api/vktApiDescriptorPoolTests.cpp)在兩個長測項中各配置 4,096 × 2,048 個描述元集，沒有繪製。啟用 Gallium trace 後，`repeated_free_reset_long` 花 280.344 秒，後面的 `repeated_reset_long` 遇到整批 300 秒上限。使用 QPA 計時的獨立測試各花 45.799 和 39.943 秒。兩個短測項保留直接追蹤。四例都無可比讀回。
+
+對 `dEQP-VK.api.external.memory.opaque_fd` 的 42 個符合條件測項分別開關追蹤。匯入記憶體的 36 例只有在啟用追蹤時收到 SIGSEGV。另 6 例 `maintenance5` 和 `export_multiple_times` 在兩種設定下都通過，保留追蹤。只有受影響的組合改用 QPA 計時。原生工作以 `--retry-incomplete` 重跑中斷測項，全量 42 例均取得原生 Pass。詳見[逐案對照及重測](../reports/vk-native-pool-fd.json)。
+
+#### Vulkan 外部記憶體錄放
+
+使用相同 CTS、Mesa lavapipe 25.0.7 和 PVRCarbon 2026 R2。以 `make native/libfull.so native/mtk-full` 重建。用 `tests/vk_all_cross.py` 的原生 Pass 清單執行交叉錄放。`tests/repair_status.py` 的 `FD_CASES` 列出 10 個獨立測項，涵蓋 dedicated 和 suballocated 的 `dup`、`dup2`、`dup3`、`import_twice`、`send_over_socket`。[CTS 的原始碼](https://github.com/KhronosGroup/VK-GL-CTS/blob/c9056165c920332b4a208142a567b50b7fe3ed51/external/vulkancts/modules/vulkan/api/vktApiExternalMemoryTests.cpp)會經匯入記憶體寫入，再從另一份映射核對內容。
+
+原廠檔案曾在 MTK 播放的 `0x04000115` 停止。MTK 錄製曾遇到不支援的外部記憶體 `pNext`。錄製器現已支援外部緩衝區查詢、FD 匯出及匯入鏈，也會忽略 exclusive buffer 不使用的 queue family 陣列。播放器只處理 Linux `OPAQUE_FD`，以錄檔內的數字查找播放期間實際匯出的記憶體。當 `dup` 或透過 socket 傳送的動作沒有記錄，且找不到對應編號時，只有同一裝置仍有唯一可判定的來源配置才可匯入。多個可能來源、已釋放的來源或不支援的類型都會報錯。
+
+[獨立重測](../reports/vk-opaque-fd.json)包含 24 筆讀回，含長度欄位共 24,768 bytes。兩種錄製、原廠錄至 MTK 播及 MTK 自播與原生一致。MTK 檔在原廠播到第 57 個呼叫、原廠自播到第 60 個呼叫時均回報 `vkGetMemoryFdKHR` 未實作。兩者在建立裝置前相差三個帶有不支援輸出鏈的裝置查詢。測試以單例核對原廠對兩份檔案的錯誤、讀檔狀態、原生與兩份錄製的讀回，以及 MTK 播放的完整 SHA-256。已確認的原廠播放限制保留為單向 `cross_error`。沒有使用忽略錯誤的播放器選項。全量工作只計入各自正式發布的批次。
 
 #### X8_D24 三維影像複製
 

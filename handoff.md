@@ -1,14 +1,29 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸已恢復。** 2026-12-20T21:53:44Z 的[檢查點](reports/deqp-resumed.json)顯示 Vulkan 與 GLES 的原生、交叉四個工作均在執行。已查 9,991 例，其中 **6,127 例雙向相同**，較暫停前增加 3,552 例。全量尚未完成。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 06:23:45（2026-12-20T22:23:45Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
 
 ## 全量進度
 
-| API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | Pass 待驗 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 181,688 / 3,163,559 | 31,594 | 23 | 9,145 | 5,549 | 4 | 3,592 | 22,449 |
-| GLES | 12,217 / 100,708 | 10,611 | 123 | 846 | 578 | 0 | 268 | 9,765 |
-| 合計 | 193,905 / 3,264,267 | 42,205 | 146 | 9,991 | 6,127 | 4 | 3,860 | 32,214 |
+| API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 293,271 / 3,163,559 | 71,928 | 203 | 26,121 | 22,525 | 4 | 3,592 | 0 | 45,807 |
+| GLES | 30,116 / 100,708 | 27,104 | 130 | 2,014 | 1,378 | 0 | 631 | 5 | 25,090 |
+| 合計 | 323,387 / 3,264,267 | 99,032 | 333 | 28,135 | 23,903 | 4 | 4,223 | 5 | 70,897 |
+
+相較台灣時間 2026-12-21 05:53:44 的快照，原生已處理 +129,482 例，交叉已查 +18,144 例，雙向相同 +17,776 例。
+
+Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。原生單次繪製逾 5 秒共 2 例，未列入 Pass 或交叉檢查。GLES 有 5 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
+
+<!-- deqp-report-end -->
+
+### 2026-12-21 06:23 台灣時間的修正與獨立重測
+
+- [Vulkan 外部記憶體錄放 `d53e6c0`](https://github.com/cclwylin/MTKCarbon/commit/d53e6c02d551a5f8632e5dd43d19838393e86176) 支援 Linux `OPAQUE_FD` 匯出及同一裝置的匯入。10 例原廠錄製至 MTK 播放、MTK 自播都通過，共 24 筆 1,024 bytes 的讀回。原廠播放器對 MTK 與原廠自己的錄檔都在 `vkGetMemoryFdKHR` 回報 `Unimplemented`。這 10 例只能確認單向。另有 32 例沒有可比讀回、12 例一般緩衝區複製雙向通過。詳見[錄放證據](reports/vk-opaque-fd.json)。
+- 上表只算全量交叉工作已發布的案例。06:23 的快照尚未走到這 10 例。獨立重測不加進總數。全量工作到達時會逐例重錄並執行原廠自播核對。只有錄製和可播放方向的讀回均符合原生結果、兩份檔案都能完整載入，且原廠對兩者只報同一個未實作指令時，才保留為已確認的單向 `cross_error`。其他問題仍會暫停。
+- [原生測試修正 `50ab24c`](https://github.com/cclwylin/MTKCarbon/commit/50ab24c4def168c733fb896dcfcfcdcfc29aac99) 將兩個無繪製的長時間 descriptor pool 測項和 36 個受 Mesa 追蹤影響的外部記憶體匯入測項分批，改以 QPA 記錄時間上界。索引 207001、208913 的中斷紀錄及前綴都保留，兩例重試均通過。詳見[原生對照](reports/vk-native-pool-fd.json)。
+- [X8_D24 三維影像複製](#vulkan-x8_d24-三維影像複製) 在統一主機記憶體初始化後，4 個原批次案例已雙向通過，仍比對所有位元組。`make test` 已通過 182 項 Python 測試與兩組 C++ 測試。執行條件和限制見[測試文件](docs/TESTING.md#vulkan-外部記憶體錄放)。
+
+### 前次暫停與恢復紀錄
 
 本次從 2026-12-20T20:44:53Z 的暫停點繼續。原生已處理 99,030 例，交叉已查 5,945 例，雙向相同 2,575 例。當時 Vulkan 已查 5,492 例、雙向相同 2,201 例，GLES 已查 453 例、雙向相同 374 例。這些既有結果已包含在上表。恢復後採用 `3912b1a` 的錄放程式，保留新舊建置各自的結果。dEQP 沿用驅動回報的對齊值，沒有開啟 Sascha 選項 `--align-buffers`。歷史工作區的 30,966 例及先前 GLES 獨立重測的 76 例均未加計。
 
@@ -56,6 +71,14 @@ Vulkan compute 的 2,252 例原生 Pass 均已檢查，2,201 例雙向相同、5
 
 ## dEQP 修正與驗證
 
+### Vulkan X8_D24 三維影像複製
+
+[`63e2f1e`](https://github.com/cclwylin/MTKCarbon/commit/63e2f1ecc7d2549f87fc31c4df34e06a981d31f9) 修正測試環境中未初始化的 X8 資料。首例是 `dEQP-VK.api.copy_and_blit.copy_commands2.image_to_image.all_formats.depth_stencil.3d_to_3d.x8_d24_unorm_pack32_x8_d24_unorm_pack32.general_general`，索引 29458。修正前四種布局各測兩輪，每次原生與兩邊錄製各有 2 個 X8 位元組不同，兩邊各自錄製與交叉播放則一致。所有 24 次獨立對照的 D24 深度值相同。
+
+原生、兩個錄製程序與兩個播放器統一使用既有配置 `MALLOC_PERTURB_=42`、`glibc.malloc.tcache_count=0`。初始 X8 內容改變，雜湊隨之改變。原始失敗紀錄保留於批次的 `previous`。重測比較完整 16,384 bytes，包含 X8。四種布局兩輪共 8/8 雙向相同。另測 core 和 dedicated_allocation 共 8/8 相同。全量批次的 29458 至 29461 均通過，獨立測試不重複加計。見[原始失敗及重測證據](reports/vk-x8-3d.json)與[重現條件](docs/TESTING.md#x8_d24-三維影像複製)。
+
+### GLES 繪圖緩衝區與 Vulkan 稀疏資源
+
 [8f8297c](https://github.com/cclwylin/MTKCarbon/commit/8f8297cd2338362d775b670d2d058bd4d94d64bc) 修正 GLES3 的 `draw_buffers_indexed`。首個失敗案例是 `dEQP-GLES3.functional.draw_buffers_indexed.overwrite_common.common_enable_buffer_enable`。原廠錄檔中的 `glEnableiOES` 在 MTK 播放時停在 `0x0200032c`。反向錄製也會漏掉各繪圖緩衝區的混色與遮罩設定。
 
 | 獨立重測 | 原廠錄 → MTK 播 | MTK 錄 → 原廠播 | 雙向相同 |
@@ -81,12 +104,22 @@ Vulkan compute 的 2,252 例原生 Pass 均已檢查，2,201 例雙向相同、5
 cd /workspace/MTKCarbon
 source /workspace/mtk-env.sh
 python3 tests/progress.py --scratch "$WORK"
+python3 tests/deqp_report.py --scratch "$WORK"
 if test -f "$MTK_DEQP_PAUSE"; then cat "$MTK_DEQP_PAUSE"; fi
 ```
 
-本機 `$WORK` 是 `/workspace/deqp-run`。四個目錄為 `fullvk`、`fullvk-cross`、`fullgles`、`fullgles-cross`。本次已把 `user-request` 暫停記號及當時四份摘要歸檔到 `$WORK/pauses/20261220T214738Z/`。四份日誌為 `native-vk.log`、`cross-vk.log`、`native-gles.log`、`cross-gles.log`。可用 `ps -p $(cat "$WORK/pids") -o pid,etime,stat,args` 核對現有程序。工作仍在執行時不要重複啟動。
+[定期報告](docs/TESTING.md#每半小時進度報告)按台灣時間每小時的整點與半點更新。正式報告以 `python3 tests/deqp_report.py --scratch "$WORK" --write` 核對已發布批次並更新本頁及 JSON。若有新修正，請保留原始失敗證據及重測結果。
 
-若出現新暫停記號，先保留原始批次並依[修復重測流程](docs/TESTING.md#修復後再進入下一輪)單獨重現、修正及核對原始讀回。四個工作都退出後，執行 `python3 tests/regression_phase.py "$WORK" --current-run`。確認結果為 `deqp`、問題已核對且四個工作鎖均已釋放，再將該次記號另名歸檔，以 `bash "$WORK/continue.sh"` 從現有批次恢復。若回報 `repair`，先排查未解決的差異與技術錯誤。
+本機 `$WORK` 是 `/workspace/deqp-run`。四個目錄為 `fullvk`、`fullvk-cross`、`fullgles`、`fullgles-cross`。本次已把 `user-request` 暫停記號及當時四份摘要歸檔到 `$WORK/pauses/20261220T214738Z/`。四份日誌為 `native-vk.log`、`cross-vk.log`、`native-gles.log`、`cross-gles.log`。可用 `ps -o pid,etime,stat,args -p "$(cat "$WORK/pids")"` 核對現有程序。若程序狀態為 `Z`，代表它已退出。工作仍在執行時不要重複啟動。
+
+若出現新暫停記號，先保留原始批次並依[修復重測流程](docs/TESTING.md#修復後再進入下一輪)單獨重現、修正及核對原始讀回。四個工作都退出後，執行 `python3 tests/regression_phase.py "$WORK" --current-run`。確認結果為 `deqp`、問題已核對且四個工作鎖均已釋放，再將該次記號另名歸檔，執行下列命令從現有批次恢復。若回報 `repair`，先排查未解決的差異與技術錯誤。
+
+```bash
+mkdir -p "$WORK/resumed"
+nohup setsid -f bash "$WORK/continue.sh" >> "$WORK/resumed/launcher.log" 2>&1 </dev/null
+```
+
+若雲端工作中斷且未建立暫停記號，仍先核對進度、日誌和四個工作鎖。只在所有工作都已退出且狀態為 `deqp` 時使用上述啟動命令。部分工作仍在執行時只補啟缺少的工作。啟動後核對各摘要和新批次確實持續更新。
 
 新機請依[建置說明](README.md#建置與使用)和[全量流程](docs/TESTING.md#全量-deqp-執行)建立新目錄。四個工作共用 `export MTK_DEQP_PAUSE="$WORK/repair-request.json"`。整批檢查點只保存在工作區，GitHub 的統計快照無法取代它們。
 
