@@ -1,20 +1,31 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸**　台灣時間 2026-12-21 07:09:56（2026-12-20T23:09:56Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 07:57:44（2026-12-20T23:57:44Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
 
 ## 全量進度
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 324,962 / 3,163,559 | 88,882 | 204 | 40,546 | 36,950 | 4 | 3,592 | 0 | 48,336 |
-| GLES | 40,782 / 100,708 | 37,679 | 130 | 2,829 | 1,965 | 0 | 855 | 9 | 34,850 |
-| 合計 | 365,744 / 3,264,267 | 126,561 | 334 | 43,375 | 38,915 | 4 | 4,447 | 9 | 83,186 |
+| Vulkan | 330,040 / 3,163,559 | 91,564 | 204 | 54,477 | 50,881 | 4 | 3,592 | 0 | 37,087 |
+| GLES | 48,846 / 100,708 | 45,456 | 130 | 3,224 | 2,295 | 0 | 920 | 9 | 42,232 |
+| 合計 | 378,886 / 3,264,267 | 137,020 | 334 | 57,701 | 53,176 | 4 | 4,512 | 9 | 79,319 |
 
-相較台灣時間 2026-12-21 06:31:30 的快照，原生已處理 +19,929 例，交叉已查 +9,679 例，雙向相同 +9,577 例。
+相較台灣時間 2026-12-21 07:09:56 的快照，原生已處理 +13,142 例，交叉已查 +14,326 例，雙向相同 +14,261 例。
 
 Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。原生單次繪製逾 5 秒共 3 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
 
 <!-- deqp-report-end -->
+
+### 2026-12-21 07:30 台灣時間的回歸修正
+
+- **07:20 暫停，07:32 恢復。** 第 48 批的 `dEQP-GLES31.functional.stencil_texturing.format.depth32f_stencil8_2d_array` 原生通過。MTK 播放器不認得原廠的 `0x21f`，錄製器又漏記 `glTexStorage3DEXT`，導致原廠播放時 `glTexSubImage3D` 回報 `GL_INVALID_OPERATION`。[修正 242d545](https://github.com/cclwylin/MTKCarbon/commit/242d54555fecd777342d4026dc21f6f36fae2390) 補齊錄放指令和單位元組模板上傳。原例重試的 7 層共 59,696 bytes，兩向都與暫停前的原生讀回一致。[模板紋理 14 例](reports/gles31-stencil-texturing.json.gz)逐例符合全量結果，32 次讀回每方向 2,282,368 bytes，MTK 自播也一致。修正前失敗的 5 份原廠錄檔都已成功重播。
+- **07:34 暫停，07:37 恢復。** 第 49 批的 `state_query.boolean.sample_mask_getinteger64` 因播放器不支援 `GL_SAMPLE_MASK` 查詢而中斷。[修正 12a207b](https://github.com/cclwylin/MTKCarbon/commit/12a207bace6b96c91061d31914a2f0a1813e6004) 新增 56 種純量狀態與 10 種綁定查詢，驗證 64 位元結果，並處理程式管線的建立、綁定、刪除和編號重用。[111 例獨立對照](reports/gles31-state64.json.gz)原有 66 例被拒絕，修正後兩輪各 140 次查詢均符合驅動值。原例重試與獨立測項都沒有影像或緩衝區讀回，保留 `NoReference`。
+- **07:38 暫停，07:42 恢復。** Vulkan 的 `00173272` 批次在 `resolve_image.copy_with_regions_before_resolving.4_bit` 遇到原廠指令 `0x0400007a`。舊 MTK 錄檔漏記核心 `vkCmdResolveImage`，但反向讀回仍能碰巧相同。[修正 cc52ac0](https://github.com/cclwylin/MTKCarbon/commit/cc52ac0ee545c6318e9dd5b4e916572b86ac7e80) 後直接比對原廠與 MTK 錄檔的 13 筆解析區域。[原批次 11 例](reports/vk-resolve-regions.json.gz)雙向及 MTK 自播均與原生相同，每方向 8,671,232 bytes，另核對長度欄位。
+- **07:42 暫停，07:49 恢復。** Vulkan 的 `00173528` 批次首例單獨通過。第 46 例的兩層 RGBA32F 共 32 MiB，超過觀測器原本的 16 MiB 上限。完整讀回後又發現缺少 `vkGetPhysicalDeviceFormatProperties2`，以及錄製器將 GPU 尚未寫完的影像誤記為主機上傳。[修正 ee616b2](https://github.com/cclwylin/MTKCarbon/commit/ee616b223c1166ebc14ffbe128bb4127d43341d2) 保留顯式 flush 與一般緩衝區追蹤，排除符合條件的獨立 optimal 影像自動取樣。大型單例另有暫存空間上限。[48 例共 68 次讀回](reports/vk-copy-image-mapping.json.gz)均已雙向相同。另 5 個單例兩向各 100,761,600 bytes，MTK 自播也相同。
+- **07:50 暫停，07:51 恢復。** GLES 第 51 批的 `synchronization.inter_call.with_memory_barrier.image_write_read` 直接呼叫 `glDispatchCompute(512, 512, 1)`，超出播放器原設的 65,536 個工作群組。[修正 e10690d](https://github.com/cclwylin/MTKCarbon/commit/e10690d85f031f556263ccb9fc8ab475353c3ecd) 將直接派送上限調整為 262,144 組，各軸上限 65,535，並檢查錄製時的錯誤。原例重試的 1,048,576 bytes SSBO 與原生相同。[6 例獨立驗證](reports/gles31-sync-dispatch.json.gz)雙向各 6,291,456 bytes，MTK 自播也相同。整例超過 5 秒不觸發 `SlowTimeout`，仍只看 Mesa 單次直接繪製。
+- **07:51 暫停，07:55 恢復。** Vulkan 的 `00173784` 批次有 3 例僅原廠錄至 MTK 播出現差異，首例為 `use_after_copy.a8b8g8r8_srgb_pack32.general.32x32x1_regions`。三例分別單跑均通過。以同一批 14 例做[記憶體追蹤對照](reports/vk-use-after-copy.json.gz)，原廠 `compare` 模式 13 輪中，MTK 播放有 2 輪與原生不同，原廠自播也有 3 輪不同。`page_guard` 的 13 輪及另外 3 個大型單例，原生、兩邊錄製時的讀回、兩向重播和原廠自播全部一致。[修正 b441156](https://github.com/cclwylin/MTKCarbon/commit/b441156ce7ac52f109f60dbf7905be27813d3b55) 僅對 `api.copy_and_blit.core.use_after_copy` 選用 `page_guard`，其他群組沿用 `compare`。[獨立測試 f022ee6](https://github.com/cclwylin/MTKCarbon/commit/f022ee650a3946ede33334a5869d122e233ae46a) 也按模式分組，保留檢查點順序。全量只重試 3 例，兩向均符合原生，另外 11 例原樣保留。
+
+原批次與已解除的暫停記號保存在 `$WORK/resumed/` 下的 `gles-stencil-array`、`gles-state64`、`vk-resolve-regions`、`vk-resolve-layout`、`gles-sync-barrier`、`vk-use-after-msaa`。獨立對照均未加進全量統計。`make test` 通過 196 項 Python 測試及兩個 C++ 測試程式。
 
 ### 2026-12-21 07:13 台灣時間的 GLES 影像與紋理修正
 
