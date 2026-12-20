@@ -52,6 +52,23 @@ bash tests/sascha90.sh "$WORK/sync/bin" "$WORK/synchronized"
 
 原版結果若有差異，第一個 `sascha90.sh` 會回傳非零。`sync_cull.sh` 只在新目錄修正一個範例，其餘繼續使用原始執行檔。
 
+#### Sascha 90 錄檔大小
+
+使用相同的 `sync/bin`，兩個錄製器各自執行一次。原廠使用 `memory_tracking_mode=compare`、關閉額外截圖並使用預設壓縮。89 例各取一張 160×90 的首幀，`renderheadless` 取 1024×1024 的離屏輸出。核對包含 alpha 的 RGBA8。裁切檔、負向對照和 PNG 都不列入大小統計。
+
+```bash
+python3 tests/summary90.py "$WORK/synchronized"
+python3 tests/sascha_sizes.py "$WORK/synchronized" | tee "$WORK/synchronized/sascha90-sizes.json"
+```
+
+`summary90.py` 重新開啟六份讀回，核對原生、兩側錄製時的畫面及各次播放。大小報告要求 90 個不同案例、180 個通過的方向和相同的錄製畫面，逐檔核對 SHA-256 與長度。遇到重測時只讀取報告選定的那次錄檔。結果寫入 `sascha90-sizes.csv`。
+
+- `pvr_bytes`、`mtk_bytes` 是完整的 `.pvrcbn` 檔案大小。`delta_bytes` 是 MTK 減原廠，`delta_pct` 的分母是原廠大小。整體百分比用兩側總量計算。
+- `uncompressed_bytes` 與 `compressed_bytes` 分別加總 ZIP 目錄內所有成員的解壓長度和壓縮長度，兩者都不含 ZIP 檔頭及目錄。
+- `sum_absolute_delta_bytes` 逐對取絕對差再相加，可避免不同案例的正負差異相抵。`within_one_percent` 是相對差距不超過 1% 的案例數。這兩項只描述檔案大小，畫面仍需逐位元一致。
+
+原始基準使用 `5a70fcc` 的錄製器。新版也調整了實體裝置描述和外部記憶體更新，單獨切換 `--compression deflate` 只改壓縮格式。參考[交接與逐案報告](../handoff.md#sascha-90-錄檔大小)。
+
 ### dEQP-VK
 
 版本 `c9056165c920332b4a208142a567b50b7fe3ed51`。`VK_DATA` 指向同版本 `external/vulkancts/data/vulkan`。完整資源包含 Amber 測例，須與可執行檔匹配。以下命令重建 1,000 張 blend 影像、全部群組清單、各組前八案與追加抽測。
@@ -196,7 +213,7 @@ python3 tests/regression_phase.py "$WORK"
 
 GLES 會在 `fullgles-cross/retries/` 保存原批次及各次嘗試。已有參考值時，重測必須保持原生 SHA-256、區域、長度資訊及讀回格式。只做查詢且無原生讀回時，解碼錯誤仍會觸發修復，修好後也不計入雙向成功。Vulkan 如需重測技術錯誤，可另選 `--retry-errors`，但會包含原廠無法錄製的四個驅動測試。
 
-後兩個命令核對本次保存的清單。發現待修項目會回報 `repair`，修復後尚有測例待跑時為 `deqp`。待所有原生與交叉工作結束且沒有待修正的差異，才會回報 `benchmark`。此時才可在新目錄依次執行完整 benchmark 和 Sascha。以往報告只供核對，不作本次新結果。
+後兩個命令核對本次保存的清單。發現待修項目會回報 `repair`，修復後尚有測例待跑時為 `deqp`。待所有原生與交叉工作結束且沒有待修正的差異，才會回報 `benchmark`。完整回歸屆時在新目錄依次執行 benchmark 和 Sascha。暫停 dEQP 期間的 Sascha 錄檔大小實驗單獨記錄。以往報告只供核對，不作本次新結果。
 
 Vulkan 主要命令緩衝區會忽略 `pInheritanceInfo`。錄製器保留原本傳給驅動的參數，保存時移除被忽略的指標。次級命令緩衝區照常處理。四個驅動測例觸發原廠的無效指標診斷或錄製程序中止，保留完整的原廠錯誤和反向成功紀錄。另有 12 個 X8_D24 blit 先前合批執行時各次原生讀回不穩定，改為獨立執行後，兩輪皆逐位元相同，連 X8 也原樣比對。見[重複驗證](../reports/vk-repair-x8.json)。
 

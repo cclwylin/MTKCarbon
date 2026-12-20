@@ -1,8 +1,26 @@
 # MTKCarbon 交接紀錄
 
-**目前階段為 dEQP 全量雙向錄放，仍在進行。** 先核對本機四份摘要及暫停記號。完成 dEQP 並處理差異後，再跑 benchmark 與 Sascha 90。
+**dEQP 已依要求暫停，四個工作都已存檔退出。** 本輪獨立驗證 Sascha 90 例的錄檔大小與雙向播放。dEQP 檢查點保留在原工作區，未自動續跑。
 
-## 本輪修正與驗證
+## Sascha 90 錄檔大小
+
+[新版錄製器 `892685e`](https://github.com/cclwylin/MTKCarbon/commit/892685eacb1ba11ec01a29504a0aab1612b93d2b) 的 90 份 `.pvrcbn` 合計比 PVRCarbon 小 **173,191 bytes（0.0194%）**。兩次獨立錄製的原生畫面逐例相同。兩輪各 180 個方向、18,641,408 bytes 均為 0 bit 差異，包含 alpha。新版另以 MTK 自播 90 份 MTK 錄檔，9,320,704 bytes 均相同。
+
+| 測試 | 原廠 bytes | MTK bytes | 總差率 | 逐案絕對差合計 bytes | 相差 ≤1% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [原版 Deflate](reports/sascha90-deflate-sizes.csv) | 893,383,313 | 944,202,255 | +5.6884% | 55,052,932 | 9/90 |
+| 原版副本只改用 Zstandard | 893,383,313 | 893,519,955 | +0.0153% | 837,174 | 53/90 |
+| [新版直接錄製](reports/sascha90-sizes.csv) | 893,383,656 | 893,210,465 | −0.0194% | 221,745 | 60/90 |
+
+兩輪各用相同的執行檔、素材、驅動和首幀設定重新錄製，原廠總量也相差 343 bytes。中間一列用原版 MTK 錄檔的副本驗證壓縮效果，逐一解壓核對內容的 SHA-256，未計入播放次數。總差率以各輪原廠總量為分母。重壓副本的總差率更接近零，新版直接錄製的逐案絕對差合計最小，較原版降低 **99.60%**。
+
+- **逐案差距**　與原版相比，86 例更接近原廠。另 4 例為 `multiview`、`textoverlay`、`texturesparseresidency`、`viewportarray`。新版共 84 例較小、6 例較大，沒有完全等長的檔案。最大位元組差距是 `vertexattributes`，MTK 大 22,685 bytes（0.0153%）。
+- **離屏案例**　相對差距最大的是 `renderheadless`。原廠 6,726 bytes，專用模式 1,919 bytes，減少 71.47%。專用模式重建固定繪圖流程，省略部分查詢和上傳步驟。另用 `full` 層及離屏觀測器錄製同一程式，取得 5,175 bytes，兩邊播放均與原生相同。此補測未替換主表的專用模式。
+- **實作**　`full` 和 `renderheadless` 預設以 4 MiB 分塊寫入可定位的 Zstandard。`full` 另記錄真實裝置能力，並把大於 256 KiB 的映射更新放入同一 ZIP 的資料成員。兩側各有 71 例帶外部資料。原廠另有 3 例分開儲存各執行緒的指令，MTK 將指令寫入同一條串流。原廠與 MTK 的查詢、描述欄位及記憶體更新範圍仍可不同。ZIP 目錄所列解壓總量分別是 2,140,103,964 與 2,130,511,756 bytes。
+- **讀取修正**　[`68d7c71`](https://github.com/cclwylin/MTKCarbon/commit/68d7c7158238993fbeb631451137ac67ae44c9d7) 修正未對齊外部更新的下一筆 UID 位置。另測 13 筆外部更新，含長度欄位共 7,221,606 bytes，原廠與 MTK 的 Zstandard、Deflate 三份資料逐位元組一致。
+- **重現**　依[測試說明](docs/TESTING.md#sascha)建置與執行 `tests/sascha90.sh`。只有 `computecullandlod` 使用 `sync_cull.sh` 同步修正。89 例取 160×90 首幀，另 1 例為 1024×1024。見[新版雙向結果](reports/sascha90-zstd.csv)、[逐案大小](reports/sascha90-sizes.csv)及[兩輪雜湊、重壓對照與補測](reports/sascha90-size-checks.json.gz)。本機資料保存在 `/workspace/sascha/deflate` 與 `/workspace/sascha/final`。
+
+## dEQP 修正與驗證
 
 [8f8297c](https://github.com/cclwylin/MTKCarbon/commit/8f8297cd2338362d775b670d2d058bd4d94d64bc) 修正 GLES3 的 `draw_buffers_indexed`。首個失敗案例是 `dEQP-GLES3.functional.draw_buffers_indexed.overwrite_common.common_enable_buffer_enable`。原廠錄檔中的 `glEnableiOES` 在 MTK 播放時停在 `0x0200032c`。反向錄製也會漏掉各繪圖緩衝區的混色與遮罩設定。
 
@@ -11,21 +29,23 @@
 | 修正前 `3e59dc8` | 0/76 | 42/76 | 0/76 |
 | 修正後 `8f8297c` | 76/76 | 76/76 | 76/76 |
 
-每個方向核對 302 次讀回，共 13,107,200 bytes。76 例的原生參考雜湊在修正前後一致。另通過 151 項單元測試及 `bash tests/trim_gles.c` 的整幀與單次繪製裁切比對。詳見[逐例資料](reports/gles-draw-buffers-indexed.json.gz)及[重測指令](docs/TESTING.md#gles3-各繪圖緩衝區的混色與色彩遮罩)。
+每個方向核對 302 次讀回，共 13,107,200 bytes。76 例的原生參考雜湊在修正前後一致。另通過 163 項單元測試及 `bash tests/trim_gles.c` 的整幀與單次繪製裁切比對。詳見[逐例資料](reports/gles-draw-buffers-indexed.json.gz)及[重測指令](docs/TESTING.md#gles3-各繪圖緩衝區的混色與色彩遮罩)。
 
 在 Vulkan 原生篩選中，啟用 Gallium trace 時，`max_size_sparse` 收到 SIGSEGV，四種稀疏緩衝區繫結案例則收到 SIGBUS。針對這些案例，原生篩選改用既有的 QPA 計時上界，保留原本的 Pass 或 Fail 判定。單例重測皆通過，觀測器未取得讀回。詳見[最大稀疏緩衝區](reports/vk-max-size-sparse.json)和[稀疏繫結對照](reports/vk-sparse-buffer-creation.json)。
 
+`api.buffer_memory_requirements` 的四組稀疏旗標也各有一例重現 SIGBUS。[`5a70fcc`](https://github.com/cclwylin/MTKCarbon/commit/5a70fcc1203252e8f6e4e10922352936e1cac30f) 套用同一種原生分批方式。[160 例重測](reports/vk-sparse-requirements.json.gz)中有 128 例 Pass、32 例 NotSupported。
+
 ## 全量進度
 
-以下是 **2026-12-20T20:40:31Z** 的快照。這台機器重新建立清單與批次，原有交接快照的 30,966 例雙向成功及本次獨立重測的 76 例均不累加。GLES 前 64 筆交叉紀錄來自修正前的建置，每筆保有建置識別碼。
+以下是 **2026-12-20T20:44:53Z** 的快照。這台機器重新建立清單與批次，原有交接快照的 30,966 例雙向成功及本次獨立重測的 76 例均不累加。GLES 前 64 筆交叉紀錄來自修正前的建置，每筆保有建置識別碼。
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 無可比讀回 | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 69,806 / 3,163,559 | 3,926 | 1 | 1,467 | 1,433 | 34 | 2,459 |
-| GLES | 3,941 / 100,708 | 3,279 | 87 | 247 | 225 | 22 | 3,032 |
-| 合計 | 73,747 / 3,264,267 | 7,205 | 88 | 1,714 | 1,658 | 56 | 5,491 |
+| Vulkan | 92,088 / 3,163,559 | 11,285 | 7 | 5,492 | 2,201 | 3,291 | 5,793 |
+| GLES | 6,942 / 100,708 | 5,868 | 108 | 453 | 374 | 79 | 5,415 |
+| 合計 | 99,030 / 3,264,267 | 17,153 | 115 | 5,945 | 2,575 | 3,370 | 11,208 |
 
-GLES 3.1 的 `functional.compute` 已查完 195 例，其中 194 例雙向相同，`basic.empty` 沒有可比對的讀回。這些案例已列入上表。
+Vulkan compute 的 2,252 例原生 Pass 均已檢查，2,201 例雙向相同、51 例無讀回。GLES 3.1 的 `functional.compute` 已查完 195 例，其中 194 例雙向相同，`basic.empty` 沒有可比對的讀回。[這些案例](reports/deqp-compute-cross.json.gz)已列入上表。以上 dEQP 進度取得於新版錄製器合併前。
 
 原生 Pass 才進入交叉錄放。兩方向各自建立 `.pvrcbn`，將實際讀回和原生結果逐位元比對。影像包含 alpha 和浮點原始位元，另核對讀回數量、長度、順序與適用的矩形範圍。無參考值、單向相同、未完成及驅動計時測項都不算雙向成功。原生 Fail 與錄放錯誤分開處理。
 
@@ -44,7 +64,7 @@ python3 tests/progress.py --scratch "$WORK"
 if test -f "$MTK_DEQP_PAUSE"; then cat "$MTK_DEQP_PAUSE"; fi
 ```
 
-`$WORK` 為 `/workspace/deqp-run`。四個目錄是 `fullvk`、`fullvk-cross`、`fullgles`、`fullgles-cross`。同一環境的工作全數停止且無待修項目時，可執行 `bash "$WORK/continue.sh"` 續跑。若有新差異，先保存原始批次，依[重測流程](docs/TESTING.md#修復後再進入下一輪)單獨重現、修正並核對原始參考資料，再將暫停記號歸檔。這次獨立重測保留於 `indexed-before` 與 `indexed-fixed`。
+`$WORK` 為 `/workspace/deqp-run`。四個目錄是 `fullvk`、`fullvk-cross`、`fullgles`、`fullgles-cross`。目前暫停記號的 `case` 是 `user-request`。收到續跑指示後，先核對四份摘要及暫停記號，確認無待修項目，將這份記號另名歸檔，再執行 `bash "$WORK/continue.sh"` 續跑。若有新差異，先保存原始批次，依[重測流程](docs/TESTING.md#修復後再進入下一輪)單獨重現、修正並核對原始參考資料，再將暫停記號歸檔。GLES 的獨立重測保留於 `indexed-before` 與 `indexed-fixed`。
 
 新機請依[建置說明](README.md#建置與使用)和[全量流程](docs/TESTING.md#全量-deqp-執行)建立新目錄，四個工作共用 `export MTK_DEQP_PAUSE="$WORK/repair-request.json"`。舊版 `repair_status.py` 和 `regression_phase.py` 會核對特定的 3,025 筆 Vulkan API 歷史案例。新目錄尚未涵蓋這些案例時會回報 `incomplete checkpoint set`，不可拿歷史資料補入新進度。
 
@@ -53,7 +73,7 @@ if test -f "$MTK_DEQP_PAUSE"; then cat "$MTK_DEQP_PAUSE"; fi
 | 要追查的流程 | 起點與資料流 |
 | --- | --- |
 | 指令與設定 | [MTKCarbon](MTKCarbon) 的 `record`、`inspect`、`play` 負責選擇模式與輸出結果。`auto` 依程式名及指令特徵判斷。一般 Vulkan 應用可明確指定 `--profile full`。 |
-| 錄檔格式 | [bundle.py](bundle.py) 讀取 ZIP 內的 calls 部分。[reader.py](reader.py) 解析中繼資料和區塊，[writer.py](writer.py) 提供共用寫入函式。`inspect --calls` 僅列出候選指令，詳見[格式筆記](docs/FORMAT.md)。 |
+| 錄檔格式 | [capture_zip.py](capture_zip.py) 寫入 ZIP 成員，[bundle.py](bundle.py) 解壓並驗證資料。[reader.py](reader.py) 解析中繼資料和區塊，[writer.py](writer.py) 提供共用寫入函式。`inspect --calls` 僅列出候選指令，詳見[格式筆記](docs/FORMAT.md)。 |
 | Vulkan | [full.py](full.py) 啟用錄製層並封裝事件。[full_stream.py](full_stream.py) 合併各執行緒指令及外部資料，交給 `native/mtk-full` 重播。[Makefile](Makefile) 以 `vk.xml`、`native/opcodes.json` 和兩支 `gen_*.py` 產生 C++，修改編解碼器時要改產生器或標頭檔。 |
 | 讀回與專用模式 | `tests/rgba` 和 `tests/aster_readback` 在執行時負責畫面與離屏緩衝區讀回。另有 `transfer`、`clear`、`compute`、`triangle` 等專用模式，只重建特定工作負載。 |
 | EGL / GLES | [native/gles_layer.cpp](native/gles_layer.cpp) 攔截並轉送呼叫，[gles_record.py](gles_record.py) 封裝事件，[gles_play.py](gles_play.py) 透過 ctypes 在本機 EGL 重建物件和執行指令。 |

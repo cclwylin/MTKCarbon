@@ -2,9 +2,9 @@
 
 在 Linux x86-64 錄製 Vulkan 與部分 EGL / OpenGL ES 呼叫，寫入 `.pvrcbn`，並重播支援的原廠錄檔。測試環境使用 Debian 13、Mesa lavapipe / llvmpipe 與 PVRCarbon 2026 R2（0.17，26.2@4801535a0756）。[格式筆記](docs/FORMAT.md) 只描述已驗證的資料結構。不同版本、Android、其他 ABI 和一般應用程式的相容性仍待驗證。
 
-[建置與使用](#建置與使用) · [轉換與裁切](docs/TRIM.md) · [重現步驟](docs/TESTING.md) · [dEQP 交接與原始碼導覽](handoff.md) · [Sascha 90 測試結果](reports/sascha90.csv)
+[建置與使用](#建置與使用) · [轉換與裁切](docs/TRIM.md) · [重現步驟](docs/TESTING.md) · [dEQP 交接與原始碼導覽](handoff.md) · [Sascha 90 測試結果](reports/sascha90-zstd.csv)
 
-此儲存庫包含錄製器、播放器、轉檔和裁切工具、測試程式與六份小型範例。原廠工具、完整場景素材和大型錄檔須另行準備。`reports/` 保留部分回歸測試的比對資料，完整 dEQP 驗證仍在進行中。
+此儲存庫包含錄製器、播放器、轉檔和裁切工具、測試程式與六份小型範例。原廠工具、完整場景素材和大型錄檔須另行準備。`reports/` 保留部分回歸測試的比對資料，完整 dEQP 驗證尚未結束，最新進度見[交接紀錄](handoff.md)。
 
 ## 建置與使用
 需要 Python 3.11 以上、C11、C++17、GNU Make、Vulkan headers、loader、registry `vk.xml` 與 Mesa 軟體驅動。實測 Vulkan SDK 1.4.309。GLES 另需 EGL / GLES 3.1 開發標頭與函式庫。可用 `VK_XML=/path/to/vk.xml` 指定和 headers 同一版本的 registry。請使用全新輸出路徑。
@@ -33,6 +33,8 @@ cmp live.rgba replay.rgba
   --buffer-size 4096 -o blend.raw
 sha256sum blend.raw
 ```
+
+`full` 和 `renderheadless` 預設寫入可定位的 Zstandard（ZIP method 93）。若下游工具需要 Deflate，可在 `record` 的 `--` 前加入 `--compression deflate`。詳見 [Sascha 90 錄檔大小比較](handoff.md#sascha-90-錄檔大小)。
 
 只對可信來源的錄檔執行回放。播放器會提交包含 SPIR-V 的實際 GPU 工作，不能當作不受信任檔案的安全隔離環境。專案附 6 份小型錄檔，部分含 Sascha Willems 的編譯著色器，見 [MIT 授權](examples/SaschaWillems-LICENSE.md)。
 
@@ -64,7 +66,7 @@ Vulkan 55 組、GLES 137 組均已跑過原生抽測。Vulkan 合併原版 dEQP 
 | [Aztec Ruins Normal](reports/aztec60.md) | 60/60 | 60/60 | Vulkan，0–59 秒，每秒一幀 |
 | [Manhattan 3.0 與 3.1](reports/manhattan.md) | 120/120 | 120/120 | GLES，兩個場景各 60 秒 |
 | Solar Bay V4、InVitro 2.0 | 120/120 | 120/120 | 0–59 秒，每秒一幀，InVitro 跨四段鏡頭 |
-| [Sascha 90](reports/sascha90.csv) | 90/90 | 90/90 | 89 份 160×90 首幀，另有 1024×1024 離屏圖 |
+| [Sascha 90](reports/sascha90-zstd.csv) | 90/90 | 90/90 | 89 份 160×90 首幀，另有 1024×1024 離屏圖 |
 | [vkmark 預設 13 項](reports/vkmark60.json) | 780/780 | 780/780 | 每項連續 60 幀 RGBA8 |
 | InVitro2、SNL | 120/120 | 120/120 | 各 60 幀 RGBA8 |
 | Helios V4、V6 RT / CS / FS | 240/240 | 240/240 | 每模式 60 幀，每幀兩層 RGBA32F |
