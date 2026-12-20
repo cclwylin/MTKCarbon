@@ -568,7 +568,7 @@ class GLESWireTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "limit mismatch"):
                     player.gl(0xB8)
 
-    def test_tessellation_limits_require_one_live_integer64_value(self):
+    def test_tessellation_and_geometry_limits_require_one_live_integer64_value(self):
         player = Player.__new__(Player)
         player.current = 1
         def query(pname, data):
@@ -576,7 +576,8 @@ class GLESWireTests(unittest.TestCase):
             data[0] = 32
         call = Mock(side_effect=query)
         player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=call), check=Mock())
-        for pname in (0x8E7D, 0x8E7E, 0x8E72, 0x8221, 0x8E1F, 0x90D8):
+        for pname in (0x8E7D, 0x8E7E, 0x8E72, 0x8221, 0x8E1F, 0x90D8,
+                      0x9123, 0x9124, 0x8DE0, 0x92D5, 0x8A32, 0x825E, 0x9317):
             player.s = stream(struct.pack("<IQQQq", pname, 1, 0, 1, 32))
             player.gl(0xB8)
             player.s = stream(struct.pack("<IQQQq", pname, 1, 0, 1, 32 + (1 << 32)))

@@ -859,25 +859,42 @@ extern "C" void GL_APIENTRY glDispatchCompute(GLuint x, GLuint y, GLuint z) {
     gl<decltype(&glDispatchCompute)>("glDispatchCompute")(x, y, z);
     recordGL(0xfc, x, y, z);
 }
-// Only dereference client memory for formats with a known transfer size.
-// Include unpack alignment between rows, not after the last row.
-static size_t pixelBytes(GLsizei w, GLsizei h, GLenum fmt, GLenum type, GLsizei depth = 1) {
-    if (w < 1 || h < 1 || depth < 1 || w > 8192 || h > 8192 || depth > 2048)
-        return 0;
+// Packed types describe a whole texel, scalar types describe one component.
+static constexpr int texelBytes(GLenum fmt, GLenum type) {
     int channels = fmt == GL_RGBA || fmt == GL_RGBA_INTEGER ? 4 :
                    fmt == GL_RGB ? 3 : fmt == GL_RG || fmt == GL_LUMINANCE_ALPHA ? 2 :
                    fmt == GL_RED || fmt == GL_RED_INTEGER || fmt == GL_DEPTH_COMPONENT ||
                    fmt == GL_ALPHA || fmt == GL_LUMINANCE ? 1 : 0;
-    int bytes = type == GL_UNSIGNED_BYTE ? 1 :
-                type == GL_HALF_FLOAT || type == GL_UNSIGNED_SHORT ? 2 :
-                type == GL_FLOAT || type == GL_UNSIGNED_INT ? 4 : 0;
+    int bytes = type == GL_UNSIGNED_BYTE || type == GL_BYTE ? 1 :
+                type == GL_HALF_FLOAT || type == GL_UNSIGNED_SHORT || type == GL_SHORT ? 2 :
+                type == GL_FLOAT || type == GL_UNSIGNED_INT || type == GL_INT ? 4 : 0;
     int bpp = bytes * channels;
     if (type == GL_UNSIGNED_SHORT_5_6_5 && fmt == GL_RGB) bpp = 2;
+    if (fmt == GL_RGB &&
+        (type == GL_UNSIGNED_INT_10F_11F_11F_REV || type == GL_UNSIGNED_INT_5_9_9_9_REV))
+        bpp = 4;
+    if (fmt == GL_RGBA && type == GL_UNSIGNED_INT_2_10_10_10_REV) bpp = 4;
     if (fmt == GL_RGBA &&
         (type == GL_UNSIGNED_SHORT_4_4_4_4 || type == GL_UNSIGNED_SHORT_5_5_5_1))
         bpp = 2;
     if (type == GL_UNSIGNED_INT_24_8 && fmt == GL_DEPTH_STENCIL) bpp = 4;
     if (type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV && fmt == GL_DEPTH_STENCIL) bpp = 8;
+    return bpp;
+}
+static_assert(texelBytes(GL_RED_INTEGER, GL_INT) == 4);
+static_assert(texelBytes(GL_RGBA_INTEGER, GL_SHORT) == 8);
+static_assert(texelBytes(GL_RGBA, GL_BYTE) == 4);
+static_assert(texelBytes(GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV) == 4);
+static_assert(texelBytes(GL_RGB, GL_UNSIGNED_INT_5_9_9_9_REV) == 4);
+static_assert(texelBytes(GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV) == 4);
+static_assert(texelBytes(GL_RED, GL_UNSIGNED_INT_2_10_10_10_REV) == 0);
+
+// Only dereference client memory for formats with a known transfer size.
+// Include unpack alignment between rows, not after the last row.
+static size_t pixelBytes(GLsizei w, GLsizei h, GLenum fmt, GLenum type, GLsizei depth = 1) {
+    if (w < 1 || h < 1 || depth < 1 || w > 8192 || h > 8192 || depth > 2048)
+        return 0;
+    const int bpp = texelBytes(fmt, type);
     if (!bpp) return 0;
     GLint align = 0;
     gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_UNPACK_ALIGNMENT, &align);
@@ -1685,7 +1702,9 @@ static void texture3D(GLenum target, GLint level, GLint internal, GLint x, GLint
                       const void *data, bool subImage) {
     if (!commands())
         return;
-    if ((target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY) || level < 0 || border ||
+    const bool cubeArray = target == GL_TEXTURE_CUBE_MAP_ARRAY;
+    if ((target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY && !cubeArray) ||
+        (cubeArray && !subImage && (w != h || d % 6)) || level < 0 || border ||
         w < 0 || h < 0 || d < 0 || w > 8192 || h > 8192 || d > 2048 ||
         size_t(w) * h * d > maxBuffer) {
         event(0xffffffffu);

@@ -160,6 +160,15 @@ GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整
 
 重跑上述群組的 37 例 `state_query`、9 例 `tesscoord` 和 4 例 `winding`，逐例和全量批次核對。[50 例核對紀錄](../reports/gles31-tessellation.json.gz)中，前 46 例均沒有可比對的影像或緩衝區讀回，保留為 `NoReference`。4 例繞序測試共 8 張影像，兩個方向的讀回都符合原生值。
 
+#### GLES 3.1 影像讀寫與紋理上傳
+
+`image_load_store`、`synchronization` 和 `geometry_shading` 的交叉測試保留 Mesa 原生擴充。三組首例在停用擴充時都曾由 QPA 回報 GLSL ES 3.20 不可用。使用上方的 GLES 全量環境，從 `dEQP-GLES31.functional` 選取下列測項逐例測試。核對原生、MTK 錄製、兩向播放的讀回，另比較 MTK 自播與原廠播放同一份 MTK 錄檔的所有輸出。[獨立結果及第 46 批重試](../reports/gles31-image-uploads.json.gz)不增加全量統計。
+
+- `image_load_store.2d.store`、`image_load_store.2d.load_store` 各 13 種格式，每例核對 65,536 bytes SSBO。後者有 5 種格式原先在錄製時拒絕帶符號整數上傳。
+- `synchronization.in_invocation.image_write_read` 上傳 256 × 2048 個 `GL_RED_INTEGER`、`GL_INT` 紋素，合計 2,097,152 bytes。核對 262,144 bytes SSBO。
+- `texture.filtering.cube_array.formats` 每種格式各選基本的 `_nearest`，共 12 例。整個立方體陣列要求寬高相等，層數為 6 的倍數。子區域可單獨更新一層。逐張核對 288 張影像的原生矩形，另比對兩個播放器的完整影像。
+- `geometry_shading.query` 的 14 例 `max_*` 與 `layer_provoking_vertex` 核對純量狀態。這些測例沒有影像或緩衝區讀回，均列為 `NoReference`。
+
 #### GLES 讀回比對
 
 針對 GLES3 `functional.pbo.renderbuffer` 的浮點與整數讀回，測項先將影像寫入像素緩衝區（PBO），再直接讀取同一區域。MTKCarbon 播放時檢查兩次讀取的格式、範圍、讀取目標與原始位元組。原生和原廠播放另存映射內容的 SHA-256，必須與直接讀回相符。這一對讀取只計一張影像。支援範圍為偏移量零、各行緊密排列且有直接讀回可核對的路徑。
