@@ -175,6 +175,12 @@ def _external(data, thread, records):
     pos = 28
     previous = -1
     while pos < len(data):
+        # Carbon aligns the next UID, not the payload or the end of the part.
+        # Keep this padding out of the length-prefixed native replay stream.
+        aligned = (pos + 3) & ~3
+        _require(aligned + 8 <= len(data), "truncated external write header")
+        _require(not any(data[pos:aligned]), "external write padding")
+        pos = aligned
         uid, size = unpack(data, pos, "II")
         end = pos + 8 + size
         _require(
