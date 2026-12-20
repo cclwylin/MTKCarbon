@@ -335,6 +335,7 @@ def run(args, manifest):
                         # default, optionally grouping known related errors.
                         again = pending[0][0] in retry
                         binary = ".shader_object_binary." in pending[0][1]
+                        tracking = vk.memory_tracking(pending[0][1])
                         limit = min(size, args.retry_batch) if again else size
                         if isolated(pending[0][1]):
                             limit = 1
@@ -344,6 +345,7 @@ def run(args, manifest):
                             if (
                                 (item[0] in retry) != again
                                 or (".shader_object_binary." in item[1]) != binary
+                                or vk.memory_tracking(item[1]) != tracking
                                 or (selection and isolated(item[1]))
                             ):
                                 break

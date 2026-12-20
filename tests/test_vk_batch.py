@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import vk_all
-from vk_groups import check_fd_diagnostic
+from vk_groups import check_fd_diagnostic, memory_tracking
 from vk_all_cross import MIB, RETRYABLE, isolated, needs_initialization, probe_allowance, retry_indices
 
 
@@ -217,6 +217,12 @@ class BatchTests(unittest.TestCase):
 
 
 class ImageCopyTests(unittest.TestCase):
+    def test_only_core_use_after_copy_selects_page_guard(self):
+        case = "dEQP-VK.api.copy_and_blit.core.use_after_copy.a8b8g8r8_srgb_pack32.general.32x32x1_regions"
+        self.assertEqual(memory_tracking(case), "page_guard")
+        self.assertEqual(memory_tracking(case.replace(".core.", ".copy_memory_indirect.")), "compare")
+        self.assertEqual(memory_tracking(case.replace("use_after_copy", "resolve_image")), "compare")
+
     def test_large_copy_gets_a_single_bounded_probe(self):
         base = "dEQP-VK.api.copy_and_blit.core.use_after_copy.a1r5g5b5_unorm_pack16."
         case = base + "transfer_dst_optimal.1024x1024x2_color_att_flag"

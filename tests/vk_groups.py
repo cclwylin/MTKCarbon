@@ -127,6 +127,14 @@ def readbacks(work, tag, names, counts=None):
     return counts, groups(path.read_bytes() if path.is_file() else b"", counts)
 
 
+def memory_tracking(name):
+    # Compare mode snapshots GPU-written image memory between submits here.
+    # PVR's page guard tracks host writes separately from the device contents.
+    if name.startswith("dEQP-VK.api.copy_and_blit.core.use_after_copy."):
+        return "page_guard"
+    return "compare"
+
+
 def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
           initialize_host=False, disable_tcache=False):
     use_amber = force_amber or all(n.startswith("dEQP-VK.graphicsfuzz.") for n in names)
@@ -240,6 +248,11 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
     selected = [n for n in names if rows[n]["status"] == "eligible"]
     if not selected:
         return list(rows.values())
+    tracking = {memory_tracking(name) for name in selected}
+    mode = tracking.pop() if len(tracking) == 1 else "compare"
+    if mode != "compare":
+        for name in selected:
+            rows[name]["pvr_memory_tracking"] = mode
     check_binary = check_vendor_binary and all(".shader_object_binary." in n for n in selected)
     for tag, direction in [("pvr", "pvr_to_mtk"), ("mtk", "mtk_to_pvr")]:
         trace = work / (tag + ".pvrcbn")
@@ -251,7 +264,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                     PVRCARBON_filename=trace,
                     PVRCARBON_frame_grab_enable="false",
                     PVRCARBON_align_recommended="false",
-                    PVRCARBON_memory_tracking_mode="compare",
+                    PVRCARBON_memory_tracking_mode=mode,
                 )
                 if tag == "pvr"
                 else dict(
