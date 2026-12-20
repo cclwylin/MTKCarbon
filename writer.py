@@ -11,18 +11,40 @@ def field(tag, data):
     return pack('I', len(data) << 8 | tag) + data
 
 
-def metadata(*, queue_wait_frames=False):
+def metadata(*, queue_wait_frames=False, process='MTKCarbon', system=None, filename=None, compression=None):
     # ABI width descriptors for the tested little-endian Linux x86-64 target.
     sizes = field(0, bytes.fromhex('0808f808fcf8fc04'))
     sizes += field(4, bytes([4, 4, 8, 4] + [8] * 58))
     info = field(2, b'0.17') + field(1, b'MTKCarbon')
-    process = field(1, b'MTKCarbon')
-    # Recorder settings 3/1/8 carry the frame delimiter bitmask. Bit 6
-    # advances the offscreen frame after each vkQueueWaitIdle.
-    settings = field(3, field(1, field(8, pack('I', 64)))) if queue_wait_frames else b''
-    return (b'PVRT.SLE\xff\x00\x01\x00' +
-            field(1, field(1, info) + field(7, process) +
-                  field(6, field(1, pack('Q', 1))) + field(5, sizes) + settings))
+    process = field(1, process.encode('utf-8', 'replace'))
+    platform = field(2, field(1, system.encode('utf-8'))) if system else b''
+    # 3/1/8 is the frame delimiter bitmask. Bit 6 advances the offscreen
+    # frame after each vkQueueWaitIdle. Bit 1 selects vkQueuePresentKHR.
+    settings = b''
+    if compression is not None:
+        codec = {'deflate': 1, 'zstd': 2}[compression]
+        options = b''
+        if filename:
+            info += field(5, filename.removesuffix('.pvrcbn').encode('utf-8', 'replace'))
+            info += field(6, pack('I', 0))
+            options += field(1, filename.encode('utf-8', 'replace'))
+        options += field(3, pack('I', 4))  # flush after each function
+        options += field(4, b'\1') + field(5, bytes([codec])) + field(6, b'\0')
+        options += field(8, pack('I', 64 if queue_wait_frames else 2))
+        # No extension filters or alignment overrides. The data logger
+        # compares mapped memory snapshots and does not embed screenshots.
+        filters = b''.join(field(i, b'\0') for i in (1, 2, 3, 4, 64, 66, 67))
+        alignments = b''.join(field(i, pack('Q', 2**64 - 1)) for i in range(1, 11))
+        config = (field(1, options) + field(3, field(60, pack('I', 0xffffffff))) +
+                  field(4, filters) + field(5, alignments) +
+                  field(7, field(1, b'\0') + field(2, pack('I', 1))) +
+                  field(10, field(1, pack('I', 4))))
+        settings = field(3, config)
+    elif queue_wait_frames:
+        settings = field(3, field(1, field(8, pack('I', 64))))
+    body = (field(1, info) + settings + platform + field(7, process) +
+            field(6, field(1, pack('Q', 1))) + field(5, sizes))
+    return b'PVRT.SLE\xff\x00\x01\x00' + field(1, body + bytes(-len(body) % 4))
 
 
 # Handles and pointer tokens are local to the serialized trace. No host pointers.

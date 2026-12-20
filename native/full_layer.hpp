@@ -37,6 +37,7 @@ struct Mapping {
     uint64_t offset;
     const unsigned char *address;
     std::vector<unsigned char> snapshot;
+    bool sampled = false;
 };
 
 struct Allocations {
@@ -48,6 +49,7 @@ struct Recorder {
     std::recursive_mutex mutex;
     FILE *file = nullptr;
     FILE *data = nullptr;
+    std::unordered_map<uintptr_t, uint64_t> pointerPages;
     uint32_t uid = 0;
     uint32_t padding = 0;
     std::string path;
@@ -130,6 +132,7 @@ class Event {
     full_layer::Recorder &state = full_layer::recorder();
     std::lock_guard<std::recursive_mutex> lock{state.mutex};
 public:
+    bool inManifest = false;
     Event() { ++state.uid; }
     void bytes(const void *ptr, size_t n) { state.write(ptr, n); }
     template<class T> void put(const T &value) {
@@ -145,38 +148,54 @@ public:
 namespace full_layer {
 using Lock = std::lock_guard<std::recursive_mutex>;
 
-// Emit only changed pages. A map-relative offset is paired with the exact
-// address token returned by vkMapMemory, including on offset mappings.
-inline void sample(Mapping &m, uint64_t start, uint64_t count, bool invalidate = false) {
+// Track differences in map-relative 4 KiB pages. A map-relative offset
+// is paired with the exact address token returned by vkMapMemory.
+inline void sample(Mapping &m, uint64_t start, uint64_t count, bool invalidate = false,
+                   bool unmapping = false) {
+    const bool firstUnmap = unmapping && !m.sampled;
+    m.sampled = true;
     if (invalidate) {
         std::memcpy(m.snapshot.data() + start, m.address + start, count);
         return;
     }
     constexpr uint64_t page = 4096;
     const uint64_t end = start + count;
-    auto changed = [&](uint64_t pos) {
-        return std::memcmp(m.address + pos, m.snapshot.data() + pos, std::min(page, end - pos)) != 0;
-    };
-    while (start < end && !recorder().failed) {
-        if (!changed(start)) { start += std::min(page, end - start); continue; }
-        uint64_t pos = start;
-        do { pos += std::min(page, end - pos); } while (pos < end && changed(pos));
-        const uint64_t length = pos - start;
-        std::memcpy(m.snapshot.data() + start, m.address + start, length);
+    auto emit = [&](uint64_t first, uint64_t last) {
+        const uint64_t length = last - first;
+        const auto *bytes = m.snapshot.data() + first;
         Event event;
         event.put(uint32_t(0x04020003));
         event.put(reinterpret_cast<uint64_t>(m.address));
-        event.put(start);
-        if (recorder().external(m.snapshot.data() + start, length)) {
+        event.put(first);
+        if (recorder().external(bytes, length)) {
             event.put(UINT64_MAX);
         } else {
             event.put(length);
-            event.bytes(m.snapshot.data() + start, length);
+            event.bytes(bytes, length);
             const uint32_t zero = 0;
             event.bytes(&zero, (-length) & 3);
         }
-        start = pos;
+    };
+    // PVRCarbon compare mode covers the first through last changed pages.
+    // Bridge only zero pages on an initial upload unmapped before any
+    // submit, flush or invalidate. Keep inline-only event logs compact.
+    const char *data = firstUnmap ? std::getenv("MTK_FULL_DATA") : nullptr;
+    const bool bridge = data && *data;
+    static constexpr unsigned char zeros[page] = {};
+    uint64_t first = end, last = end;
+    for (uint64_t pos = start; pos < end && !recorder().failed; pos += page) {
+        const uint64_t n = std::min(page, end - pos);
+        auto *previous = m.snapshot.data() + pos;
+        if (std::memcmp(m.address + pos, previous, n)) {
+            std::memcpy(previous, m.address + pos, n);
+            if (first == end) first = pos;
+            last = pos + n;
+        } else if (first != end && (!bridge || std::memcmp(previous, zeros, n))) {
+            emit(first, last);
+            first = end;
+        }
     }
+    if (first != end) emit(first, last);
 }
 
 inline void mapped(VkDevice device, VkDeviceMemory memory, uint64_t offset, uint64_t count, void *address) {
@@ -210,7 +229,7 @@ inline void unmapped(VkDevice device, VkDeviceMemory memory, bool freeAllocation
     auto it = memoryState.maps.find(memory);
     if (it != memoryState.maps.end()) {
         size_t n = it->second.snapshot.size();
-        sample(it->second, 0, n);
+        sample(it->second, 0, n, false, !freeAllocation);
         s.shadowBytes -= n;
         memoryState.maps.erase(it);
     }
@@ -394,13 +413,27 @@ inline void destroyInstance(VkInstance instance) {
 // application has not enabled VK_KHR_get_physical_device_properties2.
 struct DeviceManifest {
     VkPhysicalDevice gpu = VK_NULL_HANDLE;
-    VkPhysicalDeviceProperties properties{};
-    VkPhysicalDeviceMemoryProperties memory{};
-    VkPhysicalDeviceFeatures features{};
+    VkPhysicalDeviceProperties2 properties{};
+    VkPhysicalDeviceMemoryProperties2 memory{};
+    VkPhysicalDeviceFeatures2 features{};
     std::vector<VkExtensionProperties> extensions;
-    std::vector<VkQueueFamilyProperties> queues;
+    std::vector<VkQueueFamilyProperties2> queues;
 
-    bool query(VkInstance instance) {
+    bool has(const char *name, uint32_t version = 0) const {
+        for (const auto &ex : extensions)
+            if (!std::strcmp(ex.extensionName, name)) return !version || ex.specVersion == version;
+        return false;
+    }
+
+    template<class Parent, class T>
+    static void prepend(Parent &head, T &node, VkStructureType type) {
+        node.sType = type;
+        node.pNext = head.pNext;
+        head.pNext = &node;
+    }
+
+    template<class Chains>
+    bool query(VkInstance instance, const VkInstanceCreateInfo &info, Chains &nodes) {
         PFN_vkGetInstanceProcAddr get;
         {
             auto &d = full_layer::dispatch();
@@ -429,14 +462,49 @@ struct DeviceManifest {
             if (enumerate(gpu, nullptr, &count, extensions.data()) != VK_SUCCESS) return false;
             extensions.resize(count);
         }
-        getProps(gpu, &properties);
-        getMemory(gpu, &memory);
-        getFeatures(gpu, &features);
+        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        memory.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+        features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        getProps(gpu, &properties.properties);
         getQueues(gpu, &count, nullptr);
         if (!count || count > 256) return false;
         queues.resize(count);
-        getQueues(gpu, &count, queues.data());
-        return count == queues.size();
+        for (auto &q : queues) q.sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2;
+
+        const auto api = std::min(properties.properties.apiVersion,
+            info.pApplicationInfo ? info.pApplicationInfo->apiVersion : VK_API_VERSION_1_0);
+        const bool core = api >= VK_API_VERSION_1_1;
+        bool khr = false;
+        for (uint32_t i = 0; i < info.enabledExtensionCount; ++i)
+            if (!std::strcmp(info.ppEnabledExtensionNames[i], "VK_KHR_get_physical_device_properties2"))
+                khr = true;
+        if (core || khr) {
+            auto props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                get(instance, core ? "vkGetPhysicalDeviceProperties2" : "vkGetPhysicalDeviceProperties2KHR"));
+            auto memory2 = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(
+                get(instance, core ? "vkGetPhysicalDeviceMemoryProperties2" : "vkGetPhysicalDeviceMemoryProperties2KHR"));
+            auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                get(instance, core ? "vkGetPhysicalDeviceFeatures2" : "vkGetPhysicalDeviceFeatures2KHR"));
+            auto queues2 = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties2>(
+                get(instance, core ? "vkGetPhysicalDeviceQueueFamilyProperties2" : "vkGetPhysicalDeviceQueueFamilyProperties2KHR"));
+            if (props2 && memory2 && features2 && queues2) {
+                nodes.link(*this, api);
+                props2(gpu, &properties);
+                memory2(gpu, &memory);
+                features2(gpu, &features);
+                queues2(gpu, &count, queues.data());
+                return count == queues.size();
+            }
+        }
+        // Older or partial loaders can still expose the original core data.
+        getMemory(gpu, &memory.memoryProperties);
+        getFeatures(gpu, &features.features);
+        std::vector<VkQueueFamilyProperties> basic(count);
+        getQueues(gpu, &count, basic.data());
+        if (count != queues.size()) return false;
+        for (uint32_t i = 0; i < count; ++i)
+            queues[i].queueFamilyProperties = basic[i];
+        return true;
     }
 };
 
@@ -454,6 +522,19 @@ inline VkMemoryRequirements full_image_requirements(VkDevice device, VkImage ima
     if (next) next(device, image, &result);
     else Event().fail("missing image memory query");
     return result;
+}
+
+inline std::vector<VkSparseImageMemoryRequirements> sparse_requirements(VkDevice device, VkImage image) {
+    auto next = full_layer::resolve<PFN_vkGetImageSparseMemoryRequirements>(
+        "vkGetImageSparseMemoryRequirements", device);
+    uint32_t count = 0;
+    if (next) next(device, image, &count, nullptr);
+    if (!count || count > 4096) return {};
+    std::vector<VkSparseImageMemoryRequirements> out(count);
+    next(device, image, &count, out.data());
+    if (count > out.size()) return {};
+    out.resize(count);
+    return out;
 }
 
 inline uint32_t full_swapchain_count(VkDevice device, VkSwapchainKHR swapchain) {

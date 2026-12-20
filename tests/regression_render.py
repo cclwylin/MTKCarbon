@@ -132,6 +132,13 @@ def main():
         compare("MTKCarbon_to_PVRCarbon" + suffix, vendor(independent, "vendor" + suffix), source)
         compare("MTKCarbon_to_MTKCarbon" + suffix, replay(independent, "roundtrip" + suffix), source)
 
+        # Auto must choose the offscreen profile even though the full recorder
+        # emitted a loader manifest instead of the old normalized draw stream.
+        auto = work / ("auto" + suffix + ".rgba")
+        invoke(work, "auto" + suffix, [CLI, "play", independent, "-o", auto])
+        if pixels(auto) != source:
+            raise ValueError("automatic renderheadless replay mismatch")
+
     # RGB-only output with alpha filled as 255 could pass the opaque sample.
     # This control keeps the triangles opaque and changes the background alpha.
     modified = work / "alpha.pvrcbn"

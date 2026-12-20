@@ -88,7 +88,7 @@ def _readback(w, h):
     return code + call(24, 'QQ', DEVICE, RESULT+1)
 
 
-def encode(payload: bytes) -> bytes:
+def validate(payload: bytes):
     if len(payload) < 320:
         raise ValueError('truncated renderheadless payload')
     w, h, *clear, a, b, c, vs, fs = unpack_from('<II4f3I2I', payload)
@@ -103,6 +103,11 @@ def encode(payload: bytes) -> bytes:
     vert, frag = payload[320:320+vs], payload[320+vs:]
     if len(payload) != 320+vs+fs or (sha256(vert).hexdigest(), sha256(frag).hexdigest()) != SHADERS:
         raise ValueError('expected pinned GLSL renderheadless shaders')
+    return w, h, clear, counts, vertices, indices, matrices, vert, frag
+
+
+def encode(payload: bytes) -> bytes:
+    w, h, clear, counts, vertices, indices, matrices, vert, frag = validate(payload)
     code = setup() + buffer(VERTEX, 72, 0x82) + buffer(INDEX, 12, 0x42)
     code += buffer(RESULT, w*h*4, 2) + _framebuffer(w, h)
     # No descriptors. One 64-byte vertex-stage push constant range.

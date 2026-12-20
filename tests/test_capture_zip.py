@@ -12,6 +12,7 @@ import bundle
 import capture_zip
 import full
 import full_stream
+import reader
 import writer
 
 
@@ -48,13 +49,35 @@ class CaptureZipTests(unittest.TestCase):
                 with self.subTest(method=method, compact=desc == compact):
                     raw.write_bytes(old.replace(manifest, desc) + end)
                     with patch.object(full, "_manifest", return_value=bytearray(prefix)):
-                        full.write(self.path, raw, data=data, compression=method)
+                        full.write(self.path, raw, data=data, compression=method,
+                                   process="/private/bin/example")
+                    _, part = next(bundle.read_parts(self.path))
+                    meta, ranges = reader.blocks(part)
+                    self.assertEqual(meta["process"], "example")
+                    self.assertNotIn(b"/private", part)
+                    header = reader.fields(part[16:ranges[0][0] - 4])
+                    config = reader.fields(header[3])
+                    options = reader.fields(config[1])
+                    self.assertEqual(options[1], self.path.name.encode())
+                    self.assertEqual(options[5], bytes([2 if method == "zstd" else 1]))
+                    self.assertEqual(options[8], struct.pack("<I", 2))
+                    self.assertEqual(reader.fields(config[10])[1], struct.pack("<I", 4))
                     with zipfile.ZipFile(self.path) as z:
                         self.assertEqual([m.compress_type for m in z.infolist()], [code, code])
                     threads, records = full_stream._read(self.path)
                     self.assertEqual(threads, [prefix + old + end])
                     self.assertEqual(records, {3: struct.pack("<I", 3) + b"abc"})
                     self.path.unlink()
+
+    def test_layer_and_delimiter_metadata(self):
+        props = full._layer_properties("VK_LAYER_MTK_full")
+        prefix = struct.pack("<4IQ", 0x04020007, 126, 1 << 22, 121, 1)
+        manifest = prefix + props + bytes(4)
+        self.assertEqual(full_stream._manifest_end(manifest), len(manifest))
+        self.assertIn(b"VK_LAYER_MTK_full", props)
+        meta = writer.metadata(compression="zstd", queue_wait_frames=True)
+        config = reader.fields(reader.fields(meta[16:])[3])
+        self.assertEqual(reader.fields(config[1])[8], struct.pack("<I", 64))
 
     def test_call_blocks_and_truncated_log(self):
         chunks = full._calls(io.BytesIO(b"12345678"), 10, b"ab", 4)

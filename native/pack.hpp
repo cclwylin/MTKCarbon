@@ -1,5 +1,5 @@
 // Shared Carbon little-endian wire primitives. The generated code calls pack()
-// recursively for each Vk structure. Pointer values here are presence markers.
+// recursively for each Vk structure. Use capture-local IDs for pointer identity.
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -7,7 +7,16 @@ template <class T> static void pack(Event &e, const T &value) {
     static_assert(std::is_scalar_v<T> || std::is_union_v<T>);
     e.put(value);
 }
-static void token(Event &e, const void *value) { e.put(uint64_t(value ? 0x10000 : 0)); }
+static void token(Event &e, const void *value) {
+    if (!value) { e.put(uint64_t(0)); return; }
+    // Preserve alignment and aliases within a 4 KiB page. Assign each page
+    // a capture-local ID instead of writing application argument addresses.
+    // The Event lock serializes access to this per-recording table.
+    const uintptr_t address = reinterpret_cast<uintptr_t>(value);
+    auto &pages = full_layer::recorder().pointerPages;
+    const auto base = pages.try_emplace(address >> 12, 0x10000ull + (pages.size() << 12)).first->second;
+    e.put(base | (address & 4095));
+}
 template <class T> static void pointer(Event &e, const T *data, int64_t count, bool output = false) {
     if (!output)
         token(e, data);
@@ -26,6 +35,99 @@ template <class T, size_t N> static void fixed(Event &e, const T (&values)[N]) {
     for (auto &v : values)
         pack(e, v);
 }
+// Fixed-width fields contain unspecified tails in application query results.
+template<size_t N> static void fixed_string(Event &e, const char (&value)[N]) {
+    char text[N]{};
+    std::memcpy(text, value, strnlen(value, N));
+    e.put(uint64_t(N));
+    e.bytes(text, N);
+}
+template<class T, size_t N>
+static void fixed_prefix(Event &e, const T (&items)[N], size_t count) {
+    e.put(uint64_t(N));
+    for (size_t i = 0; i < N; ++i) {
+        if (i < count) pack(e, items[i]);
+        else pack(e, T{});
+    }
+}
+
+// Skip optional output chains that our recorder cannot reproduce.
+static bool query_chain(const void *next) {
+    auto p = static_cast<const VkBaseOutStructure *>(next);
+    unsigned depth = 0;
+    for (; p; p = p->pNext) {
+        if (++depth > 16) return false;
+        switch (p->sType) {
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT:
+            break;
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
+// The size query ignores source and destination objects, scratch space and
+// payload addresses. Do not read those fields or follow ignored pointers.
+struct SizeQuery {
+    VkAccelerationStructureBuildGeometryInfoKHR info{};
+    std::vector<VkAccelerationStructureGeometryKHR> geometries;
+
+    bool init(const VkAccelerationStructureBuildGeometryInfoKHR &src) {
+        if (src.pNext || !src.geometryCount || src.geometryCount > 4096 || !src.pGeometries)
+            return false;
+        // The replay skip length assumes all geometries use the same layout.
+        geometries.resize(src.geometryCount);
+        for (uint32_t i = 0; i < src.geometryCount; ++i) {
+            if (src.pGeometries[i].geometryType != src.pGeometries[0].geometryType ||
+                !copy(geometries[i], src.pGeometries[i])) return false;
+        }
+        info.sType = src.sType;
+        info.type = src.type;
+        info.flags = src.flags;
+        info.geometryCount = src.geometryCount;
+        info.pGeometries = geometries.data();
+        return true;
+    }
+
+    static bool copy(VkAccelerationStructureGeometryKHR &geometry,
+                     const VkAccelerationStructureGeometryKHR &g) {
+        if (g.pNext) return false;
+        geometry.sType = g.sType;
+        geometry.geometryType = g.geometryType;
+        geometry.flags = g.flags;
+        if (g.geometryType == VK_GEOMETRY_TYPE_TRIANGLES_KHR) {
+            const auto &t = g.geometry.triangles;
+            if (t.pNext) return false;
+            auto &d = geometry.geometry.triangles;
+            d.sType = t.sType;
+            d.vertexFormat = t.vertexFormat;
+            d.vertexStride = t.vertexStride;
+            d.maxVertex = t.maxVertex;
+            d.indexType = t.indexType;
+            // Only the presence of a transform affects this query.
+            if (t.transformData.deviceAddress) d.transformData.deviceAddress = 0x10000;
+        } else if (g.geometryType == VK_GEOMETRY_TYPE_AABBS_KHR) {
+            const auto &aabbs = g.geometry.aabbs;
+            if (aabbs.pNext) return false;
+            geometry.geometry.aabbs = {aabbs.sType, nullptr, {}, aabbs.stride};
+        } else if (g.geometryType == VK_GEOMETRY_TYPE_INSTANCES_KHR) {
+            const auto &instances = g.geometry.instances;
+            if (instances.pNext) return false;
+            geometry.geometry.instances = {instances.sType, nullptr, instances.arrayOfPointers, {}};
+        } else {
+            return false;
+        }
+        return true;
+    }
+};
+
 static void blob(Event &e, const void *p, size_t size, bool output = false) {
     if (!output)
         token(e, p);
@@ -48,10 +150,17 @@ static void strings(Event &e, const char *const *v, uint32_t n) {
 static bool pack_chain(Event &, const VkBaseInStructure *);
 static void chain(Event &e, const void *next) {
     auto p = static_cast<const VkBaseInStructure *>(next);
-    // Vulkan loader inserts private links into the chain.
+    // Keep the loader tag when it is the only item. Never serialize private
+    // loader pointers or hide an application feature chain behind them.
+    auto first = p;
     while (p && (p->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO ||
                  p->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO))
         p = p->pNext;
+    if (!p && first) {
+        token(e, first);
+        e.put(first->sType);
+        return;
+    }
     token(e, p);
     if (p && !pack_chain(e, p)) {
         std::fprintf(stderr, "MTKCarbon: unknown pNext %u\n", unsigned(p->sType));
@@ -59,8 +168,7 @@ static void chain(Event &e, const void *next) {
     }
 }
 
-// Carbon wraps the 1.0 query results in their corresponding *2 structures.
-// No optional extension data has been queried, so every pNext is null.
+// The per-instance manifest includes optional pNext data for *2 queries.
 static void device_manifest(Event &e, VkInstance instance, const DeviceManifest &m) {
     e.put(uint32_t(0x04020000));
     e.put(instance);
@@ -69,26 +177,24 @@ static void device_manifest(Event &e, VkInstance instance, const DeviceManifest 
     e.put(uint32_t(104));
     e.put(uint64_t(m.extensions.size()));
     for (const auto &extension : m.extensions) pack(e, extension);
-    auto wrapped = [&](VkStructureType type, const auto &value) {
-        e.put(type);
-        e.put(uint64_t(0));
-        pack(e, value);
-    };
+    e.inManifest = true;
     e.put(uint32_t(122));
-    wrapped(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, m.properties);
+    pack(e, m.properties);
     e.put(uint32_t(123));
-    wrapped(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, m.memory);
+    pack(e, m.memory);
     e.put(uint32_t(125));
-    wrapped(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, m.features);
+    pack(e, m.features);
     e.put(uint32_t(124));
     e.put(uint64_t(m.queues.size()));
-    for (const auto &q : m.queues) wrapped(VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2, q);
+    for (const auto &q : m.queues) pack(e, q);
+    e.inManifest = false;
     e.put(uint32_t(0));
 }
 
 template <class T>
 static void requirements(Event &e, int index, VkDevice device, T resource,
-                         const VkMemoryRequirements &req) {
+                         const VkMemoryRequirements &req,
+                         const std::vector<VkSparseImageMemoryRequirements> &sparse = {}) {
     e.put(uint32_t(0x04020000 + index));
     e.put(device);
     e.put(resource);
@@ -98,6 +204,16 @@ static void requirements(Event &e, int index, VkDevice device, T resource,
     e.put(req.size);
     e.put(req.alignment);
     e.put(req.memoryTypeBits);
+    if (!sparse.empty()) {
+        e.put(uint32_t(128));
+        e.put(uint64_t(sparse.size()));
+        for (const auto &entry : sparse) {
+            // Legacy query, represented with a zero sType and null chain.
+            e.put(uint32_t(0));
+            e.put(uint64_t(0));
+            pack(e, entry);
+        }
+    }
     e.put(uint32_t(0));
 }
 static void geometry(Event &e, const VkAccelerationStructureGeometryKHR &a) {

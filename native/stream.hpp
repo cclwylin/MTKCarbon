@@ -319,7 +319,12 @@ struct Stream {
         switch (opcode) {
         case 0x04020001:
         case 0x04020002:
-            end(i(56) == 128 ? 132 : 60);
+            if (i(56) == 128) {
+                U count = q(60);
+                require(count && count <= 4096, "sparse requirement count");
+                end(72 + 60 * count);
+            } else
+                end(60);
             break;
         case 0x04020003:
             update();

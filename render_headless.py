@@ -1,17 +1,19 @@
 """Independent playback of Sascha Willems' renderheadless on lavapipe.
 
-Read the three 64-byte vertex push constants, three indexed draws, the
-staged vertex/index data and both GLSL modules. The native worker replaces
-the original linear-image readback with a tightly packed RGBA8 buffer.
+New MTK captures replay their staging copies and linear-image readback.
+For vendor and legacy captures, decode the three push constants, indexed
+draws, staged data and shaders for the dedicated RGBA8 buffer worker.
 """
 from hashlib import sha256
 from math import isfinite
+import os
 from pathlib import Path
 import struct
 import subprocess
+import tempfile
 
 from compute import _PTR, _Stream, _setup, _submit
-from reader import blocks
+from reader import blocks, u32
 from render_writer import SHADERS, encode
 
 _EXTENT = (1024, 1024)
@@ -282,8 +284,36 @@ def decode(part: bytes) -> bytes:
     return payload
 
 
+def _run_full(part):
+    """Replay the staging copies and read back the actual linear image."""
+    import full_stream
+
+    root = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp)
+        trace = work / "0.calls.pvrcbn.part"
+        trace.write_bytes(part)
+        calls, data = full_stream.prepare(trace, work)
+        output = work / "image.rgba"
+        env = dict(os.environ, VK_LAYER_PATH=str(root / "tests/headless_observer"),
+                   VK_INSTANCE_LAYERS="VK_LAYER_MTK_render_check", MTK_RENDER_RAW=str(output))
+        try:
+            subprocess.run([root / "native/mtk-full", calls, data, "--offscreen"],
+                           env=env, check=True, timeout=30)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("renderheadless playback timed out") from error
+        if not output.is_file() or output.stat().st_size != _FRAME_BYTES:
+            raise ValueError("expected one 1024x1024 RGBA8 readback")
+        return (*_EXTENT, output.read_bytes())
+
+
 def run(part: bytes) -> tuple[int, int, bytes]:
     """Draw the recorded geometry on Vulkan and return the raw RGBA8 result."""
+    if len(part) > 1 << 20:
+        raise ValueError('renderheadless part too large')
+    meta, spans = blocks(part)
+    if meta['build'] == 'MTKCarbon' and u32(part, spans[0][0]) == 0x04020007:
+        return _run_full(part)
     payload = decode(part)
     worker = Path(__file__).resolve().parent / 'native' / 'mtk-renderheadless'
     try:

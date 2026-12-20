@@ -1,7 +1,9 @@
 """Independent Linux x86-64 end-to-end Vulkan workload profile."""
 
 import ctypes
+import json
 import os
+import platform
 from pathlib import Path
 import struct
 import subprocess
@@ -14,7 +16,28 @@ ROOT = Path(__file__).resolve().parent
 RGBA = ROOT / "tests/rgba"
 
 
-def _manifest():
+_LAYERS = {
+    "VK_LAYER_MTK_full": ROOT / "native/VkLayer_mtk_full.json",
+    "VK_LAYER_MTK_render": ROOT / "native/VkLayer_mtk_render.json",
+    "VK_LAYER_MTK_rgba": RGBA / "VkLayer_mtk_rgba.json",
+    "VK_LAYER_MTKCarbon_check": ROOT / "tests/aster_readback/check.json",
+    "VK_LAYER_MTK_render_check": ROOT / "tests/headless_observer/check.json",
+}
+
+
+def _layer_properties(name):
+    # Only the explicit layers we launch, with their own advertised versions.
+    layer = json.loads(_LAYERS[name].read_text())["layer"]
+    if layer["name"] != name or layer.get("instance_extensions"):
+        raise ValueError("unexpected Vulkan capture layer manifest")
+    major, minor, patch = map(int, layer["api_version"].split("."))
+    return struct.pack(
+        "<IQ256sIIQ256sI", 101, 256, name.encode(), major << 22 | minor << 12 | patch,
+        int(layer["implementation_version"]), 256, layer["description"].encode(), 0,
+    )
+
+
+def _manifest(layers=()):
     """Record the loader version and global instance extensions on this host."""
     vk = ctypes.CDLL("libvulkan.so.1")
     version = ctypes.c_uint32()
@@ -34,6 +57,10 @@ def _manifest():
     manifest = bytearray(struct.pack("<4IQ", 0x04020007, 126, version.value, 104, count.value))
     for ext in extensions[:count.value]:
         manifest.extend(struct.pack("<Q256sI", 256, ext.name, ext.version))
+    if layers:
+        manifest.extend(struct.pack("<IQ", 121, len(layers)))
+        for name in layers:
+            manifest.extend(_layer_properties(name))
     return manifest + bytes(4)
 
 
@@ -64,7 +91,8 @@ def _data(data, size):
         yield from _read(source, size)
 
 
-def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None):
+def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None,
+          process=None, layers=(), filename=None):
     with raw.open("rb") as f:
         intro = f.read(16384)
         offset = intro.find(struct.pack("<I", 0x04020000))
@@ -73,7 +101,7 @@ def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None
         instance, count = struct.unpack_from("<QQ", intro, offset + 4)
         if not instance or not count or struct.unpack_from("<Q", intro, offset - 8)[0] != instance:
             raise ValueError("invalid instance handle")
-        prefix = _manifest()
+        prefix = _manifest(layers)
         skip = 0
         if count == 1:
             if not struct.unpack_from("<Q", intro, offset + 20)[0]:
@@ -93,7 +121,19 @@ def write(target, raw, *, queue_wait_frames=False, compression="zstd", data=None
         if total + data_size > 3584 << 20:
             raise ValueError("full capture exceeds 3.5 GiB")
         f.seek(skip)
-        header = metadata(queue_wait_frames=queue_wait_frames)
+        # Match the process and OS fields without storing paths, argv or host names.
+        host = os.uname()
+        system = f"{host.sysname} {host.release} {host.version}"
+        try:
+            system = platform.freedesktop_os_release()["PRETTY_NAME"] + ": " + system
+        except (AttributeError, OSError, KeyError):
+            pass
+        header = metadata(
+            queue_wait_frames=queue_wait_frames,
+            process=Path(process).name if process else "MTKCarbon",
+            system=system if process else None,
+            filename=Path(filename or target).name, compression=compression,
+        )
         block_size = 2 << 20 if total > 512 << 20 else total
         blocks = (total + block_size - 1) // block_size
 
@@ -120,6 +160,7 @@ def record(
     skip_waits=0,
     wait_stride=1,
     compression="zstd",
+    filename=None,
 ):
     data = path.with_suffix(".data")
     if data.exists():
@@ -160,6 +201,7 @@ def record(
     write(
         out, path, queue_wait_frames=live_buffer is not None and size == 57600 and frames > 1,
         compression=compression, data=data if data.exists() else None,
+        process=command[0], filename=filename, layers=env["VK_INSTANCE_LAYERS"].split(":"),
     )
 
 

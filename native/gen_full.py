@@ -136,8 +136,101 @@ def skip_record(name):
     )
 
 
-def shapes(names):
-    todo = list(extensions)
+# Device extensions with output structures verified on 0.17. The registry
+# supplies their sTypes, promotions, aliases and valid pNext parents.
+manifest_extensions = set("""
+VK_AMDX_shader_enqueue VK_ARM_rasterization_order_attachment_access VK_EXT_4444_formats
+VK_EXT_attachment_feedback_loop_dynamic_state VK_EXT_attachment_feedback_loop_layout
+VK_EXT_border_color_swizzle VK_EXT_color_write_enable VK_EXT_conditional_rendering
+VK_EXT_custom_border_color VK_EXT_depth_clip_control VK_EXT_depth_clip_enable
+VK_EXT_descriptor_buffer VK_EXT_descriptor_indexing VK_EXT_device_generated_commands
+VK_EXT_dynamic_rendering_unused_attachments VK_EXT_extended_dynamic_state
+VK_EXT_extended_dynamic_state2 VK_EXT_extended_dynamic_state3 VK_EXT_external_memory_host
+VK_EXT_graphics_pipeline_library VK_EXT_host_image_copy VK_EXT_host_query_reset
+VK_EXT_image_2d_view_of_3d VK_EXT_image_robustness VK_EXT_image_sliced_view_of_3d
+VK_EXT_index_type_uint8 VK_EXT_inline_uniform_block VK_EXT_legacy_vertex_attributes
+VK_EXT_line_rasterization VK_EXT_memory_budget VK_EXT_memory_priority VK_EXT_mesh_shader
+VK_EXT_multi_draw VK_EXT_multisampled_render_to_single_sampled VK_EXT_mutable_descriptor_type
+VK_EXT_nested_command_buffer VK_EXT_non_seamless_cube_map VK_EXT_pageable_device_local_memory
+VK_EXT_pipeline_creation_cache_control VK_EXT_pipeline_library_group_handles
+VK_EXT_pipeline_protected_access VK_EXT_pipeline_robustness VK_EXT_primitive_topology_list_restart
+VK_EXT_primitives_generated_query VK_EXT_private_data VK_EXT_provoking_vertex
+VK_EXT_rasterization_order_attachment_access VK_EXT_sampler_filter_minmax
+VK_EXT_scalar_block_layout VK_EXT_shader_atomic_float VK_EXT_shader_atomic_float2
+VK_EXT_shader_demote_to_helper_invocation VK_EXT_shader_object VK_EXT_shader_replicated_composites
+VK_EXT_subgroup_size_control VK_EXT_texel_buffer_alignment VK_EXT_transform_feedback
+VK_EXT_vertex_attribute_divisor VK_EXT_vertex_input_dynamic_state VK_EXT_ycbcr_2plane_444_formats
+VK_EXT_ycbcr_image_arrays VK_KHR_16bit_storage VK_KHR_8bit_storage VK_KHR_acceleration_structure
+VK_KHR_buffer_device_address VK_KHR_compute_shader_derivatives VK_KHR_depth_stencil_resolve
+VK_KHR_driver_properties VK_KHR_dynamic_rendering VK_KHR_dynamic_rendering_local_read
+VK_KHR_global_priority VK_KHR_imageless_framebuffer VK_KHR_index_type_uint8
+VK_KHR_line_rasterization VK_KHR_maintenance2 VK_KHR_maintenance3 VK_KHR_maintenance4
+VK_KHR_maintenance5 VK_KHR_maintenance6 VK_KHR_maintenance7 VK_KHR_maintenance8 VK_KHR_multiview
+VK_KHR_push_descriptor VK_KHR_ray_query VK_KHR_ray_tracing_maintenance1
+VK_KHR_ray_tracing_pipeline VK_KHR_ray_tracing_position_fetch VK_KHR_sampler_ycbcr_conversion
+VK_KHR_separate_depth_stencil_layouts VK_KHR_shader_atomic_int64 VK_KHR_shader_clock
+VK_KHR_shader_expect_assume VK_KHR_shader_float16_int8 VK_KHR_shader_float_controls
+VK_KHR_shader_float_controls2 VK_KHR_shader_integer_dot_product
+VK_KHR_shader_maximal_reconvergence VK_KHR_shader_relaxed_extended_instruction
+VK_KHR_shader_subgroup_extended_types VK_KHR_shader_subgroup_rotate
+VK_KHR_shader_terminate_invocation VK_KHR_synchronization2 VK_KHR_timeline_semaphore
+VK_KHR_uniform_buffer_standard_layout VK_KHR_variable_pointers VK_KHR_vertex_attribute_divisor
+VK_KHR_vulkan_memory_model VK_KHR_zero_initialize_workgroup_memory
+""".split())
+
+
+def manifest_nodes():
+    heads = {
+        "VkPhysicalDeviceProperties2": "properties",
+        "VkPhysicalDeviceMemoryProperties2": "memory",
+        "VkPhysicalDeviceFeatures2": "features",
+        "VkQueueFamilyProperties2": "queues",
+    }
+    result = {}
+    for source in root.findall("feature") + root.findall("extensions/extension"):
+        name = source.get("name")
+        # Provisional extensions can change the ABI between revisions.
+        if name == "VK_AMDX_shader_enqueue":
+            condition = 'm.has("VK_AMDX_shader_enqueue", VK_AMDX_SHADER_ENQUEUE_SPEC_VERSION)'
+        elif name in manifest_extensions:
+            condition = f'm.has("{name}")'
+        elif name in ("VK_VERSION_1_1", "VK_VERSION_1_2", "VK_VERSION_1_3", "VK_VERSION_1_4"):
+            condition = "api >= " + name.replace("VK_VERSION_", "VK_API_VERSION_")
+        else:
+            continue
+        for item in source.findall("require/type"):
+            t = canonical(types, item.get("name"))
+            parents = set(types[t].get("structextends", "").split(",")) & heads.keys()
+            for parent in parents:
+                result.setdefault(t, (heads[parent], set()))[1].add(condition)
+    return result
+
+
+def manifest_storage(nodes):
+    # Carbon emits these in reverse case-insensitive name order. Prepend
+    # each supported node, keeping all storage live through serialization.
+    print("struct ManifestChains {")
+    for typ, (field, _) in nodes.items():
+        declaration = f"std::vector<{typ}>" if field == "queues" else typ
+        print(f"  {declaration} n_{typ}{{}};")
+    print("  void link(DeviceManifest& m, uint32_t api) {")
+    for typ in sorted(nodes, key=str.lower):
+        field, conditions = nodes[typ]
+        tag = fields(types[typ])[0].get("values")
+        print(f"    if ({' || '.join(sorted(conditions))}) {{")
+        if field == "queues":
+            print(f"      n_{typ}.resize(m.queues.size());")
+            print("      for (size_t i = 0; i < m.queues.size(); ++i)")
+            print(f"        m.prepend(m.queues[i], n_{typ}[i], {tag});")
+        else:
+            print(f"      m.prepend(m.{field}, n_{typ}, {tag});")
+        print("    }")
+    print("  }")
+    print("};")
+
+
+def shapes(names, extra=()):
+    todo = list(extensions) + list(extra)
     for n in names:
         todo.extend(m.findtext("type") for m in fields(commands[canonical(commands, n)]))
     seen = set()
@@ -207,6 +300,8 @@ def special(m):
 def write_member(m, prefix="", out=False):
     n, t = m.findtext("name"), m.findtext("type")
     v = prefix + n
+    if n == "imageMipTailStride":
+        return f"pack(e, (a.formatProperties.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT) ? VkDeviceSize(0) : {v});"
     if n == "lineStipplePattern":  # uint16_t occupying a four-byte wire slot
         return f"e.put(uint32_t({v}));"
     d = decl(m)
@@ -231,6 +326,12 @@ def write_member(m, prefix="", out=False):
         return "geometry(e,a);"
     if "*" not in d:
         if "[" in (m.find("name").tail or ""):
+            if n in ("deviceName", "extensionName", "driverName", "driverInfo"):
+                return f"fixed_string(e,{v});"
+            if n == "priorities":
+                return f"fixed_prefix(e,{v},a.priorityCount);"
+            if n in ("memoryTypes", "memoryHeaps"):
+                return f"fixed_prefix(e,{v},a.{n[:-1]}Count);"
             return f"fixed(e,{v});"
         return f"pack(e,{v}{special(m)});"
     if t == "char" and d.count("*") == 1:
@@ -255,6 +356,30 @@ def write_member(m, prefix="", out=False):
     return f"pointer(e,{v},{size or '-1'},{str(out).lower()});"
 
 
+# The player consumes these records without resubmitting the original queries.
+# Other vkGet* calls can return undefined data even when they succeed.
+queries = {
+    "vkEnumerateDeviceExtensionProperties",
+    "vkGetPhysicalDeviceProperties",
+    "vkGetPhysicalDeviceMemoryProperties",
+    "vkGetPhysicalDeviceFeatures",
+    "vkGetPhysicalDeviceQueueFamilyProperties",
+    "vkGetPhysicalDeviceFormatProperties",
+    "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceFeatures2KHR",
+    "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceProperties2KHR",
+    "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
+    "vkGetImageSparseMemoryRequirements", "vkGetImageSubresourceLayout",
+    "vkGetPhysicalDeviceSparseImageFormatProperties",
+    "vkGetPhysicalDeviceSurfaceSupportKHR", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+    "vkGetPhysicalDeviceSurfaceFormatsKHR", "vkGetPhysicalDeviceSurfacePresentModesKHR",
+    "vkGetAccelerationStructureBuildSizesKHR",
+    "vkSetDebugUtilsObjectNameEXT",
+    "vkCmdBeginDebugUtilsLabelEXT", "vkCmdEndDebugUtilsLabelEXT",
+    "vkCmdInsertDebugUtilsLabelEXT",
+    "vkQueueBeginDebugUtilsLabelEXT", "vkQueueEndDebugUtilsLabelEXT",
+}
+
+
 def forwards(names):
     for n in names:
         c = commands[canonical(commands, n)]
@@ -263,11 +388,51 @@ def forwards(names):
         args = ", ".join(m.findtext("name") for m in ps)
         ret = c.findtext("proto/type")
         print(f"static VKAPI_ATTR {ret} VKAPI_CALL hook_{n}({params}) {{")
+        # Snapshot capacity only for array queries with a non-null output.
+        array = next((m for m in ps if n in queries and m.get("len") and
+                      "const" not in decl(m)), None)
+        if array is not None:
+            pointer, count = array.findtext("name"), array.get("len")
+            print(f"  uint32_t capacity = {pointer} && {count} ? *{count} : 0;")
+        if n == "vkGetImageSubresourceLayout":
+            # Single-layer 2D images may have undefined array and depth pitches.
+            print("  VkSubresourceLayout layout{};")
+            args = args.replace("pLayout", "pLayout ? &layout : nullptr")
         print(f'  {"auto result = " if ret != "void" else ""}forward_vk<PFN_{n}>("{n}",{args});')
+        if n == "vkGetImageSubresourceLayout":
+            print("  if (!pLayout) return;")
+            print("  *pLayout = layout;")
+        if n in queries:
+            leave = "return result;" if ret != "void" else "return;"
+            if ret == "VkResult":
+                print(f"  if (result != VK_SUCCESS) {leave}")
+            if n == "vkGetAccelerationStructureBuildSizesKHR":
+                print("""
+  SizeQuery query;
+  if (buildType != VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR ||
+      !pBuildInfo || !pMaxPrimitiveCounts || !pSizeInfo || pSizeInfo->pNext ||
+      !query.init(*pBuildInfo)) return;
+  pBuildInfo = &query.info;""")
+            if n == "vkEnumerateDeviceExtensionProperties":
+                print("  if (pLayerName) return result;")
+            if array is not None:
+                print(f"  if (!{count} || ({pointer} && (*{count} > capacity || *{count} > 4096))) {leave}")
+            if n.startswith(("vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceProperties2")):
+                output = ps[-1].findtext("name")
+                print(f"  if (!{output} || !query_chain({output}->pNext)) return;")
+            if "DebugUtils" in n and len(ps) > 1:
+                label = ps[-1].findtext("name")
+                print(f"  if (!{label} || {label}->pNext) {leave}")
         if n == "vkCreateInstance":
             print("  DeviceManifest manifest;")
-            print("  if (result == VK_SUCCESS && !manifest.query(*pInstance))")
+            print("  ManifestChains nodes;")
+            print("  if (result == VK_SUCCESS && !manifest.query(*pInstance, *pCreateInfo, nodes))")
             print('    Event().fail("missing physical device capabilities");')
+        if n == "vkCreateImage":
+            print("""
+  std::vector<VkSparseImageMemoryRequirements> sparse;
+  if (result == VK_SUCCESS && (pCreateInfo->flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT))
+      sparse = sparse_requirements(device, *pImage);""")
         print("  Event e;")
         if n == "vkAllocateCommandBuffers":
             print("""
@@ -311,8 +476,9 @@ def forwards(names):
         if n in ("vkCreateImage", "vkCreateBuffer"):
             b = n[8:]
             index = 1 if b == "Image" else 2
+            extra = ", sparse" if b == "Image" else ""
             print(
-                f"  if(result==VK_SUCCESS) requirements(e,{index},device,*p{b},full_{b.lower()}_requirements(device,*p{b}));"
+                f"  if(result==VK_SUCCESS) requirements(e,{index},device,*p{b},full_{b.lower()}_requirements(device,*p{b}){extra});"
             )
         elif n == "vkCreateDescriptorUpdateTemplate":
             print("""
@@ -332,14 +498,16 @@ def forwards(names):
 
 
 def writer():
-    names = [n for n in opcodes if not skip_record(n)]
-    # These core queries supply the per-instance manifest, not recorded calls.
+    names = [n for n in opcodes if n in queries or not skip_record(n)]
+    nodes = manifest_nodes()
     structures = shapes(names + [
-        "vkEnumerateDeviceExtensionProperties", "vkGetPhysicalDeviceProperties",
-        "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceFeatures",
-        "vkGetPhysicalDeviceQueueFamilyProperties",
-    ])
+        "vkEnumerateDeviceExtensionProperties", "vkGetPhysicalDeviceProperties2",
+        "vkGetPhysicalDeviceMemoryProperties2", "vkGetPhysicalDeviceFeatures2",
+        "vkGetPhysicalDeviceQueueFamilyProperties2",
+    ], nodes)
+    print("#ifndef VK_ENABLE_BETA_EXTENSIONS\n#define VK_ENABLE_BETA_EXTENSIONS\n#endif")
     print('#include "full_layer.hpp"')
+    manifest_storage(nodes)
     for t in structures:
         print(f"static void pack(Event&, const {t}&);")
     print('#include "pack.hpp"')
@@ -349,9 +517,12 @@ def writer():
             print("  " + write_member(m, "a."))
         print("}")
     print("static bool pack_chain(Event& e, const VkBaseInStructure* p) { switch(p->sType) {")
-    for t in extensions:
+    for t in dict.fromkeys([*extensions, *nodes]):
         tag = fields(types[t])[0].get("values")
-        print(f"  case {tag}: pack(e,*reinterpret_cast<const {t}*>(p)); return true;")
+        # Querying more device properties must not widen the set of inputs
+        # accepted for application commands. Their player has its own codec.
+        guard = "" if t in extensions else "if (!e.inManifest) return false; "
+        print(f"  case {tag}: {guard}pack(e,*reinterpret_cast<const {t}*>(p)); return true;")
     print("  default: return false; } }")
     forwards(names)
     print("static PFN_vkVoidFunction generated(const char *name) {")

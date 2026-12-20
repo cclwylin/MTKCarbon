@@ -124,28 +124,38 @@ def record(args):
                 args.frames,
                 args.skip_waits,
                 args.wait_stride,
-                compression=args.compression or "zstd",
+                compression=args.compression or "zstd", filename=target.name,
             )
             profile = "full"
         elif args.profile == "renderheadless":
+            import full
             import render_writer
 
-            env.update(VK_INSTANCE_LAYERS="VK_LAYER_MTK_render", MTK_RENDER_LOG=str(path))
+            # Validate the pinned renderheadless workload first. The full layer
+            # then records exactly the calls reaching the driver, including a
+            # zero index count when the no-draw control is enabled.
+            check = path.with_suffix(".render")
+            layers = ("VK_LAYER_MTK_render", "VK_LAYER_MTK_full")
+            env.update(MTK_RENDER_LOG=str(check), MTK_FULL_LOG=str(path))
+            env.pop("MTK_FULL_DATA", None)
             if args.rgba:
                 if args.rgba.exists():
                     raise ValueError("RGBA output already exists")
                 observer = transfer.NATIVE.parent / "tests/headless_observer"
+                layers += ("VK_LAYER_MTK_render_check",)
                 env.update(
-                    VK_INSTANCE_LAYERS="VK_LAYER_MTK_render:VK_LAYER_MTK_render_check",
                     VK_LAYER_PATH=env["VK_LAYER_PATH"] + ":" + str(observer),
                     MTK_RENDER_RAW=str(args.rgba.absolute()),
                 )
+            env["VK_INSTANCE_LAYERS"] = ":".join(layers)
             subprocess.run(command(args), check=True, env=env)
             if args.rgba and (not args.rgba.is_file() or args.rgba.stat().st_size != 4194304):
                 raise ValueError("expected one 1024x1024 RGBA8 image")
-            if not path.is_file() or path.stat().st_size != 1848:
+            if not check.is_file() or check.stat().st_size != 1848:
                 raise ValueError("expected a complete renderheadless capture")
-            render_writer.write(out, path.read_bytes(), compression=args.compression or "zstd")
+            render_writer.validate(check.read_bytes())
+            full.write(out, path, compression=args.compression or "zstd",
+                       process=command(args)[0], filename=target.name, layers=layers)
             profile = "renderheadless"
         elif args.profile == "triangle":
             import triangle_writer
@@ -188,7 +198,7 @@ def play(args):
                 profile = "gles"
             elif args.buffer_size is not None:
                 profile = "offscreen"
-            elif meta["build"] == "MTKCarbon" and first == 0x04020007:
+            elif meta["build"] == "MTKCarbon" and first == 0x04020007 and profile != "renderheadless":
                 profile = "full"
         if profile in ("full", "gles", "offscreen"):
             del parts, part

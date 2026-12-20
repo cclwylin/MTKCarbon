@@ -49,6 +49,9 @@ native/mtk-compute: native/compute.cpp
 examples/fill: examples/fill.c
 	$(CC) $(CFLAGS) $< -lvulkan -o $@
 test: all
+	@set -e; test_bin=$$(mktemp); trap 'rm -f "$$test_bin"' EXIT; \
+	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/query_writes.cpp -o "$$test_bin"; \
+	    "$$test_bin"
 	python3 -m unittest discover -s tests -v
 clean:
 	rm -f $(PROGRAMS) native/librdc_shim.so native/libgles.so native/full.cpp native/full.cpp.tmp native/play_full.cpp native/play_full.cpp.tmp

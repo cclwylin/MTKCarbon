@@ -1,0 +1,109 @@
+// Run after make. The stub ICD returns only the documented fields and leaves
+// sentinels in all trailing slots. None of those slots should be recorded.
+#include "../native/full.cpp"
+#include <cassert>
+
+static VkResult status = VK_SUCCESS;
+static uint32_t returned = 1;
+static VkResult VKAPI_CALL extensions(VkPhysicalDevice, const char *, uint32_t *count,
+                                      VkExtensionProperties *items) {
+    *count = returned;
+    if (items && status == VK_SUCCESS && returned == 1) {
+        std::strcpy(items->extensionName, "VK_TEST");
+        items->specVersion = 19;
+    }
+    return status;
+}
+
+static void VKAPI_CALL memory(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *out) {
+    out->memoryTypeCount = out->memoryHeapCount = 1;
+    out->memoryTypes[0] = {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0};
+    out->memoryHeaps[0] = {4096, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+}
+
+static void VKAPI_CALL subresource(VkDevice, VkImage, const VkImageSubresource *,
+                                   VkSubresourceLayout *out) {
+    out->offset = 8;
+    out->size = 768;
+    out->rowPitch = 128;
+}
+
+int main() {
+    auto &s = full_layer::recorder();
+    s.file = std::tmpfile();
+    assert(s.file);
+    const void *table = &s;
+    auto gpu = reinterpret_cast<VkPhysicalDevice>(&table);
+    auto &commands = full_layer::dispatch().instances[table].commands;
+    commands["vkEnumerateDeviceExtensionProperties"] =
+        reinterpret_cast<PFN_vkVoidFunction>(extensions);
+    commands["vkGetPhysicalDeviceMemoryProperties"] =
+        reinterpret_cast<PFN_vkVoidFunction>(memory);
+
+    VkExtensionProperties item;
+    std::memset(&item, 0xab, sizeof item);
+    auto enumerate = [&](const char *layer) {
+        uint32_t count = 1;
+        assert(hook_vkEnumerateDeviceExtensionProperties(gpu, layer, &count, &item) == status);
+        assert(count == returned);
+    };
+    status = VK_ERROR_LAYER_NOT_PRESENT;
+    enumerate(nullptr);
+    status = VK_INCOMPLETE;
+    enumerate(nullptr);
+    status = VK_SUCCESS;
+    returned = 2;
+    enumerate(nullptr); // More elements reported than fit.
+    returned = 1;
+    enumerate("layer"); // Layer-specific queries are not supported in replay.
+    assert(std::ftell(s.file) == 0);
+    enumerate(nullptr);
+    assert(std::ftell(s.file) == 320);
+    VkPhysicalDeviceMemoryProperties props;
+    std::memset(&props, 0xab, sizeof props);
+    hook_vkGetPhysicalDeviceMemoryProperties(gpu, &props);
+    assert(std::ftell(s.file) == 320 + 492);
+    std::rewind(s.file);
+    unsigned char wire[320 + 492];
+    assert(std::fread(wire, 1, sizeof wire, s.file) == sizeof wire);
+    assert(!std::memcmp(wire + 60, "VK_TEST", 8));
+    for (size_t i = 68; i < 316; ++i) assert(!wire[i]);
+    for (size_t i = 320 + 20; i < sizeof wire; ++i) assert(wire[i] != 0xab);
+    assert(item.extensionName[8] == char(0xab));
+
+    auto device = reinterpret_cast<VkDevice>(&table);
+    full_layer::dispatch().devices[table].commands["vkGetImageSubresourceLayout"] =
+        reinterpret_cast<PFN_vkVoidFunction>(subresource);
+    VkImageSubresource plane{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0};
+    VkSubresourceLayout layout;
+    std::memset(&layout, 0xab, sizeof layout);
+    hook_vkGetImageSubresourceLayout(device, VK_NULL_HANDLE, &plane, &layout);
+    assert(layout.rowPitch == 128 && !layout.arrayPitch && !layout.depthPitch);
+
+    auto start = std::ftell(s.file);
+    std::vector<VkSparseImageMemoryRequirements> sparse(2);
+    sparse[1].imageMipTailFirstLod = 7;
+    {
+        Event e;
+        requirements(e, 1, device, VkImage{}, {}, sparse);
+    }
+    assert(std::ftell(s.file) == start + 72 + 60 * 2);
+    std::fclose(s.file);
+    s.file = nullptr;
+
+    VkAccelerationStructureGeometryKHR geometry[3]{};
+    VkAccelerationStructureBuildGeometryInfoKHR input{};
+    input.geometryCount = 3;
+    input.pGeometries = geometry;
+    input.scratchData.deviceAddress = 123;
+    geometry[0].geometry.triangles.vertexData.deviceAddress = 42;
+    SizeQuery capture;
+    assert(capture.init(input));
+    assert(capture.info.scratchData.deviceAddress == 0);
+    assert(capture.info.pGeometries[0].geometry.triangles.vertexData.deviceAddress == 0);
+    assert(geometry[0].geometry.triangles.vertexData.deviceAddress == 42);
+    geometry[2].geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+    assert(!capture.init(input)); // Mixed layout is unsupported.
+    input.geometryCount = 0;
+    assert(!capture.init(input));
+}
