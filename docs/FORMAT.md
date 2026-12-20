@@ -57,6 +57,7 @@
 | 0x04000075 | vkCmdUpdateBuffer | +28 dataSize，+36 pointer，+44 u64 長度，+52 起為 bytes |
 | 0x04000076 | vkCmdFillBuffer | 40 bytes，詳見下節 |
 | 0x04000077 | vkCmdClearColorImage | +12 image，+20 layout，+32 起為 16-byte union，之後是 subresource ranges |
+| 0x0400007a | vkCmdResolveImage | +12、+24 是來源和目標影像，+20、+32 是 layout，+36 是 regionCount，+40 是指標，+48 是 u64 陣列長度，+56 起每筆 VkImageResolve 有 68 bytes |
 | 0x040001f0–0x040001f4 | vkCmdBlitImage2、vkCmdCopyBuffer2、vkCmdCopyBufferToImage2、vkCmdCopyImage2、vkCmdCopyImageToBuffer2 | 依序對應五種呼叫，commandBuffer 後接各自的資訊結構指標、結構與區域陣列 |
 | 0x040001f8 | vkCmdResolveImage2 | commandBuffer 後接 VkResolveImageInfo2 的指標與資料 |
 | 0x040002ae、0x040002b0 | vkCmdPushConstants2、vkCmdPushDescriptorSet2 | 分別驗證常數位元組與 descriptor writes |

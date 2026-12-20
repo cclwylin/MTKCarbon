@@ -90,6 +90,7 @@
   "vkCmdFillBuffer": 67108982,
   "vkCmdClearColorImage": 67108983,
   "vkCmdClearAttachments": 67108985,
+  "vkCmdResolveImage": 67108986,
   "vkCmdPipelineBarrier": 67108990,
   "vkCmdBeginQuery": 67108991,
   "vkCmdEndQuery": 67108992,

@@ -286,6 +286,12 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 
 [獨立重測](../reports/vk-opaque-fd.json)包含 24 筆讀回，含長度欄位共 24,768 bytes。兩種錄製、原廠錄至 MTK 播及 MTK 自播與原生一致。MTK 檔在原廠播到第 57 個呼叫、原廠自播到第 60 個呼叫時均回報 `vkGetMemoryFdKHR` 未實作。兩者在建立裝置前相差三個帶有不支援輸出鏈的裝置查詢。測試以單例核對原廠對兩份檔案的錯誤、讀檔狀態、原生與兩份錄製的讀回，以及 MTK 播放的完整 SHA-256。已確認的原廠播放限制保留為單向 `cross_error`。沒有使用忽略錯誤的播放器選項。全量工作只計入各自正式發布的批次。
 
+#### Vulkan 多重採樣影像解析
+
+使用 `make native/libfull.so native/mtk-full` 重建錄製器與播放器。兩者共用的 `native/opcodes.json` 將核心 `vkCmdResolveImage` 對應至 `0x0400007a`。原先只支援 `vkCmdResolveImage2`。在原檢查點重測時，對 `tests/vk_all_cross.py` 加上 `--retry-errors --retry-only --retry-prefix dEQP-VK.api.copy_and_blit.core.resolve_image.`，保留其他群組的單向結果。
+
+在原批次 `00173272` 的首例，未記錄解析指令時仍可能得到相同讀回。因此另比對兩份錄檔的影像 layout、區域數目及每筆 68 bytes 的 `VkImageResolve`。首例有兩個區域。`make test` 以替代驅動核對兩筆區域的實際序列化內容。[11 例重測](../reports/vk-resolve-regions.json.gz)的 13 筆區域都相同。兩種錄製、兩向交叉播放及 MTK 自播逐位元組符合原生結果，每方向共 8,671,232 bytes，另比對 11 個各 8 bytes 的長度欄位。
+
 #### X8_D24 三維影像複製
 
 在 Mesa 25.0.7 lavapipe 上，`copy_commands2.image_to_image.all_formats.depth_stencil.3d_to_3d` 的四種 X8_D24 布局單例重測各兩輪。每次原生與錄製的 16,384 bytes 讀回有兩個 X8 位元組不同。各次錄製與其交叉播放均相同。24 位元深度值在所有測試中都一致。

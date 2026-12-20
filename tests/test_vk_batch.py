@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import vk_all
 from vk_groups import check_fd_diagnostic
-from vk_all_cross import isolated, needs_initialization
+from vk_all_cross import RETRYABLE, isolated, needs_initialization, retry_indices
 
 
 class BatchTests(unittest.TestCase):
@@ -217,6 +217,18 @@ class BatchTests(unittest.TestCase):
 
 
 class ImageCopyTests(unittest.TestCase):
+    def test_retry_prefix_keeps_prior_unrelated_failures(self):
+        prefix = "dEQP-VK.api.copy_and_blit.core.resolve_image."
+        done = {
+            1: dict(case=prefix + "a", status="cross_error"),
+            2: dict(case=prefix + "b", status="mismatch"),
+            3: dict(case=prefix + "c", status="pass"),
+            4: dict(case="dEQP-VK.api.command_buffers.other", status="cross_error"),
+        }
+        self.assertEqual(retry_indices(done, RETRYABLE, prefix), {1})
+        self.assertEqual(retry_indices(done, {"mismatch"}, prefix), {2})
+        self.assertEqual(retry_indices(done, RETRYABLE), {1, 4})
+
     def test_3d_x8_d24_uses_deterministic_host_memory(self):
         prefix = "dEQP-VK.api.copy_and_blit.copy_commands2.image_to_image."
         case = prefix + "all_formats.depth_stencil.3d_to_3d.x8_d24_unorm_pack32_x8_d24_unorm_pack32."

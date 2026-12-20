@@ -33,6 +33,14 @@ static void VKAPI_CALL subresource(VkDevice, VkImage, const VkImageSubresource *
     out->rowPitch = 128;
 }
 
+static bool resolved = false;
+static void VKAPI_CALL resolveImage(VkCommandBuffer, VkImage, VkImageLayout,
+                                    VkImage, VkImageLayout, uint32_t count,
+                                    const VkImageResolve *regions) {
+    assert(count == 2 && regions[1].srcOffset.x == 128);
+    resolved = true;
+}
+
 int main() {
     VkPhysicalDeviceLimits limits{};
     limits.minUniformBufferOffsetAlignment = 16;
@@ -135,6 +143,31 @@ int main() {
         start += mode == VK_SHARING_MODE_EXCLUSIVE ? 52 : 60;
         assert(std::ftell(s.file) == start);
     }
+    // A correct readback alone can miss an omitted resolve. Inspect the two
+    // regions in the actual core command, independently of vkCmdResolveImage2.
+    full_layer::dispatch().devices[table].commands["vkCmdResolveImage"] =
+        reinterpret_cast<PFN_vkVoidFunction>(resolveImage);
+    VkImageResolve regions[2]{};
+    for (auto &region : regions) {
+        region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.extent = {128, 128, 1};
+    }
+    regions[0].srcOffset.y = regions[0].dstOffset.y = 128;
+    regions[1].srcOffset.x = regions[1].dstOffset.x = 128;
+    start = std::ftell(s.file);
+    auto resolve = reinterpret_cast<PFN_vkCmdResolveImage>(generated("vkCmdResolveImage"));
+    assert(resolve);
+    resolve(reinterpret_cast<VkCommandBuffer>(&table), VK_NULL_HANDLE,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_NULL_HANDLE,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, regions);
+    assert(resolved && std::ftell(s.file) == start + 56 + 2 * 68);
+    assert(std::fseek(s.file, start, SEEK_SET) == 0);
+    uint32_t packet[14 + 2 * 17];
+    assert(std::fread(packet, 1, sizeof packet, s.file) == sizeof packet);
+    assert(packet[0] == 0x0400007a && packet[9] == 2);
+    assert(packet[12] == 2 && packet[13] == 0);
+    static_assert(sizeof(VkImageResolve) == 68);
+    assert(std::memcmp(packet + 14, regions, sizeof regions) == 0);
     std::fclose(s.file);
     s.file = nullptr;
 

@@ -210,6 +210,12 @@ def summary(counts, cs):
     return {"checked": counts.total(), "status": dict(counts), "cs_by_name": dict(cs)}
 
 
+def retry_indices(done, statuses, prefix=""):
+    """Keep unrelated historical errors intact during a focused repair."""
+    return {i for i, row in done.items()
+            if row["status"] in statuses and row["case"].startswith(prefix)}
+
+
 def run(args, manifest):
     families = manifest["families"]
     statuses = {g: Counter() for g in families}
@@ -289,10 +295,10 @@ def run(args, manifest):
                     raise ValueError(f"stale cross checkpoint: {dest}")
                 retry = set()
                 if errors_only:
-                    retry = {i for i, r in done.items() if r["status"] in RETRYABLE}
+                    retry = retry_indices(done, RETRYABLE, args.retry_prefix)
                 else:
                     if path not in seen and args.retry_mismatches:
-                        retry = {i for i, r in done.items() if r["status"] == "mismatch"}
+                        retry = retry_indices(done, {"mismatch"}, args.retry_prefix)
                     seen[path] = stamp
                 todo = [
                     (i, n)
@@ -397,12 +403,15 @@ def main():
         help="retry technical errors, retaining prior results",
     )
     parser.add_argument("--retry-batch", type=int, default=1, help="maximum retry batch size")
+    parser.add_argument("--retry-prefix", default="", help="limit --retry-only to case names starting with this prefix")
     parser.add_argument(
         "--retry-mismatches",
         action="store_true",
         help="re-record and compare prior mismatches, retaining their hashes and diagnostics",
     )
     args = parser.parse_args()
+    if args.retry_prefix and not args.retry_only:
+        parser.error("--retry-prefix requires --retry-only")
     if args.retry_only and (args.follow or not (args.retry_errors or args.retry_mismatches)):
         parser.error("--retry-only requires retry selection and precludes --follow")
     if not (1 <= args.batch <= 512 and args.timeout > 0 and 1 <= args.retry_batch <= args.batch):
