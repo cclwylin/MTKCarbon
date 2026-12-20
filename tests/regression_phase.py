@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from progress import snapshot
-from repair_status import audit
+from repair_status import audit, current_api
 from gles_all_cross import DRIVER_TIMING
 
 
@@ -50,5 +50,13 @@ def phase(report, repairs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scratch", type=Path)
-    work = parser.parse_args().scratch
-    print(phase(snapshot(work), audit(work / "fullvk-cross")))
+    parser.add_argument(
+        "--current-run", action="store_true",
+        help="audit this run's published Vulkan API rows instead of the historical repair cohort",
+    )
+    args = parser.parse_args()
+    report = snapshot(args.scratch)
+    cross = args.scratch / "fullvk-cross"
+    repairs = (current_api(cross, report["workers"]["vk_cross"]["families"]["api"])
+               if args.current_run else audit(cross))
+    print(phase(report, repairs))

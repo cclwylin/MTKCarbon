@@ -38,6 +38,11 @@ def verdict(row, before):
         raise ValueError("case identity changed")
     if row == before:
         return "pending"
+    return current_verdict(row)
+
+
+def current_verdict(row):
+    """Evaluate actual readbacks without requiring a historical failure."""
     if row["status"] == "pass" and all(exact(row, d) for d in DIRECTIONS):
         return "both"
     error = row.get("pvr_to_mtk", {}).get("error", "")
@@ -49,6 +54,36 @@ def verdict(row, before):
     ):
         return "driver_probe_vendor_record_error"
     return "unresolved"
+
+
+def current_api(cross, expected):
+    """Check a new run's published API cases against its own summary.
+
+    A partial catalogue is normal before the workers finish. Missing rows,
+    duplicate IDs and unsubstantiated successes must still block advancement.
+    """
+    names, indices = set(), set()
+    counts, statuses = {}, Counter()
+    for path in (cross / "batches/api").glob("*.json.gz"):
+        batch = json.loads(gzip.decompress(path.read_bytes()))
+        for row in batch["rows"]:
+            name, index = row["case"], row["index"]
+            if not name.startswith("dEQP-VK.api.") or name in names or index in indices:
+                raise ValueError(f"unexpected or duplicate API checkpoint: {name}")
+            names.add(name)
+            indices.add(index)
+            statuses[row["status"]] += 1
+            if row["status"] == "no_readback":
+                if row.get("native") != "Pass" or row.get("readbacks") or any(k in row for k in DIRECTIONS):
+                    raise ValueError(f"inconsistent no-readback result: {name}")
+                continue
+            counts.setdefault(row["status"], Counter())[current_verdict(row)] += 1
+    if statuses != Counter(expected["status"]) or len(names) != expected["checked"]:
+        raise ValueError("API checkpoints and summary differ, check again after the batch is published")
+    return {
+        "ready": not any(results["unresolved"] for results in counts.values()),
+        "counts": counts,
+    }
 
 
 def audit(cross):

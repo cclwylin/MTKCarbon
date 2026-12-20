@@ -238,13 +238,14 @@ Vulkan 和 GLES 的原生篩選程序透過管線讀取 Mesa Gallium trace。每
 ```bash
 python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --retry-only --retry-mismatches --retry-batch 1
 python3 tests/gles_all_cross.py "$GLES_SUITE" "$PVR" "$WORK/fullgles" "$WORK/fullgles-cross" --retry-only
-python3 tests/repair_status.py "$WORK/fullvk-cross" --write
-python3 tests/regression_phase.py "$WORK"
+python3 tests/regression_phase.py "$WORK" --current-run
 ```
 
 GLES 會在 `fullgles-cross/retries/` 保存原批次及各次嘗試。已有參考值時，重測必須保持原生 SHA-256、區域、長度資訊及讀回格式。只做查詢且無原生讀回時，解碼錯誤仍會觸發修復，修好後也不計入雙向成功。Vulkan 如需重測技術錯誤，可另選 `--retry-errors`，但會包含原廠無法錄製的四個驅動測試。
 
-後兩個命令核對本次保存的清單。發現待修項目會回報 `repair`，修復後尚有測例待跑時為 `deqp`。待所有原生與交叉工作結束且沒有待修正的差異，才會回報 `benchmark`。完整回歸屆時在新目錄依次執行 benchmark 和 Sascha。暫停 dEQP 期間的 Sascha 錄檔大小實驗單獨記錄。以往報告只供核對，不作本次新結果。
+新工作區使用 `--current-run`，核對當前的四份進度摘要和已發布的 Vulkan API 交叉批次。它檢查重複名稱、索引、統計數量和雙向讀回雜湊。若在批次與摘要先後寫入期間看到數量不符，等該批次發布完再查。四個原廠錄製失敗的驅動測試仍列在 `cross_error`，只有符合下述已知診斷、原生 Pass、且 MTK 錄製與原廠回放均符合原生讀回時，才能繼續。其他新錯誤會阻擋下一階段。歷史工作區須保留完整 3,025 例修復清單，使用 `python3 tests/repair_status.py "$WORK/fullvk-cross" --write` 產生歷史報告，並用不含 `--current-run` 的原指令核對。兩種檢查都不會把歷史通過數加到新進度。
+
+發現待修項目會回報 `repair`，修復後尚有測例待跑時為 `deqp`。待所有原生與交叉工作結束且沒有待修正的差異，才會回報 `benchmark`。完整回歸屆時在新目錄依次執行 benchmark 和 Sascha。暫停 dEQP 期間的 Sascha 錄檔大小實驗單獨記錄。以往報告只供核對，不作本次新結果。
 
 Vulkan 主要命令緩衝區會忽略 `pInheritanceInfo`。錄製器保留原本傳給驅動的參數，保存時移除被忽略的指標。次級命令緩衝區照常處理。四個驅動測例觸發原廠的無效指標診斷或錄製程序中止，保留完整的原廠錯誤和反向成功紀錄。另有 12 個 X8_D24 blit 先前合批執行時各次原生讀回不穩定，改為獨立執行後，兩輪皆逐位元相同，連 X8 也原樣比對。見[重複驗證](../reports/vk-repair-x8.json)。
 

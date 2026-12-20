@@ -1,9 +1,13 @@
 """Verify that earlier failures cannot be lost when advancing regression stages."""
 
+import gzip
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from regression_phase import phase
-from repair_status import verdict
+from repair_status import current_api, verdict
 from vk_all import disposition
 
 
@@ -104,3 +108,51 @@ class PhaseTests(unittest.TestCase):
         self.assertEqual(verdict(row, before), "both")
         row["pvr_to_mtk"]["replay_sha256"] = "b" * 64
         self.assertEqual(verdict(row, before), "unresolved")
+
+
+class CurrentRunTests(unittest.TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.file = self.root / "batches/api/00000123.json.gz"
+        self.file.parent.mkdir(parents=True)
+        digest = "a" * 64
+        self.row = {
+            "case": "dEQP-VK.api.command_buffers.bad_inheritance_info_invalid_type",
+            "index": 123, "native": "Pass", "native_sha256": digest, "readbacks": 1,
+            "status": "cross_error",
+            "pvr_to_mtk": {"error": "pvr exit 0 PVRCarbon|ERROR: Invalid address"},
+            "mtk_to_pvr": {"match": True, "replay_sha256": digest, "capture_sha256": digest},
+        }
+
+    def check_rows(self, rows, **status):
+        self.file.write_bytes(gzip.compress(json.dumps({"rows": rows}).encode()))
+        return current_api(self.root, {"checked": sum(status.values()), "status": status})
+
+    def test_current_cohort_keeps_evidence_for_vendor_error(self):
+        missing = {"case": "dEQP-VK.api.query", "status": "no_readback", "index": 124, "native": "Pass"}
+        result = self.check_rows([self.row, missing], cross_error=1, no_readback=1)
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["counts"]["cross_error"]["driver_probe_vendor_record_error"], 1)
+        self.row["mtk_to_pvr"]["capture_sha256"] = "b" * 64
+        self.assertFalse(self.check_rows([self.row], cross_error=1)["ready"])
+
+    def test_unverified_pass_does_not_advance(self):
+        self.row["status"] = "pass"
+        self.assertFalse(self.check_rows([self.row], **{"pass": 1})["ready"])
+        self.row["pvr_to_mtk"] = self.row["mtk_to_pvr"].copy()
+        self.assertTrue(self.check_rows([self.row], **{"pass": 1})["ready"])
+
+    def test_no_readback_cannot_hide_a_direction_error(self):
+        self.row["status"] = "no_readback"
+        self.row.pop("readbacks")
+        with self.assertRaisesRegex(ValueError, "inconsistent no-readback"):
+            self.check_rows([self.row], no_readback=1)
+
+    def test_checkpoint_must_match_summary_and_identity(self):
+        with self.assertRaisesRegex(ValueError, "summary"):
+            self.check_rows([self.row], cross_error=2)
+        for second in (dict(self.row, index=124), dict(self.row, case="dEQP-VK.api.other")):
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                self.check_rows([self.row, second], cross_error=2)
