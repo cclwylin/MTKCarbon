@@ -1,8 +1,24 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 已依要求暫停，四個工作都已存檔退出。** 本輪獨立驗證 Sascha 90 例的錄檔大小與雙向播放。dEQP 檢查點保留在原工作區，未自動續跑。
+**dEQP 維持暫停。** 四個工作都已存檔退出，原檢查點保留。本輪只重測 Sascha 90 例，追查前次檔案大小相差超過 1% 的 30 例。
 
 ## Sascha 90 錄檔大小
+
+[30 例逐案分析](reports/sascha90-outliers.md)顯示，舊版超過 1% 的 30 例全部縮小差距，其中 **14 例進入 1% 內**。原先達標的 60 例都維持達標。預設組的 30 例絕對差合計從 84,380 降至 19,855 bytes。開啟 `--align-buffers` 後降到 15,516 bytes。兩組都還有 16 例超過 1%。
+
+| 90 例完整錄檔 | 原廠 bytes | MTK bytes | 總差率 | 逐案絕對差合計 bytes | 相差 ≤1% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [前次 Zstandard](reports/sascha90-sizes.csv) | 893,383,656 | 893,210,465 | −0.019386% | 221,745 | 60/90 |
+| [本次預設](reports/sascha90-vulkan-sizes.csv) | 893,382,336 | 893,348,178 | −0.003823% | 92,028 | 74/90 |
+| [本次 256 bytes 對齊](reports/sascha90-aligned-sizes.csv) | 893,382,336 | 893,353,068 | −0.003276% | 90,068 | 74/90 |
+
+- **播放驗證**　[預設組雙向 180/180](reports/sascha90-vulkan.csv) 共 18,641,408 bytes，含 alpha 均為 0 bit 差異。MTK 自播 90/90，9,320,704 bytes 也相同。[對齊組](reports/sascha90-aligned.csv)沿用本次原廠檔、原廠錄至 MTK 播的結果及離屏例。其餘 89 例由 MTK 重新錄製，原廠播放和 MTK 自播均符合原生畫面。兩組共用的結果只算一次。[自播及控制資料](reports/sascha90-vulkan-checks.json.gz)保留逐檔雜湊。
+- **錄製修正**　[`f940325`](https://github.com/cclwylin/MTKCarbon/commit/f940325ac6954f5ab5dc9ce9f220b7e67b32a216) 補上裝置能力、應用程式查詢、除錯標記、稀疏影像需求和離屏命令，修正錄製設定與首次上傳的零頁合併。30 例各自和原廠逐一比對，共 16,757 個公開 Vulkan 呼叫，名稱和順序全部相同。參數、位址和壓縮結果仍有差異。
+- **選用對齊**　[`8368e06`](https://github.com/cclwylin/MTKCarbon/commit/8368e060530f65f7accdd65e40d50ec0376e6a95) 新增 `record --profile full --align-buffers`。只提高應用程式看到的 texel、uniform、storage buffer 偏移對齊下限，預設沿用驅動值。`dynamicuniformbuffer` 的完整檔案差距由 −27.23% 縮至 −1.18%。這項設定會影響應用程式的配置，未套用至 dEQP。
+- **剩餘差異**　預設組最大比例差為 `dynamicuniformbuffer`。對齊組最大為 `renderheadless`，從前次 −71.47% 縮至 −12.32%。其他小檔受檔頭、layer 和擴充列舉影響明顯。兩組原本 30 例從 `vkCreateDevice` 起的命令解壓長度分別有 29 例和 30 例相同。全套最大絕對差仍是 `vertexattributes`，預設大 24,451 bytes。全套 90 例有 78 例絕對差改善，12 例變大。
+- **重測**　Debian 13、Mesa lavapipe、Vulkan SDK 1.4.309、PVRCarbon 2026 R2，沿用相同 90 個執行檔與首幀設定，僅 `computecullandlod` 使用原有同步修正。`make test` 通過 166 項 Python 測試及 C++ 查詢測試。另驗證舊的離屏範例與新錄製的 Deflate 檔均能重播。參見[重現步驟](docs/TESTING.md#sascha-90-錄檔大小)。工作區保留 `/workspace/sascha/final`、`/workspace/sascha/close90` 及 `/workspace/sascha/aligned90`。對齊組有連結指向 `close90`。
+
+### 前次 Deflate 與 Zstandard 比較
 
 [新版錄製器 `892685e`](https://github.com/cclwylin/MTKCarbon/commit/892685eacb1ba11ec01a29504a0aab1612b93d2b) 的 90 份 `.pvrcbn` 合計比 PVRCarbon 小 **173,191 bytes（0.0194%）**。兩次獨立錄製的原生畫面逐例相同。兩輪各 180 個方向、18,641,408 bytes 均為 0 bit 差異，包含 alpha。新版另以 MTK 自播 90 份 MTK 錄檔，9,320,704 bytes 均相同。
 

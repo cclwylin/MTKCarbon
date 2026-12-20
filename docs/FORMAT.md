@@ -10,7 +10,7 @@
 * ZIP 內有 `0.calls.pvrcbn.part`，大型錄檔也會有 `0.data.pvrcbn.part`。本版觀察到 method 0、8 和 93。預設的 method 93 是可定位的 Zstandard 串流，結尾有 seek table。讀取時還要處理 ZIP64 local extra、CRC 和解壓長度。MTK 的 `full`、`renderheadless` 預設以 [capture_zip.py](../capture_zip.py) 寫入 method 93。每 4 MiB 啟動一個獨立的 Zstandard level 3 串流，餘段之後加一個空 frame 和不含逐幀校驗碼的 seek table。各成員保留整體 CRC32。可用 `--compression deflate` 改寫 method 8。其他模式維持原壓縮方式。
 * 原始 calls part 開頭為 `50 56 52 54 2e 53 4c 45 ff 00 01 00`。前八個 bytes 是 ASCII `PVRT.SLE`。後四個 bytes 的逐位意義尚未確認。
 * offset 12 起為四位元組 TLV 標頭，最低 8 bits 是標籤，高 24 bits 是 payload 長度。主執行緒 calls 的最外層標籤為 1，工作執行緒為 2。offset 16 後為巢狀 TLV，字串依長度儲存。外層長度含最後的對齊填充。記錄區起點為 `16 + (u32le(part,12) >> 8)`。
-* 子標籤 1 含版本與 build，2 是系統資訊，3 是錄製設定，5 是 ABI 寬度描述，6 含執行緒 ID，7 含程序名稱和路徑等。巢狀子欄位依父標籤解讀。專用寫入器使用合成的 handle。`full` 則沿用錄製時的物件代號，寫入錄製時第一個實體裝置的擴充清單、屬性、記憶體配置、功能及佇列族群資訊，並在程序欄位標示 MTKCarbon。
+* 子標籤 1 含版本與 build，2 是系統資訊，3 是錄製設定，5 是 ABI 寬度描述，6 含執行緒 ID，7 含程序名稱和路徑等。巢狀子欄位依父標籤解讀。專用寫入器使用合成的 handle。`full` 則沿用錄製時的物件代號，寫入錄製時第一個實體裝置的擴充清單、屬性、記憶體配置、功能及佇列族群資訊，build 為 MTKCarbon，程序與輸出檔名只保留基本名稱，不寫入完整路徑或命令列。設定記錄實際壓縮方式、幀邊界、映射快照比對模式與對齊策略。
 * 每個 calls 區塊為 `u32le payloadBytes` 後接該長度的資料。可有多個區塊。SNL 的 2 MiB 分界可能切在參數內，須先去掉各長度欄位再串接。不能把區塊當成 frame。呼叫沒有通用的逐筆長度欄位。
 * `inspect --calls` 在已辨識的 begin/end 之間搜尋特定特徵，只提供候選指令及 part 內偏移。內嵌資料可能誤中，跨區塊或跨執行緒也可能漏報。實際解碼請參考各個 profile。
 
@@ -18,16 +18,16 @@
 
 以下偏移都以**移除區塊長度並串接後**的資料為準。可對照 [full_stream.py](../full_stream.py) 的 `_manifest_end` 與 `_initialization`。
 
-1. 若開頭是 `0x04020007`，先讀取版本標記 126 和 Vulkan instance 版本。部分原廠檔還包含擴充清單（標記 104）及 layer 清單（121），末尾有 0。`full` 寫入載入器版本與全域 instance 擴充清單。早期精簡版本只寫 opcode、126、版本與 0。清單會隨啟用的觀測層改變，不能固定跳過同一長度。
+1. 若開頭是 `0x04020007`，先讀取版本標記 126 和 Vulkan instance 版本。部分原廠檔還包含擴充清單（標記 104）及 layer 清單（121），末尾有 0。`full` 寫入載入器版本、全域 instance 擴充清單，以及本次明確啟用的 MTK 層描述。早期精簡版本只寫 opcode、126、版本與 0。清單會隨啟用的觀測層改變，不能固定跳過同一長度。
 2. `vkCreateInstance`（`0x04000000`）的應用程式資訊可省略。解析字串與擴充名稱後，依序為 allocator 指標、輸出指標、`VkResult` 和 instance handle。緊接的 `0x04020000` 內部記錄，在 +4、+12、+20 依序放 instance、實體裝置數量與第一個實體裝置，皆為 u64。
-3. 目前只處理單一實體裝置。讀取器以同一個 instance 核對 `vkEnumeratePhysicalDevices`，用列舉得到的實體裝置定位 `vkCreateDevice`（`0x0400000b`），並檢查對齊、輸入指標及結構類型。中間有一段最多搜尋 1 MiB 的裝置能力資料，沒有逐欄還原所有查詢。
+3. 目前只處理單一實體裝置。讀取器以同一個 instance 核對 `vkEnumeratePhysicalDevices`，用列舉得到的實體裝置定位 `vkCreateDevice`（`0x0400000b`），並檢查對齊、輸入指標及結構類型。中間有一段最多搜尋 1 MiB 的裝置能力資料，沒有逐欄還原所有查詢。寫入器透過下層驅動查詢裝置能力，依 API 版本、可用的 `*2` 函式和已驗證的擴充建立 `pNext` 鏈。若只有 1.0 核心介面，改用基礎結構。選用 `--align-buffers` 時，原始裝置描述不變，應用程式查詢到的 texel、uniform、storage buffer 偏移對齊下限取原值與 256 bytes 的較大者。
 4. 播放器在本機建立 headless instance，從建立邏輯裝置開始重播。傳給 `native/mtk-full` 的暫存檔以 `<QQI` 存放錄製時的 instance、實體裝置與 API 版本。這 20 bytes 是 MTKCarbon 內部介面，原始 calls part 沒有這段前綴。
 
 ## 測得的呼叫配置
 
 下列大小包含 4-byte opcode。控制樣本的 64-bit 整數、handle 和 pointer 依序寫入，允許從 4-byte 邊界開始。指向陣列的非空 pointer 後常見 u64 元素數，再接陣列本體。有些固定長度陣列也有數量欄位。不可直接 memcpy 本機 Vk 結構。回放必須建立新物件。
 
-[原生寫入器](../native/gen_full.py) 和 [讀取器](../native/gen_player.py) 共同參照 Vulkan 的 `vk.xml` 取得結構欄位順序與型別。Carbon 特有的欄位仍須個別處理。一般輸入指標以 u64 區分空值與非空值，MTKCarbon 可用 `0x10000` 表示非空。可變長度的二進位資料有 u64 位元組數，內容後補齊至 4-byte 邊界。輸出參數在原參數位置先寫指標標記，回傳值之後才寫實際輸出。一般 handle、映射指標與裝置位址有不同的查找方式。
+[原生寫入器](../native/gen_full.py) 和 [讀取器](../native/gen_player.py) 共同參照 Vulkan 的 `vk.xml` 取得結構欄位順序與型別。Carbon 特有的欄位仍須個別處理。一般輸入指標以 u64 區分空值與非空值，精簡模式可用 `0x10000` 表示非空。`full` 對一般參數指標按 4 KiB 頁面分配錄檔內的編號，保留頁內偏移及同一地址的重複引用。可變長度的二進位資料有 u64 位元組數，內容後補齊至 4-byte 邊界。輸出參數在原參數位置先寫指標標記，回傳值之後才寫實際輸出。一般 handle、映射指標與裝置位址有不同的查找方式。
 
 下表也收錄專用模式或索引器辨識的指令。例如 `vkCmdUpdateBuffer` 可由 `transfer` 解析。`full` 實際使用的名稱與數值見 [opcodes.json](../native/opcodes.json)，其中包含只讀取或略過的查詢。
 
@@ -35,7 +35,7 @@
 |---|---|---|
 | 0x04020000 | 實體裝置描述 | 含裝置、擴充、properties、memory、features、queue family。省略它時原廠 Player 無法對應實體裝置 |
 | 0x24000032 | vkCreateBuffer | 測試形狀 100 bytes，+36 為大小，+84 為輸出 handle |
-| 0x04020001 / 0x04020002 | image / buffer 記憶體需求 | 一般 60 bytes，已知 +56 標記為 128 的形狀為 132 bytes |
+| 0x04020001 / 0x04020002 | image / buffer 記憶體需求 | 一般 60 bytes。+56 為 128 時，+60 是 u64 筆數 N，總長 72 + 60 × N bytes |
 | 0x24000015 | vkAllocateMemory | 一般 80 bytes，帶 dedicated allocation 的測例多 28 bytes |
 | 0x04000017 | vkMapMemory | 60 bytes，+12 memory，+20 offset，+28 size，+52 映射位址 |
 | 0x0400001d | vkBindBufferMemory | 40 bytes，+12 buffer，+20 memory，+28 綁定位移 |
@@ -94,7 +94,7 @@ Python 可用 `struct.unpack_from('<IQQQQI', part, offset)` 核對。VK_WHOLE_SI
 
 若長度為全 1，`full_stream.py` 從同一執行緒編號的 `N.data.pvrcbn.part` 取資料。這裡的全 1 代表外部資料，與 `vkMapMemory` 的 `VK_WHOLE_SIZE` 用途不同。data part 的 28-byte 檔頭在 +20 有 u64 執行緒 ID，隨後重複 u32 UID、u32 byteCount、原始 bytes。下一筆 UID 對齊到 4 bytes，最後一筆資料不補齊。讀取器核對執行緒、UID 唯一性及長度，將所有外部資料按 UID 排序。原生播放器每遇到一筆外部更新就依序取一筆，檢查映射範圍，結尾須剛好用完。這依賴樣本中兩種記錄的順序一致。
 
-`full` 錄製層在映射時建立快照，在提交前、flush、解除映射及釋放時，按 4 KiB 分段比較並合併相鄰變化，寫入 `0x04020003`。`MTKCarbon record --profile full` 將超過 256 KiB 的單次更新存入同一 ZIP 的資料成員，其餘直接內嵌。只設 `MTK_FULL_LOG` 的原始事件收集流程仍全部內嵌。invalidate 後更新快照。這種方式記下取樣點之間的差異，無法逐次追蹤 CPU 寫入，也無法僅靠差異判定寫入者。
+`full` 錄製層在映射時建立快照，在提交前、flush、解除映射及釋放時，按 4 KiB 分段比較並合併相鄰變化，寫入 `0x04020003`。`MTKCarbon record --profile full` 將超過 256 KiB 的單次更新存入同一 ZIP 的資料成員，其餘直接內嵌。只在首度取樣即解除映射時，允許把變動範圍中間未改動的全零頁一起寫入。若曾提交、flush、invalidate 或在釋放時取樣，就保留分段。只設 `MTK_FULL_LOG` 的原始事件收集流程仍全部內嵌。invalidate 後更新快照。這種方式記下取樣點之間的差異，無法逐次追蹤 CPU 寫入，也無法僅靠差異判定寫入者。
 
 早期 SNL 單幀原始碼輔助實驗中，一份樣本共有 79 筆更新，其中 66 筆為外部資料。編號 31 的提交（從 0 編號）前的 uniform buffer 需要 256-byte 對齊，lavapipe 原生為 16 bytes。錯誤使用 16 時，原廠播放器仍回報成功但畫面不符。
 
@@ -131,10 +131,14 @@ ZIP 成員、calls 區塊、UID 和輸出的影像序號各有不同用途。呈
 
 ## 支援邊界
 
-* `full` 表示直接依錄檔重播已實作的呼叫。錄製器略過大部分 `vkGet*` 與偵錯事件。播放器按已知大小跳過部分查詢，僅接受已實作的 `pNext` 與命令形狀。自訂 allocator、光追加速結構以 `ppGeometries` 傳入的指標陣列及非空的 `pShaderGroupCaptureReplayHandle` 均不支援。未攔截的呼叫可能沒有進入錄檔。成功產檔或載入不能代替輸出比對。
+* `full` 表示直接依錄檔重播已實作的呼叫。錄製器收錄已驗證的裝置、表面、影像及記憶體查詢和部分 DebugUtils 名稱與標籤。陣列輸出先核對回傳數量與容量，不記錄不完整的查詢結果。記憶體類型、heap 等固定長度陣列的未使用欄位補零。播放器按已知大小跳過部分查詢，僅接受已實作的 `pNext` 與命令形狀。自訂 allocator、光追加速結構以 `ppGeometries` 傳入的指標陣列及非空的 `pShaderGroupCaptureReplayHandle` 均不支援。未攔截的呼叫可能沒有進入錄檔。成功產檔或載入不能代替輸出比對。
 * 目前的錄檔從建立 instance 和裝置開始，循序執行到銷毀。沒有從任意中間幀還原全部資源狀態的機制，也沒有驗證通用多裝置、跨佇列同步或任意硬體的記憶體配置。原生播放會提交錄檔內的著色器和命令，限用可信來源。
 * 目前 `full` 寫入器限制事件總量為 3.5 GiB，超過 512 MiB 時分為最多 2 MiB 的區塊。讀取器最多接受 64 個 calls part，原生播放迴圈最多處理 500,000 筆記錄。支援單一佇列族、尺寸固定且可傳輸的單層 RGBA8 / BGRA8 交換鏈，含 UNORM 和 sRGB。寬高各為 1–4096，交換鏈影像數為 1–32，須與回放驅動建立的數量相符。這些是實作限制，其他專用模式另有上限。
 * `vkGetShaderBinaryDataEXT` 的回傳資料和 `vkCreateShadersEXT` 的輸入可能使用外部二進位資料。當長度欄為 `UINT64_MAX` 時，播放器會依序取出外部區塊，先核對完整長度再使用。Mesa 的原生 shader binary 必須搭配相容的裝置和驅動。
+
+## renderheadless 離屏流程
+
+專用模式保留原有的固定工作負載與 shader 驗證，同時由 `full` 層錄下實際提交的呼叫，包括上傳、三次索引繪製與線性影像讀回。新版 MTK 錄檔經 `mtk-full --offscreen` 播放，由觀測層讀出 1024×1024 RGBA8。原廠與舊版精簡錄檔仍使用專用解碼器。回歸另核對零索引繪製、非全不透明背景及自動選擇播放模式。
 
 ## 獨立 triangle 實驗
 

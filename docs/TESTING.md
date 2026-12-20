@@ -69,6 +69,37 @@ python3 tests/sascha_sizes.py "$WORK/synchronized" | tee "$WORK/synchronized/sas
 
 原始基準使用 `5a70fcc` 的錄製器。新版也調整了實體裝置描述和外部記憶體更新，單獨切換 `--compression deflate` 只改壓縮格式。參考[交接與逐案報告](../handoff.md#sascha-90-錄檔大小)。
 
+#### 重測原先超過 1% 的案例
+
+本次以 `e0daf1c` 產生的完整 90 例結果為舊版。保留兩次錄檔與 `sascha90.json`，將 `OLD` 設為舊版輸出目錄。上面的 `synchronized` 使用當前預設設定。比較工具會核對兩次錄製的來源畫面和錄檔雜湊，依舊版的原始 byte 數挑出超過 1% 的案例。它呼叫 PVRCarbonToTxt 匯出公開呼叫名稱，並依照已驗證的單執行緒錄檔格式拆分各段。兩個輸出目錄都需要完整的測試檔。
+
+```bash
+python3 tests/sascha_outliers.py "$OLD" "$WORK/synchronized"
+bash tests/sascha90.sh "$WORK/sync/bin" "$WORK/aligned" --align-buffers
+python3 tests/sascha_outliers.py "$OLD" "$WORK/aligned"
+```
+
+若需固定原廠錄檔和原生畫面，可另建對照目錄，只重跑 89 例的 MTK 錄製與原廠播放。下方做法與本次對齊組相同，和上方全套重跑擇一使用。請保留來源目錄，因為對照組以連結讀取共同基準。
+
+```bash
+base=$(realpath "$WORK/synchronized")
+out="$WORK/aligned"
+mkdir "$out"
+mkdir "$out/exact"
+ln -s "$base/recordings" "$base/renderheadless" "$base/computecullandlod.patch" "$out/"
+for d in "$base"/exact/*/; do
+    sample=$(basename "$d")
+    mkdir "$out/exact/$sample"
+    ln -s "$d"reference "$d"reference.json "$d"play "$d"play.json "$out/exact/$sample/"
+done
+python3 tests/bitexact.py record "$WORK/sync/bin" "$out/recordings" "$out/exact" --align-buffers --jobs 4
+python3 tests/summary90.py "$out"
+python3 tests/sascha_sizes.py "$out"
+python3 tests/sascha_outliers.py "$OLD" "$out"
+```
+
+結果為 `sascha90-outliers.csv`。各 `raw_*` 欄加總等於全部 ZIP 成員解壓後的長度差。`zstd_*` 欄只用於診斷，不替換實際檔案大小。MTK 自播另以 `MTKCarbon play` 讀取每個錄檔，按照各案的 `full` 或 `renderheadless` 模式，把原始 RGBA8 和原生及 MTK 錄製時的讀回逐 byte 核對。參見[30 例分析](../reports/sascha90-outliers.md)。
+
 ### dEQP-VK
 
 版本 `c9056165c920332b4a208142a567b50b7fe3ed51`。`VK_DATA` 指向同版本 `external/vulkancts/data/vulkan`。完整資源包含 Amber 測例，須與可執行檔匹配。以下命令重建 1,000 張 blend 影像、全部群組清單、各組前八案與追加抽測。
