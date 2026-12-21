@@ -973,6 +973,44 @@ class GLESWireTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "attached shader mismatch"):
                     player.shader(0x38)
 
+    def test_packed_2101010_is_one_word_per_vertex(self):
+        for typ in (0x8D9F, 0x8368):
+            with self.subTest(typ=typ):
+                self.assertEqual(attribute_bytes(4, typ), 4)
+                player = Player.__new__(Player)
+                player.current = 1
+                bind, draw = Mock(), Mock()
+                funcs = {"glVertexAttribPointer": bind, "glDrawArrays": draw}
+                player.ctx = SimpleNamespace(context=1, arrays={}, enabled={0}, bindings={},
+                                             vao=0, divisors={}, check=Mock(),
+                                             fn=lambda name, fmt: funcs[name])
+                player.s = stream(words(0, 4, typ, 1, 17, PTR, 0, 0, 0))
+                player.gl(0x8C)
+                # Two skipped vertices, six packed words, no stride padding.
+                raw = bytes(range(24))
+                header = struct.pack("<IIIQIQQ", 4, 2, 6, 1, 0, 8, len(raw))
+                player.s = stream(header + raw + words(0, 0, 0x0200003C))
+                player.draw(40)
+                self.assertEqual(bind.call_args.args[:5], (0, 4, typ, 1, 0))
+                self.assertEqual(bind.call_args.args[5].raw[:32], bytes(8) + raw)
+                draw.assert_called_once_with(4, 2, 6)
+                self.assertEqual(player.s.get(), 0x0200003C)
+
+    def test_invalid_packed_attribute_is_rejected_before_binding(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        player.ctx = SimpleNamespace(context=1, arrays={}, bindings={0x8892: 1}, fn=Mock())
+        for typ in (0x8D9F, 0x8368):
+            for components in (1, 2, 3):
+                player.s = stream(words(0, components, typ, 0, 16, 0, 0, 0, 0))
+                with self.assertRaisesRegex(ValueError, "four components"):
+                    player.gl(0x8C)
+            player.s = stream(words(0, 4, typ, 16, 0, 0, 0, 0))
+            with self.assertRaisesRegex(ValueError, "integer attribute type"):
+                player.gl(0xF4)
+        self.assertEqual(player.ctx.arrays, {})
+        player.ctx.fn.assert_not_called()
+
     def test_packed_client_attribute(self):
         # GL_BYTE x 2, stride 17, first 7, count 5. Only 10 bytes
         # follow a 14-byte logical prefix in the capture.

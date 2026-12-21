@@ -1227,6 +1227,31 @@ bool trackStorage2D(GLenum target, GLsizei levels, GLsizei w, GLsizei h) {
     texture2D(id)->swap(sizes);
     return true;
 }
+// Width of one attribute, independent of the application's array stride.
+// Packed 2_10_10_10 is a single word and is only valid for the float path.
+constexpr size_t attributeBytes(GLint components, GLenum type, bool integer = false) {
+    if (components < 1 || components > 4) return 0;
+    switch (type) {
+    case GL_BYTE:
+    case GL_UNSIGNED_BYTE: return components;
+    case GL_SHORT:
+    case GL_UNSIGNED_SHORT: return 2 * components;
+    case GL_INT:
+    case GL_UNSIGNED_INT: return 4 * components;
+    case GL_HALF_FLOAT: return integer ? 0 : 2 * components;
+    case GL_FLOAT:
+    case GL_FIXED: return integer ? 0 : 4 * components;
+    case GL_INT_2_10_10_10_REV:
+    case GL_UNSIGNED_INT_2_10_10_10_REV: return !integer && components == 4 ? 4 : 0;
+    default: return 0;
+    }
+}
+static_assert(attributeBytes(4, GL_INT_2_10_10_10_REV) == 4);
+static_assert(attributeBytes(4, GL_UNSIGNED_INT_2_10_10_10_REV) == 4);
+static_assert(attributeBytes(3, GL_INT_2_10_10_10_REV) == 0);
+static_assert(attributeBytes(4, GL_UNSIGNED_INT_2_10_10_10_REV, true) == 0);
+static_assert(attributeBytes(4, GL_UNSIGNED_INT, true) == 16);
+
 struct IndexRange {
     GLuint start, end;
 };
@@ -1291,13 +1316,9 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
         get(i, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &stride);
         void *base = nullptr;
         pointer(i, GL_VERTEX_ATTRIB_ARRAY_POINTER, &base);
-        const unsigned unit = kind == GL_BYTE || kind == GL_UNSIGNED_BYTE ? 1 :
-                              kind == GL_SHORT || kind == GL_UNSIGNED_SHORT || kind == GL_HALF_FLOAT ? 2 :
-                              kind == GL_FLOAT || kind == GL_FIXED || kind == GL_INT ||
-                              kind == GL_UNSIGNED_INT ? 4 : 0;
-        if (!base || components < 1 || components > 4 || !unit || stride < 0 || stride > 4096)
+        const size_t width = attributeBytes(components, kind);
+        if (!base || !width || stride < 0 || stride > 4096)
             return false;
-        const size_t width = components * unit;
         const size_t step = stride ? size_t(stride) : width;
         GLint divisor = 0;
         if (instances > 0)
@@ -1429,11 +1450,7 @@ void attribPointer(GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei st
     bool buffer = state(GL_ARRAY_BUFFER_BINDING) != 0;
     if (!data && !buffer)
         return;
-    const bool integral = type == GL_BYTE || type == GL_UNSIGNED_BYTE ||
-                          type == GL_SHORT || type == GL_UNSIGNED_SHORT ||
-                          type == GL_INT || type == GL_UNSIGNED_INT;
-    if (size < 1 || size > 4 || stride < 0 || stride > 4096 || i >= 32 ||
-        (!integral && (integer || (type != GL_FLOAT && type != GL_FIXED && type != GL_HALF_FLOAT)))) {
+    if (!attributeBytes(size, type, integer) || stride < 0 || stride > 4096 || i >= 32) {
         event(0x105u);
         return;
     }

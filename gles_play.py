@@ -644,6 +644,9 @@ SCALAR = {
 
 
 def attribute_bytes(components, typ):
+    if typ in (0x8D9F, 0x8368):  # INT / UNSIGNED_INT_2_10_10_10_REV
+        require(components == 4, "packed vertex attribute needs four components")
+        return 4
     size = {
         0x1400: 1,
         0x1401: 1,
@@ -654,8 +657,6 @@ def attribute_bytes(components, typ):
         0x1406: 4,
         0x140B: 2,
         0x140C: 4,
-        0x8D9F: 1,
-        0x8368: 1,
     }.get(typ)
     require(size, "unsupported attribute type")
     return size * components
@@ -1602,6 +1603,7 @@ class Player:
                 normalized = None
             else:
                 index, size, kind, normalized, stride, _token = s.get("5IQ")
+                attribute_bytes(size, kind)  # Validate before binding a VBO pointer.
             buffer = c.bindings.get(0x8892, 0)
             require(
                 index < 32 and 1 <= size <= 4 and stride <= 4096,
