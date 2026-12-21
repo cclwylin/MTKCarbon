@@ -76,14 +76,16 @@ def verify_shader_roi(regions, calls):
     require("shader_roi" in regions, "missing shader_roi")
     work = {uid: name for uid, name in calls.items()
             if frame["first_uid"] <= uid <= frame["last_uid"]
-            and name.startswith(("vkCmdDraw", "vkCmdDispatch"))}
+            and name.startswith(("vkCmdDraw", "vkCmdDispatch", "vkCmdTraceRays"))}
     draws = sum(name.startswith("vkCmdDraw") for name in work.values())
-    dispatches = len(work) - draws
-    require(frame["recorded_draws"] == draws and frame["recorded_dispatches"] == dispatches,
-            "frame_roi draw or dispatch count differs from vendor calls")
+    dispatches = sum(name.startswith("vkCmdDispatch") for name in work.values())
+    rays = len(work) - draws - dispatches
+    require(frame["recorded_draws"] == draws and frame["recorded_dispatches"] == dispatches
+            and frame.get("recorded_trace_rays", 0) == rays,
+            "frame_roi shader work counts differ from vendor calls")
     shader = regions["shader_roi"]
     if not work:
-        require(shader is None, "expected null shader_roi for frame without draws or dispatches")
+        require(shader is None, "expected null shader_roi for frame without shader work")
         return
     first, last = min(work), max(work)
     expected = {
@@ -93,18 +95,27 @@ def verify_shader_roi(regions, calls):
         "record_count": last - first + 1,
         "recorded_draws": draws, "recorded_dispatches": dispatches,
     }
+    if rays:
+        expected["recorded_trace_rays"] = rays
     require(isinstance(shader, dict), "expected shader_roi for recorded shader work")
     for key, value in expected.items():
         require(type(shader.get(key)) is type(value) and shader[key] == value,
                 f"shader_roi {key} differs from vendor calls ({value})")
 
 
-def verify_regions(regions, path):
+def verify_regions(regions, path, *, offscreen_rt=False):
     # CSV omits internal packets but their UIDs still occupy slots in each range.
     rows = list(csv_calls(path))
-    present = regions["roi"]["last_uid"]
-    require([(uid, f) for uid, f, name in rows if name == "vkQueuePresentKHR"] == [(present, 0)],
-            "expected exactly one present, at the end of the ROI")
+    end = regions["roi"]["last_uid"]
+    delimiter = "vkQueueWaitIdle" if offscreen_rt else "vkQueuePresentKHR"
+    require([(uid, f) for uid, f, name in rows if name == delimiter] == [(end, 0)],
+            f"expected exactly one {delimiter}, at the end of the ROI")
+    if offscreen_rt:
+        require(all(name != "vkQueuePresentKHR" for _, _, name in rows), "unexpected presentation")
+        shader = regions.get("shader_roi")
+        require(isinstance(shader, dict) and
+                [uid for uid, _, name in rows if name == "vkCmdTraceRaysKHR"] ==
+                [shader.get("first_uid")], "expected exactly one trace in the shader ROI")
     require(rows[0][0] == regions["init"]["first_uid"]
             and rows[-1][0] == regions["teardown"]["last_uid"], "incomplete output UID coverage")
     previous = rows[0][0] - 1
@@ -129,6 +140,8 @@ def verify_regions(regions, path):
             "first_submit_uid": submits[0] if submits else None,
             "last_submit_uid": submits[-1] if submits else None,
         }
+        if offscreen_rt:
+            counts["recorded_trace_rays"] = sum(n.startswith("vkCmdTraceRays") for n in calls.values())
         for key, value in counts.items():
             require(region[key] == value, f"{label} {key} differs from CSV ({value})")
         if label == "roi":

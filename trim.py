@@ -53,6 +53,10 @@ def register(subs):
     convert.set_defaults(span=None, draws=None)
     p = trim
     p.add_argument(
+        "--reference-raw", type=Path,
+        help="reuse one original Helios RT frame (two RGBA32F planes) for verification",
+    )
+    p.add_argument(
         "--frame",
         "--frames",
         "--frame-range",
@@ -340,13 +344,21 @@ def execute(args):
             raise ValueError("require a frame index in 0..999")
         if args.draws is not None and first != last:
             raise ValueError("select a single frame for draw trimming")
+        prepared = None
+        ray = False
+        if not from_gfx and not from_rdc:
+            prepared = full_stream.prepare(args.input, work, detect_gles=True, detect_snapshot=True)
+            if isinstance(prepared, tuple):
+                import ray_stream
+
+                ray = ray_stream.matches(args.input, prepared)
+        if getattr(args, "reference_raw", None) is not None and not ray:
+            raise ValueError("--reference-raw requires an offscreen Helios RT capture")
         if from_rdc:
             data = export_rdc(args, work, output)
         elif from_gfx:
             data = export_vk(args, work, output, total=count)
-        elif (prepared := full_stream.prepare(
-            args.input, work, detect_gles=True, detect_snapshot=True
-        )) is None:
+        elif prepared is None:
             import gles_trim
 
             data = gles_trim.trim(args.input, output, first, last, args.draws)
@@ -356,6 +368,12 @@ def execute(args):
             if first != last or args.draws is not None:
                 raise ValueError("windowed Vulkan snapshots support one whole frame at a time")
             data = snapshot_trim.trim(prepared, work, output, dest.name, first, args.timeout)
+        elif ray:
+            import ray_trim
+
+            if first != last or args.draws is not None:
+                raise ValueError("offscreen RT captures support one whole frame at a time")
+            data = ray_trim.trim(args, prepared, work, output)
         else:
             data = export_vk(args, work, output, prepared=prepared)
         info = {

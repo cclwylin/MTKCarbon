@@ -25,18 +25,23 @@ def splits(raw, length, n):
     return [raw[p : p + length] for p in range(0, len(raw), length)]
 
 
+def lighting_preview(data, width, height):
+    """Visualize direct and indirect light. Fourth components are geometry guides."""
+    import numpy as np
+
+    a = np.frombuffer(data, dtype="<f4").reshape(2, height, width, 4)
+    linear = np.maximum(0, a[0, :, :, :3] + a[1, :, :, :3])
+    rgb = np.nan_to_num(linear / (1 + linear)) ** (1 / 2.2)
+    return Image.fromarray((255 * rgb.clip(0, 1)).astype("uint8"))
+
+
 def preview(data, fmt):
     if fmt == "RGBA8":
         return Image.frombytes("RGBA", (W, H), data)
     import numpy as np
 
     if fmt == "2 × RGBA32F":
-        # Visualize the direct and indirect lighting, without treating their
-        # fourth channels (geometry guides) as opacity.
-        a = np.frombuffer(data, dtype="<f4").reshape(2, H, W, 4)
-        linear = np.maximum(0, a[0, :, :, :3] + a[1, :, :, :3])
-        rgb = np.nan_to_num(linear / (1 + linear)) ** (1 / 2.2)
-        return Image.fromarray((255 * rgb.clip(0, 1)).astype("uint8"))
+        return lighting_preview(data, W, H)
     if fmt == "r16g16_sfloat":
         values = np.frombuffer(data, dtype="<f2").reshape(32, 32, 2).astype("float32")
         return Image.fromarray(

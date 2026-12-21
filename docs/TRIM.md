@@ -7,6 +7,7 @@
 | RenderDoc `.rdc`，Vulkan | 可 | 固定為 0 | 可 | RenderDoc，選 draw 另需 GFXReconstruct |
 | GFXReconstruct `.gfxr`，Vulkan | 可 | 可 | 可 | GFXReconstruct |
 | Aztec Normal 原始 `.pvrcbn`，Vulkan XCB 快照 | 已是目標格式 | 一次一幀 | 尚未支援 | MTKCarbon、Vulkan registry、Mesa lavapipe 26.2.2 |
+| Solar Bay Helios V4 RT 原始 `.pvrcbn`，Vulkan 離屏光追 | 已是目標格式 | 一次一幀 | 無 draw | MTKCarbon、Mesa lavapipe 26.2.2 |
 | 其他已支援的 PVRCarbon 或 MTKCarbon `.pvrcbn`，Vulkan | 已是目標格式 | 可 | 可 | GFXReconstruct |
 | `.pvrcbn`，EGL / GLES | 已是目標格式 | 可 | 可 | 支援的 EGL pbuffer 與 GLES 驅動 |
 
@@ -33,6 +34,54 @@ python3 tests/verify_snapshot_trim.py --source "$src" --trim aztec30.pvrcbn --ou
 ```
 
 原廠 PVRCarbonPlayer 分別重播原始檔的第 30 幀和輸出檔的第 0 幀，保留 alpha。PVRCarbonToTxt 用來核對來源幀數、輸出的唯一 present、區段邊界、提交及 ROI 呼叫順序。原始視窗錄檔在 offscreen 模式可能出現交換鏈補償警告。實測的兩張 PNG 在 1920 × 1080 下逐位元相同。
+
+## 直接裁切 Solar Bay Helios V4 RT
+
+這條路徑支援 Carbon 0.17、Linux x86-64、1920 × 1080、單執行緒單佇列的離屏錄檔。每幀執行一次 `vkCmdTraceRaysKHR`，複製兩層 RGBA32F 到主機可讀的緩衝區，在 `vkQueueWaitIdle` 結束。請使用 Mesa 26.2.2 lavapipe。裁切和重播只需 MTKCarbon。
+
+```bash
+make -j2 native/mtk-full tests/aster_readback/libcheck.so
+export LP_NUM_THREADS=2 OMP_NUM_THREADS=1
+src=Solar-Bay-Helios-V4-RT-1920x1080-1fps-60frames.pvrcbn
+./MTKCarbon trim "$src" --frame 10 --timeout 5400 -o solar10.pvrcbn
+./MTKCarbon play solar10.pvrcbn --profile offscreen --buffer-size 66355200 -o solar10.raw
+```
+
+MTKCarbon 逐筆檢查幀分界、光追管線、描述符、完整的 TLAS 實例更新、取樣起點以及兩次讀回搬移。Init 保留原始幾何、加速結構、管線和著色器綁定表（SBT）。第 0 幀的 SBT 寫入位於提交前，裁切後續幀時會把這筆寫入保留在 Init。第 0 幀從錄製光追指令前的 `vkResetCommandPool` 開始，後續幀則從上一次等待之後開始，包含該幀的 TLAS 更新。需要跨幀累積的取樣、其他解析度、多幀範圍和部分 draw 都不支援。
+
+預設會從頭重播原始工作至指定幀，接著重播裁切檔。兩層資料的所有位元組必須相同才發布。批次裁切時可先重播原檔一次，按每 10 幀一次的間隔儲存第 0、10、20、30、40、50 幀，再以 `--reference-raw` 指定對應的單幀參考檔。這個選項省去各次裁切重播原檔的時間，請確保提供的是同一份原檔、同一幀的資料。下列範例在新的工作目錄中執行。
+
+```bash
+./MTKCarbon play "$src" --profile offscreen --buffer-size 66355200 \
+    --frames 6 --wait-stride 10 -o six.raw
+for i in 0 1 2 3 4 5; do
+    f=$((i*10))
+    dd if=six.raw of="source-$f.raw" bs=66355200 skip="$i" count=1 status=none
+    ./MTKCarbon trim "$src" --frame "$f" --reference-raw "source-$f.raw" -o "frame-$f.pvrcbn"
+done
+```
+
+### 原廠雙向核對
+
+這份錄檔沒有交換鏈或 present，原廠播放器無法直接擷取 PNG。可用專案的 Vulkan 觀測層在等待完成後讀取原廠播放器的緩衝區。以下以第 10 幀為例，接續前面的 `solar10.pvrcbn`、`solar10.raw` 和 `source-10.raw`。設定 `PVR` 指向原廠 2026 R2 安裝目錄。請先安裝 NumPy 和 Pillow，並為原廠讀回檔與 CSV 選用未使用的檔名。
+
+```bash
+player="$PVR/Player/Linux_x86_64/PVRCarbonPlayer"
+txt="$PVR/CLI/Linux_x86_64/PVRCarbonToTxt"
+export VK_LAYER_PATH="$PWD/tests/aster_readback"
+export MTK_CHECK_SIZE=66355200 MTK_CHECK_ORDINAL=1 MTK_CHECK_FRAMES=1 MTK_CHECK_STRIDE=60
+MTK_CHECK_SKIP=10 MTK_CHECK_RAW="$PWD/pvr-source.raw" \
+    "$player" --offscreen --layers=VK_LAYER_MTKCarbon_check --exit-after-frame=10 "$src"
+MTK_CHECK_SKIP=0 MTK_CHECK_RAW="$PWD/pvr-trim.raw" \
+    "$player" --offscreen --layers=VK_LAYER_MTKCarbon_check solar10.pvrcbn
+"$txt" --format=csv --export-arguments=0 -o=source.csv "$src"
+"$txt" --format=csv --export-arguments=0 -o=trim.csv solar10.pvrcbn
+python3 tests/verify_ray_trim.py --source "$src" --trim solar10.pvrcbn \
+    --source-csv source.csv --trim-csv trim.csv --mtk-source source-10.raw --mtk-trim solar10.raw \
+    --pvr-source pvr-source.raw --pvr-trim pvr-trim.raw --out verify10
+```
+
+核對程式會檢查來源與輸出的 UID 及所有可見的幀內指令。它將原廠原檔和 MTKCarbon 裁切檔、MTKCarbon 原檔和原廠裁切檔交叉比對，並各自比較兩套播放器的裁切前後結果。每幀含兩層各 33,177,600 bytes 的資料，依序為 binding 1 的直接光與 binding 5 的間接光。比較包含每層第 4 分量。PNG 僅供檢視，沿用 `tests/sequences.py` 的預覽，將兩層 RGB 加總、負值截為 0，套用 `x / (1 + x)` 和 1/2.2 次方後輸出 RGB8。
 
 ## 直接裁切 Manhattan 3.1
 
@@ -88,22 +137,24 @@ sha256sum middle.rgba
 jq '.regions | {init, frame_roi, shader_roi, teardown, roi_submit_uids}' frame30.json
 ```
 
-`source` 記錄輸入檔、總幀數、從 0 起算的目標幀和選取的 draw。`output` 記錄輸出檔、檔案雜湊及回放的 RGBA8 雜湊。`regions` 中的 `first_uid`、`last_uid` 是**輸出錄檔**的 Carbon UID，含兩端。可用原廠 `PVRCarbonToTxt --format=csv --export-arguments=0` 匯出 API，依第一欄 UID 篩選。內部封包會占用 UID，所以 CSV 行號可能不同。空區段使用 `null`。
+`source` 記錄輸入檔、總幀數、從 0 起算的目標幀和選取的 draw。`output` 記錄輸出檔、檔案雜湊及回放的 RGBA8 雜湊。Solar Bay 則由 `output.readback` 記錄 RGBA32F 尺寸、總雜湊和每層的偏移量、長度、binding 與雜湊。`regions` 中的 `first_uid`、`last_uid` 是**輸出錄檔**的 Carbon UID，含兩端。可用原廠 `PVRCarbonToTxt --format=csv --export-arguments=0` 匯出 API，依第一欄 UID 篩選。內部封包會占用 UID，所以 CSV 行號可能不同。空區段使用 `null`。
 
 | 區段 | Vulkan | GLES |
 |---|---|---|
 | `init` | 從建立 instance 到狀態還原結束。UID 0 是容器寫入的 instance manifest，第一筆 API 的 UID 為 1。 | 保留的前置封包與跨幀 buffer 還原。先前的 swap 已去除。 |
-| `frame_roi` | 還原完成後的第一筆封包至 `vkQueuePresentKHR`，包含呈現所需的搬移。 | 所選幀的保留封包，至 `eglSwapBuffers`。 |
-| `shader_roi` | Frame ROI 內第一筆至最後一筆 `vkCmdDraw*` 或 `vkCmdDispatch*`。 | Frame ROI 內第一筆至最後一筆 draw 或 dispatch，包含 indirect。設定色彩輸出位置的 `glDrawBuffers` 不計入。 |
-| `teardown` | present 後的收尾封包。 | swap 後保留的清理封包。 |
+| `frame_roi` | 還原完成後的第一筆封包至 `vkQueuePresentKHR`，包含呈現所需的搬移。Solar Bay 至 `vkQueueWaitIdle`。 | 所選幀的保留封包，至 `eglSwapBuffers`。 |
+| `shader_roi` | Frame ROI 內第一筆至最後一筆 `vkCmdDraw*`、`vkCmdDispatch*` 或 `vkCmdTraceRays*`。 | Frame ROI 內第一筆至最後一筆 draw 或 dispatch，包含 indirect。設定色彩輸出位置的 `glDrawBuffers` 不計入。 |
+| `teardown` | present 或離屏幀結束後的收尾封包。 | swap 後保留的清理封包。 |
 
-為了相容既有分析工具，`schema_version` 維持 1，`regions.roi` 與 `regions.frame_roi` 內容相同。Shader ROI 是 Frame ROI 的子區間。選取部分 draw 時，以實際寫入的指令和重新編號的 UID 為準。沒有 draw 或 dispatch 時，`shader_roi` 為 `null`。只有一筆時，起點和終點相同。
+為了相容既有分析工具，`schema_version` 維持 1，`regions.roi` 與 `regions.frame_roi` 內容相同。Shader ROI 是 Frame ROI 的子區間。選取部分 draw 時，以實際寫入的指令和重新編號的 UID 為準。沒有 draw、dispatch 或 trace rays 時，`shader_roi` 為 `null`。只有一筆時，起點和終點相同。
 
-`shader_roi.first_record` 和 `last_record` 是首尾 API 名稱。`record_count` 是兩個 UID 間的封包總數，包含首尾以及中間的狀態設定、同步、傳輸和內部封包。`recorded_draws` 和 `recorded_dispatches` 分別計算錄下的繪製與運算呼叫次數。
+`shader_roi.first_record` 和 `last_record` 是首尾 API 名稱。`record_count` 是兩個 UID 間的封包總數，包含首尾以及中間的狀態設定、同步、傳輸和內部封包。`recorded_draws` 和 `recorded_dispatches` 分別計算錄下的繪製與運算呼叫次數。光追另計為 `recorded_trace_rays`，不計入 dispatch。
 
 | 單幀輸出範例 | Frame ROI UID | Shader ROI UID | 第一筆與最後一筆 |
 |---|---|---|---|
 | Aztec Normal 第 30 幀 | 76826–81224 | 76839–81217 | 皆為 `vkCmdDrawIndexed` |
+| Solar Bay Helios V4 RT 第 0 幀 | 373–387 | 379 | `vkCmdTraceRaysKHR` |
+| Solar Bay Helios V4 RT 第 10 幀 | 374–396 | 389 | `vkCmdTraceRaysKHR` |
 | Manhattan 3.1 第 30 幀 | 213489–221610 | 213661–221587 | `glDrawElements` 至 `glDrawArrays` |
 
 Vulkan 的 `regions.basis` 說明分界依據。Aztec 直接裁切另以 `regions.source_roi` 標記**原始檔**的 UID 範圍，`regions.checkpoint_bytes` 是跨幀資料的位元組數。第 30 幀原始 UID 為 181016–185414，輸出 ROI 為 76826–81224，含 788 次 draw、5 次 dispatch 與 4 次提交。第 0 幀使用第一個未標記為 setup 的 API 作為 ROI 起點，錄製器後續穿插的 setup 封包也占用 UID。
@@ -114,7 +165,7 @@ Vulkan 的 `regions.basis` 說明分界依據。Aztec 直接裁切另以 `region
 
 ## 工具安裝
 
-先完成[主程式建置](../README.md)。本次單幀裁切與 UID 驗證使用 Linux x86-64、Mesa lavapipe 26.2.2、支援 `VK_EXT_headless_surface` 的 Vulkan ICD 和單一軟體執行緒測試。`VK_DRIVER_FILES` 應指向本機 ICD。相依工具可安裝在系統或指定目錄。以下示範使用 Debian 12 的 amd64 套件，另需 liblz4、X11 及 XCB 等執行庫。
+先完成[主程式建置](../README.md)。原始 Aztec 單幀裁切與 UID 驗證使用 Linux x86-64、Mesa lavapipe 26.2.2、支援 `VK_EXT_headless_surface` 的 Vulkan ICD 和單一軟體執行緒測試。`VK_DRIVER_FILES` 應指向本機 ICD。相依工具可安裝在系統或指定目錄。以下示範使用 Debian 12 的 amd64 套件，另需 liblz4、X11 及 XCB 等執行庫。
 
 ```bash
 tools=$(mktemp -d)

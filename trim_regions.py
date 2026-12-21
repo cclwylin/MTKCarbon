@@ -14,6 +14,8 @@ _INTERNAL = {
     0x04020003: "mapped_write",
 }
 _SUBMITS = {"vkQueueSubmit", "vkQueueSubmit2", "vkQueueSubmit2KHR"}
+_RAYS = {"vkCmdTraceRaysKHR", "vkCmdTraceRaysIndirectKHR", "vkCmdTraceRaysIndirect2KHR",
+         "vkCmdTraceRaysNV"}
 _STATE = re.compile(r"\[gfxrecon\] INFO - (Loading|Finished loading) state for captured frame (\d+)")
 
 
@@ -24,13 +26,15 @@ def roi_ranges(frame, calls):
     packets may be omitted. They still count towards the inclusive UID span.
     """
     first = last = None
-    draws = dispatches = 0
+    draws = dispatches = rays = 0
     for uid, name in calls:
         # glDrawBuffers selects attachments and does not issue a draw.
         if name.startswith(("vkCmdDraw", "glDrawArrays", "glDrawElements", "glDrawRangeElements")):
             draws += 1
         elif name.startswith(("vkCmdDispatch", "glDispatchCompute")):
             dispatches += 1
+        elif name in _RAYS:
+            rays += 1
         else:
             continue
         last = (uid, name)
@@ -48,11 +52,13 @@ def roi_ranges(frame, calls):
             "recorded_draws": draws,
             "recorded_dispatches": dispatches,
         }
+        if rays:
+            shader["recorded_trace_rays"] = rays
     # Keep roi for consumers of the original v1 sidecar.
     return {"roi": frame, "frame_roi": frame, "shader_roi": shader}
 
 
-def _region(calls, start, stop):
+def _region(calls, start, stop, *, ray_tracing=False):
     if start == stop:
         return None
     names = calls[start:stop]
@@ -66,6 +72,7 @@ def _region(calls, start, stop):
         "api_call_count": sum(name.startswith("vk") for name in names),
         "recorded_draws": sum(name.startswith("vkCmdDraw") for name in names),
         "recorded_dispatches": sum(name.startswith("vkCmdDispatch") for name in names),
+        **({"recorded_trace_rays": sum(name in _RAYS for name in names)} if ray_tracing else {}),
         "submit_count": len(submits),
         "first_submit_uid": submits[0] if submits else None,
         "last_submit_uid": submits[-1] if submits else None,
@@ -105,25 +112,30 @@ def vulkan(record_log, playback_log, frame):
     return vulkan_index(calls, start, basis, playback_log)
 
 
-def vulkan_index(calls, start, basis, playback_log):
+def vulkan_index(calls, start, basis, playback_log, *, offscreen_rt=False):
     """Validate the final packet list against the full player's record count."""
-    if calls.count("vkQueuePresentKHR") != 1:
-        raise ValueError("expected exactly one presentation")
+    delimiter = "vkQueueWaitIdle" if offscreen_rt else "vkQueuePresentKHR"
+    presents = 0 if offscreen_rt else 1
+    if calls.count("vkQueuePresentKHR") != presents or calls.count(delimiter) != 1:
+        raise ValueError(f"expected a single frame ending at {delimiter}")
     # The native replay count starts at vkCreateDevice, after initialization.
     device = calls.index("vkCreateDevice")
-    count = re.findall(r"MTKCarbon: replayed (\d+) records, 1 presents\b", playback_log)
+    count = re.findall(rf"MTKCarbon: replayed (\d+) records, {presents} presents\b", playback_log)
     if count != [str(len(calls) - device)] or calls[-1] != "vkDestroyInstance":
         raise ValueError("incomplete output packet index")
-    present = calls.index("vkQueuePresentKHR")
-    if not device < start <= present:
-        raise ValueError("state boundary outside the single presented frame")
-    frame = _region(calls, start, present + 1)
+    end = calls.index(delimiter)
+    if not device < start <= end:
+        raise ValueError("state boundary outside the selected frame")
+    rays = any(name in _RAYS for name in calls)
+    frame = _region(calls, start, end + 1, ray_tracing=rays)
+    if offscreen_rt and (calls.count("vkCmdTraceRaysKHR") != 1 or frame.get("recorded_trace_rays") != 1):
+        raise ValueError("expected one ray launch inside the frame")
     return {
-        "basis": basis + " through vkQueuePresentKHR inclusive",
-        "init": _region(calls, 1, start),
-        **roi_ranges(frame, ((uid, calls[uid]) for uid in range(start, present))),
-        "teardown": _region(calls, present + 1, len(calls)),
-        "roi_submit_uids": [i for i in range(start, present) if calls[i] in _SUBMITS],
+        "basis": basis + f" through {delimiter} inclusive",
+        "init": _region(calls, 1, start, ray_tracing=rays),
+        **roi_ranges(frame, ((uid, calls[uid]) for uid in range(start, end))),
+        "teardown": _region(calls, end + 1, len(calls), ray_tracing=rays),
+        "roi_submit_uids": [i for i in range(start, end) if calls[i] in _SUBMITS],
     }
 
 
@@ -144,11 +156,14 @@ def publish(output, dest, info):
         "api": "GLES" if data.get("profile") == "gles" else "Vulkan",
         "source": dict(_identity(Path(info["source"])), frames=data["source_frames"],
                        frame_index=info["frame_range"][0], draw_range=info["draw_range"]),
-        "output": dict(_identity(output), name=dest.name, frame_index=0,
-                       rgba8_sha256=data["frame_sha256"][0]),
+        "output": dict(_identity(output), name=dest.name, frame_index=0),
         "indexing": "Zero-based frames and draws. Inclusive output Carbon UIDs, including internal packets.",
         "regions": data["regions"],
     }
+    if "readback" in data:
+        meta["output"]["readback"] = data["readback"]
+    else:
+        meta["output"]["rgba8_sha256"] = data["frame_sha256"][0]
     if "source_roi" in data["regions"]:
         meta["indexing"] += " Only source_roi uses original capture UIDs."
     if meta["api"] == "GLES":

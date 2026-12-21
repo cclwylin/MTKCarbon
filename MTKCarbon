@@ -341,7 +341,9 @@ def main():
         "--skip-waits", type=int, default=0, help="initial offscreen vkQueueWaitIdle calls to skip"
     )
     p.add_argument("--wait-stride", type=int, default=1, help="offscreen vkQueueWaitIdle interval")
-    p.add_argument("--buffer-size", type=int, choices=(4096, 57600, 460800))
+    from benchmark_stream import BUFFER_SIZES
+
+    p.add_argument("--buffer-size", type=int, choices=BUFFER_SIZES)
     p.add_argument("--ordinal", type=int, default=1, help="1-based index of buffers matching the size")
     p.add_argument("-o", "--output", type=Path, help="new raw file or directory for several buffers")
     p.set_defaults(func=play)
