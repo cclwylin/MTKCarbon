@@ -1,20 +1,28 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸**　台灣時間 2026-12-21 18:13:26（2026-12-21T10:13:26Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 3/4 個工作在執行。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 18:47:06（2026-12-21T10:47:06Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 3/4 個工作在執行。
 
 ## 全量進度
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 737,313 / 3,163,559 | 270,696 | 257 | 91,300 | 86,673 | 101 | 4,526 | 0 | 179,396 |
-| GLES | 100,708 / 100,708 | 94,942 | 149 | 10,349 | 6,920 | 0 | 3,420 | 9 | 84,593 |
-| 合計 | 838,021 / 3,264,267 | 365,638 | 406 | 101,649 | 93,593 | 101 | 7,946 | 9 | 263,989 |
+| Vulkan | 758,821 / 3,163,559 | 280,669 | 257 | 91,535 | 86,673 | 221 | 4,641 | 0 | 189,134 |
+| GLES | 100,708 / 100,708 | 94,942 | 149 | 10,675 | 7,169 | 0 | 3,497 | 9 | 84,267 |
+| 合計 | 859,529 / 3,264,267 | 375,611 | 406 | 102,210 | 93,842 | 221 | 8,138 | 9 | 273,401 |
 
-相較台灣時間 2026-12-21 17:52:07 的快照，原生已處理 +22,016 例，交叉已查 +1,683 例，雙向相同 +1,339 例。
+相較台灣時間 2026-12-21 18:13:26 的快照，原生已處理 +21,508 例，交叉已查 +561 例，雙向相同 +249 例。
 
-Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdKHR`。另有 87 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均與原生相同，僅列單向。所有單向案例均保留 `cross_error` 及另一方向的讀回結果。Vulkan 雙向相同的案例中，2,524 例使用固定裝置位址配置，未驗證原廠播放器在任意位址下的相容性。原生單次繪製逾 5 秒共 4 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
+Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdKHR`。另有 207 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均與原生相同，僅列單向。所有單向案例均保留 `cross_error` 及另一方向的讀回結果。Vulkan 雙向相同的案例中，2,524 例使用固定裝置位址配置，未驗證原廠播放器在任意位址下的相容性。原生單次繪製逾 5 秒共 4 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
 
 <!-- deqp-report-end -->
+
+### 2026-12-21 台灣時間 18:47，GLES 間接繪製與 Vulkan 描述元、記憶體重試
+
+- **GLES 3.1**　18:15:29 在第 164 批第 39 筆 `draw_indirect.negative.command_bad_alignment_1` 暫停。這個負向測試故意讓 `glDrawElementsIndirect` 的位移為 1 byte，預期收到 `GL_INVALID_VALUE`。MTK 過早拒絕指令。[修正錄放](https://github.com/cclwylin/MTKCarbon/commit/352e6b2e642eced906a29380c7669f3304a197a2) 後會核對實際緩衝區狀態、驅動回傳的錯誤和後續 `glGetError`，避免映射無效範圍或解參照未繫結的用戶端指標。
+- **讀回驗證**　[13 個負向與 11 個正向對照](reports/gles31-indirect.json.gz) 中，負向案例的原生與兩次錄製 QPA 均為 Pass。排除用戶端指標值後，指令和錯誤封包與原廠一致，含 3 次 `GL_INVALID_ENUM`、3 次 `GL_INVALID_VALUE` 和 7 次 `GL_INVALID_OPERATION`。這些案例未產生完整畫面，要求一幀的指令仍回報 0 幀，正式資料全列 `NoReference`。正向案例共 29 張影像，每方向 1,670,400 bytes，原生、MTK 錄製時與雙向播放逐位元組一致。正式重試只改第 39 筆，前 38 筆未變，18:37:57 續跑。
+- **Vulkan 描述元**　[5 組 max 對照](reports/vk-max-bindings.json.gz) 分別依 sampler 與 resource 數量較大者驗證第一個整數。18:39:31 在 `binding_model/00005277` 的索引 5288、`multiple.compute_comp_buffers1_sets1` 暫停。[新增逐例檢查](https://github.com/cclwylin/MTKCarbon/commit/28d9953dc2568dd481a3a7fcee0ac6132148ec4f) 從三份 QPA 識別實際執行的著色器，核對原始碼雜湊並依迴圈步長計算預期比較次數。首例 16 bytes 為 `uvec4(94,0,0,0)`，原生、兩次錄製及 MTK 播放兩種錄檔均吻合。PVRCarbon 播放 MTK 錄檔在第 54 筆、自錄自播在第 58 筆都回報 `vkGetDescriptorSetLayoutSizeEXT` 未實作。正式只重試首例，保留原始雜湊與 `cross_error`。[19 個 multiple 對照](reports/vk-multiple-descriptors.json.gz) 中 14 例僅單向，5 例無讀回。
+- **Vulkan 原生**　`image/00006400` 索引 6562 的 `concurrent_copy` 發生 `ResourceError`。用該批前 163 例重跑三次，其中兩次重現，一次虛擬位址空間峰值距 4 GiB 上限僅 448 KiB。原限制下獨立單例 4/4 Pass。限制配置器區域數只用於對照，正式設定未變。[單例重試](https://github.com/cclwylin/MTKCarbon/commit/ca915720d6569550020b33dbd93a89cf962c80f3) 於 0.384 秒通過，原錯誤留在 `retries.previous`，其餘列逐一核對未變。這筆仍待交叉驗證。[記憶體觀測與重試紀錄](reports/vk-concurrent-copy.json)
+- **續跑與保存**　原始批次及兩次暫停記號均保留在工作區 `resumed/gles31-indirect36`。18:45:24 從既有檢查點恢復。GLES 原生已完成，其餘三個工作各自持鎖。維持 Mesa 單次直接繪製超過 5 秒才列 `SlowTimeout` 的規則，獨立對照均未加入全量。`make test` 通過 507 項 Python 與 5 項 C++ 測試。為保留磁碟空間，將舊診斷目錄 `resumed/vk-resolve-layout/optimized` 中 173747–173749 的三個 `data-*` 中間檔改存 gzip，解壓核對 SHA-256 後釋出約 448 MiB。雜湊保存在 `resumed/gles31-indirect36/scratch-compression.json`，原錄檔、讀回及正式批次均保留。
 
 ### 2026-12-21 台灣時間 18:13，Vulkan 嵌入式不可變取樣器
 
