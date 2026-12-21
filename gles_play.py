@@ -580,6 +580,36 @@ DRAW_APIS = {
     **BASE_VERTEX_APIS,
 }
 
+TEXTURE_PARAMETERS = {
+    106: ("glTexParameterf", "f"), 107: ("glTexParameterfv", "f"),
+    108: ("glTexParameteri", "i"), 109: ("glTexParameteriv", "i"),
+    0x219: ("glTexParameterIiv", "i"), 0x21A: ("glTexParameterIuiv", "I"),
+}
+
+
+def texture_parameter_error(op, target, pname, value):
+    """Recognize the invalid arguments exercised by the negative GLES probes."""
+    if not target or not pname:
+        return 0x500
+    if target in (0x9100, 0x9102):  # Multisample textures have only level zero.
+        if pname == 0x813C and value > 0:
+            return 0x502
+        if pname in (0x1004, 0x2800, 0x2801, 0x2802, 0x2803, 0x8072,
+                     0x813A, 0x813B, 0x884C, 0x884D):
+            return 0x500
+    if target == 0xDE1:
+        if pname in (0x813C, 0x813D) and value < 0:
+            return 0x501
+        if pname == 0x1004 and op in (106, 108):  # Border color requires a vector.
+            return 0x500
+        if value == (0x1100 if op == 0x21A else -1) and pname in (
+            0x90EA, 0x884C, 0x884D, 0x2800, 0x2801, 0x2802, 0x2803, 0x8072,
+            0x8E42, 0x8E43, 0x8E44, 0x8E45, 0x8A48,
+        ):
+            return 0x500
+    return 0
+
+
 # Scalar entries. GLboolean parameters occupy a packed, padded byte array.
 SCALAR = {
     0: ("ActiveTexture", "u"),
@@ -628,8 +658,6 @@ SCALAR = {
     141: ("Viewport", "iiii"),
     95: ("SampleCoverage", "fb"),
     138: ("VertexAttrib4f", "uffff"),
-    106: ("TexParameterf", "uuf"),
-    108: ("TexParameteri", "uui"),
     0x132: ("SampleMaski", "uu"),
     0x313: ("MinSampleShading", "f"),
     0xEF: ("VertexAttribDivisor", "uu"),
@@ -1122,7 +1150,7 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
-        elif op in (0x17, 0x18):
+        elif op in (0x17, 0x18, 0x9E):
             self.copy_texture_probe(op)
         elif op == 0x95:  # glBlitFramebuffer
             args = s.get("8i2I")
@@ -1554,14 +1582,13 @@ class Player:
                 self.mixed = True
             else:
                 raise ValueError("unsupported GLES readback extent or pixel format")
-        elif op == 107:
-            target, pname, addr = s.get("IIQ")
-            values = s.blob(4, 16)
-            require(addr and len(values) == 16, "texture border color data")
-            c.fn("glTexParameterfv", "uup")(
-                target, pname, C.create_string_buffer(values)
-            )
-            s.take(8)
+        elif op in TEXTURE_PARAMETERS:
+            self.texture_parameter(op)
+        elif op == 0x49:
+            target, pname, out, errors, count, value = s.get("IIQQQI")
+            require(pname == 0x912F and out and not errors and count == 1 and value <= 1,
+                    "invalid texture immutability query")
+            require(self.texture_immutable(target) == value, "texture immutability mismatch")
         elif op == 0x13F:
             mask = s.get("I4B")
             require(not s.get("Q"), "recorded glColorMaski error")
@@ -1699,6 +1726,30 @@ class Player:
         else:
             self.shader(op)
         c.check()
+
+    def texture_parameter(self, op):
+        s, c = self.s, self.ctx
+        name, kind = TEXTURE_PARAMETERS[op]
+        target, pname = s.get("II")
+        if op in (106, 108):
+            value = arg = s.get(kind)
+            fmt = "uu" + kind
+        else:
+            require(s.get("Q"), "missing texture parameter pointer")
+            data = s.blob(4, 16)
+            require(len(data) == (16 if pname == 0x1004 else 4),
+                    "invalid texture parameter length")
+            value = struct.unpack_from("<" + kind, data)[0]
+            arg = C.create_string_buffer(data, 16)
+            fmt = "uup"
+        errors = s.get("Q")
+        if errors:
+            expected = texture_parameter_error(op, target, pname, value)
+            require(errors == 1 and expected and s.get() == expected,
+                    f"invalid {name} error")
+            self.buffer_probe_error(name, fmt, (target, pname, arg), expected)
+        else:
+            c.fn(name, fmt)(target, pname, arg)
 
     def bind_generated_object(self, op):
         """Replay bindings for which a nonzero name must first be generated."""
@@ -2214,22 +2265,33 @@ class Player:
         self.reset_uniforms(key, program)
 
     def copy_texture_probe(self, op):
-        sub = op == 0x18
-        fmt = "uiiiiiii" if sub else "uiuiiiii"
+        name, fmt = {
+            0x17: ("glCopyTexImage2D", "uiuiiiii"),
+            0x18: ("glCopyTexSubImage2D", "uiiiiiii"),
+            0x9E: ("glCopyTexSubImage3D", "uiiiiiiii"),
+        }[op]
+        sub = op != 0x17
         args = self.s.get(fmt.replace("u", "I"))
         require(self.s.get("Q") == 1, "expected a single texture copy error")
         expected = self.s.get()
         target, level = args[:2]
-        w, h = args[6:8] if sub else args[5:7]
+        # Subimage offsets precede the source rectangle in both dimensions.
+        offsets = args[2:-4] if sub else ()
+        w, h = args[-2:] if sub else args[5:7]
         cube = 0x8515 <= target <= 0x851A
+        if op == 0x9E:
+            require(max(*offsets, w, h) <= 8192, "unsafe 3D texture copy")
+            valid_target = target in (0x806F, 0x8C1A, 0x9009)
+        else:
+            valid_target = target == 0x0DE1 or cube
         # A max-size probe must exceed the live limit before we let a
         # potentially allocating call through the normal texture size cap.
         if max(w, h) > 8192:
             limit = self.ctx.binding(0x851C if cube else 0x0D33)
             require(expected == 0x501 and 0 < limit < max(w, h), "unsafe texture copy size")
-        if (target != 0x0DE1 and not cube) or (not sub and not args[2]):
+        if not valid_target or (not sub and not args[2]):
             allowed = (0x500,)
-        elif (min(level, w, h) < 0 or (sub and min(args[2:4]) < 0)
+        elif (min(level, w, h, *offsets) < 0
               or (not sub and (args[7] or (cube and w != h)))):
             allowed = (0x501,)
         else:
@@ -2237,7 +2299,38 @@ class Player:
             # on the current context. Verify each actual error on the driver.
             allowed = (0x501, 0x502, 0x506)
         require(expected in allowed, "invalid texture copy error")
-        name = "glCopyTexSubImage2D" if sub else "glCopyTexImage2D"
+        self.buffer_probe_error(name, fmt, args, expected)
+
+    def texture_immutable(self, target):
+        immutable = I(-1)
+        self.ctx.fn("glGetTexParameteriv", "uup")(target, 0x912F, C.byref(immutable))
+        self.ctx.check()
+        return immutable.value
+
+    def storage_error(self, args, error):
+        """Validate storage failures without replacing the existing mip levels."""
+        c = self.ctx
+        target, levels, internal, w, h = args[:5]
+        volume = len(args) == 6
+        d = args[5] if volume else 1
+        require(0 <= w <= 8192 and 0 <= h <= 8192 and 0 <= d <= 2048
+                and w * h * d <= 64 << 20 and 0 <= levels <= 15,
+                "texture storage extent")
+        bindings = ({0x806F: 0x806A, 0x8C1A: 0x8C1D, 0x9009: 0x900A} if volume
+                    else {0xDE1: 0x8069, 0x8513: 0x8514})
+        if target not in bindings or internal in (0, 0x8D99):  # GL_NONE, GL_RGBA_INTEGER
+            expected = 0x500
+        elif not min(levels, w, h, d):
+            expected = 0x501
+        else:
+            # Excess levels, object zero and an already immutable texture
+            # all fail with INVALID_OPERATION. Only a 3D volume shrinks in Z.
+            extent = max(w, h, d) if target == 0x806F else max(w, h)
+            if levels <= extent.bit_length() and c.binding(bindings[target]):
+                require(self.texture_immutable(target) == 1, "expected immutable texture storage")
+            expected = 0x502
+        require(error == expected, "unexpected texture storage error")
+        name, fmt = ("glTexStorage3D", "uiuiii") if volume else ("glTexStorage2D", "uiuii")
         self.buffer_probe_error(name, fmt, args, expected)
 
     def image(self, op):
@@ -2258,8 +2351,14 @@ class Player:
             return
         if op in (0x21E, 0x21F, 0xDB, 0xDC):
             storage_3d = op in (0xDC, 0x21F)  # core and EXT_texture_storage
-            target, levels, internal, w, h = s.get("5I")
-            d = s.get() if storage_3d else 1
+            args = s.get("IiIiii" if storage_3d else "IiIii")
+            errors = s.get("Q")
+            if errors:
+                require(errors == 1, "multiple texture storage errors")
+                self.storage_error(args, s.get())
+                return
+            target, levels, internal, w, h = args[:5]
+            d = args[5] if storage_3d else 1
             require(
                 0 < w <= 8192
                 and 0 < h <= 8192
@@ -2286,6 +2385,7 @@ class Player:
                     images.clear()
                     for level in range(levels):
                         images[level] = max(1, w >> level), max(1, h >> level)
+            return
         elif op in (105, 0xDA, 0x6E, 0xDD):
             name, argspec = {
                 105: ("TexImage2D", "uiiiiiuu"),
@@ -2293,8 +2393,7 @@ class Player:
                 0x6E: ("TexSubImage2D", "uiiiiiuu"),
                 0xDD: ("TexSubImage3D", "uiiiiiiiuu"),
             }[op]
-            image_2d = op in (105, 0x6E)
-            args = s.get("I5iII" if image_2d else f"{len(argspec)}I")
+            args = s.get(argspec.replace("u", "I"))
             w, h, d = {
                 105: (args[3], args[4], 1),
                 0xDA: (args[3], args[4], args[5]),
@@ -2312,17 +2411,17 @@ class Player:
                 if token:
                     require(not s.blob(), "unexpected pixel buffer payload")
                 data = token
-            if image_2d and (unpack or not token):
+            if unpack or not token:
                 count = s.get("Q")
                 if count:
                     require(count == 1, "unexpected texture error count")
-                    self.image_2d_error(name, args, data, s.get())
+                    self.image_upload_error(name, argspec, args, (w, h, d), data, s.get())
                     return
             require(
-                0 <= w <= 8192 and 0 <= h <= 8192 and d <= 2048 and w * h * d <= 64 << 20,
+                0 <= w <= 8192 and 0 <= h <= 8192 and 0 <= d <= 2048 and w * h * d <= 64 << 20,
                 "texture extent",
             )
-            if token and not unpack:
+            if (token and not unpack) or (unpack and op in (0xDA, 0xDD)):
                 fmt, kind = args[-2:]
                 if fmt == 0x1901:
                     require(kind == 0x1401, "invalid stencil upload type")
@@ -2363,23 +2462,23 @@ class Player:
                     0x140B: 2,
                 }.get(kind, 0)
                 require(size, "unknown texture pixel format")
-                data = s.blob(limit=128 << 20)
                 stride = (w * size + c.unpack_alignment - 1) & -c.unpack_alignment
-                require(
-                    (h * d - 1) * stride + w * size <= len(data) <= h * d * stride,
-                    "texture upload extent",
-                )
+                extent = (h * d - 1) * stride + w * size if h and d else 0
+                if unpack:
+                    require(c.binding(0x88EF) and token + extent <= c.buffer_sizes.get(unpack, 0),
+                            "3D texture PBO range")
+                else:
+                    data = s.blob(limit=128 << 20)
+                    require(extent <= len(data) <= h * d * stride, "texture upload extent")
+                    require(not s.get("Q"), "recorded texture upload error")
             elif not unpack:
                 require(op in (105, 0xDA) or w * h * d == 0, "missing texture subimage payload")
-            if image_2d and token and not unpack:
-                require(not s.get("Q"), "recorded texture upload error")
             c.fn("gl" + name, argspec + "p")(*args, data)
             if op == 105 and args[0] == 0x0DE1:
                 live = c.binding(0x8069)  # GL_TEXTURE_BINDING_2D
                 if live:
                     c.levels_2d.setdefault(live, {})[args[1]] = w, h
-            if image_2d:
-                return
+            return
         elif op in (0x15, 0x16, 0x9B, 0x9C):
             require(not c.unpack_offsets, "nontrivial texture unpack layout")
             name, fmt = {
@@ -2388,30 +2487,35 @@ class Player:
                 0x9B: ("CompressedTexImage3D", "uiuiiiii"),
                 0x9C: ("CompressedTexSubImage3D", "uiiiiiiiui"),
             }[op]
-            args = s.get("IiIiiii" if op == 0x15 else f"{len(fmt)}I")
+            args = s.get(fmt.replace("u", "I"))
             token = s.get("Q")
             if op == 0x15 and not token:
                 return self.compressed_image_2d_null(args)
-            require(0 <= args[-1] <= 128 << 20, "oversized compressed texture")
-            if op in (0x9B, 0x9C):
-                w, h, d = args[3:6] if op == 0x9B else args[5:8]
-                require(args[0] in (0x806F, 0x8C1A, 0x9009) and w <= 8192
-                        and h <= 8192 and d <= 2048 and (op != 0x9B or args[6] == 0),
-                        "invalid compressed texture dimensions")
-            if c.bindings.get(0x88EC):
-                if op in (0x9B, 0x9C):
-                    require(token + args[-1] <= c.buffer_sizes.get(c.bindings[0x88EC], 0),
-                            "compressed PBO range")
+            unpack = c.bindings.get(0x88EC)
+            size = args[-1]
+            require(size <= 128 << 20 and (not token or size >= 0), "oversized compressed texture")
+            if unpack:
                 if token:
-                    require(not s.blob(), "unexpected compressed PBO payload")
+                    require(not s.blob(limit=0), "unexpected compressed PBO payload")
                 data = token
             else:
                 data = s.blob(limit=128 << 20) if token else None
-                require(
-                    (data is None and op in (0x15, 0x9B)) or len(data or b"") == args[-1],
-                    "compressed texture length",
-                )
-            require(not s.get("Q"), "recorded compressed texture error")
+                require(not token or len(data) == size, "compressed texture length")
+            count = s.get("Q")
+            if count:
+                require(count == 1 and op != 0x15, "recorded compressed texture error")
+                self.compressed_upload_error(op, "gl" + name, fmt + "p", args, data, s.get())
+                return
+            require(size >= 0, "negative compressed texture size")
+            if op in (0x9B, 0x9C):
+                w, h, d = args[3:6] if op == 0x9B else args[5:8]
+                require(args[0] in (0x806F, 0x8C1A, 0x9009) and 0 <= w <= 8192
+                        and 0 <= h <= 8192 and 0 <= d <= 2048 and (op != 0x9B or args[6] == 0),
+                        "invalid compressed texture dimensions")
+            if unpack:
+                require(token + size <= c.buffer_sizes.get(unpack, 0), "compressed PBO range")
+            elif op in (0x16, 0x9C):
+                require(token or not size, "compressed texture length")
             c.fn("gl" + name, fmt + "p")(*args, data)
             return
         elif op in (0x5E, 0xD4):
@@ -2503,41 +2607,58 @@ class Player:
             return
         s.take(8)
 
-    def image_2d_error(self, name, args, data, expected):
+    def image_upload_error(self, name, argspec, args, extent, data, expected):
         """Validate a rejected NULL upload or PBO offset before calling Mesa."""
         c = self.ctx
-        target, level, *params, fmt, kind = args
-        sub = name == "TexSubImage2D"
-        if sub:
-            x, y, w, h = params
-            internal_format = border = 0
-        else:
-            internal_format, w, h, border = params
-            x = y = 0
+        target, level = args[:2]
+        fmt, kind = args[-2:]
+        w, h, d = extent
+        sub = name.startswith("TexSub")
+        volume = name.endswith("3D")
+        x, y = args[2:4] if sub else (0, 0)
+        z = args[4] if sub and volume else 0
+        internal_format, border = (0, 0) if sub else (args[2], args[-3])
         face = 0x8515 <= target <= 0x851A
-        limit = c.binding(0x851C if face else 0x0D33)
-        require((target in (0, 0xDE1) or face) and limit > 0 and max(x, y) <= 8192 and
-                (max(w, h) <= 8192 or (not sub and max(w, h) == limit + 1)),
+        if volume:
+            require(target in (0, 0xDE1, 0x806F, 0x8C1A, 0x9009), "unexpected 3D target")
+        else:
+            require(target in (0, 0xDE1) or face, "unexpected 2D target")
+        # Only a true 3D texture shrinks along Z. Array depth is capped
+        # independently by MAX_ARRAY_TEXTURE_LAYERS at every mip level.
+        cube = face or target == 0x9009
+        limit = c.binding(0x8073 if target == 0x806F else 0x851C if cube else 0x0D33)
+        layers = c.binding(0x88FF) if target in (0x8C1A, 0x9009) else limit
+        require(limit > 0 and layers > 0 and max(x, y) <= 8192 and z <= 2048,
                 "unsafe texture probe extent")
+        bounded = max(w, h) <= 8192 and d <= 2048 and w * h * d <= 64 << 20
+        valid_level = 0 <= level < limit.bit_length()
+        mip_limit = limit >> level if valid_level else 0
+        mip_depth = mip_limit if target == 0x806F else layers
         key = c.bindings.get(0x88EC)
+        # Permit a max+1 probe only when it cannot allocate on this driver.
+        require(bounded or (not key and not sub and expected == 0x501
+                            and max(w, h) <= limit + 1 and d <= layers + 1
+                            and (max(w, h) > limit or d > layers)), "unsafe texture probe extent")
         mapped = key and c.mapped and c.mapped[0] == 0x88EC
         capacity = c.buffer_sizes.get(key, 0)
         if key:
             # A nonzero token can only be passed to GL as a real buffer offset.
             require(c.binding(0x88EF) and 0 <= data <= 128 << 20 and fmt == 0x1908
-                    and kind in (0x1401, 0x8033, 0x8034) and 0 < min(w, h)
+                    and kind in (0x1401, 0x8033, 0x8034) and 0 < min(w, h, d)
                     and max(w, h) <= 8192 and not c.unpack_offsets, "unsafe unpack probe")
             size = 4 if kind == 0x1401 else 2
             stride = (w * size + c.unpack_alignment - 1) & -c.unpack_alignment
             require(mapped or (size == 2 and data % 2)
-                    or data + stride * (h - 1) + w * size > capacity, "valid unpack transfer")
+                    or data + stride * (h * d - 1) + w * size > capacity, "valid unpack transfer")
             reason = 0x502
-        elif not target or not kind or fmt == 4:
+        elif not target or (volume and target == 0xDE1) or not kind or fmt in (0, 4):
             reason = 0x500
-        elif (not 0 <= level < limit.bit_length() or min(w, h, x, y) < 0 or border
-              or (not sub and (max(w, h) > limit >> level or (face and w != h)))):
+        elif (not valid_level or min(w, h, d, x, y, z) < 0 or border
+              or (not sub and (not internal_format or max(w, h) > mip_limit or d > mip_depth
+                               or (cube and w != h) or (target == 0x9009 and d % 6)))):
             reason = 0x501
-        elif ((fmt == 0x1908 and kind == 0x8363)
+        elif ((target == 0x806F and fmt in (0x1902, 0x84F9))
+              or (fmt == 0x1908 and kind == 0x8363)
               or (fmt == 0x1907 and kind in (0x8033, 0x8034, 0x8368))
               or (internal_format == 0x1907 and fmt == 0x1908)
               or (internal_format, fmt, kind) == (0x8D70, 0x8D99, 0x1404)):
@@ -2545,20 +2666,101 @@ class Player:
         else:
             # Passing NULL for an in-bounds subimage may dereference it.
             # Check the actual image before replaying a storage-dependent error.
-            require(sub and target == 0xDE1, "unexpected texture probe")
+            require(sub and (volume or target == 0xDE1), "unexpected texture probe")
             query = c.fn("glGetTexLevelParameteriv", "uiup")
-            width, height, internal = I(), I(), I()
+            width, height, depth, internal = I(), I(), I(1), I()
             for field, value in ((0x1000, width), (0x1001, height), (0x1003, internal)):
                 query(target, level, field, C.byref(value))
+            if volume:
+                query(target, level, 0x8071, C.byref(depth))
             if internal.value in (0x1908, 0x8058) and (fmt, kind) in (
                     (0x8D99, 0x1405), (0x1907, 0x1406)):
                 reason = 0x502
             else:
-                require(width.value and height.value and (x + w > width.value or y + h > height.value),
+                require(min(width.value, height.value, depth.value) > 0
+                        and (x + w > width.value or y + h > height.value or z + d > depth.value),
                         "in-bounds null subimage")
                 reason = 0x501
         require(expected == reason, "unexpected texture probe error")
-        self.unpack_probe_error("gl" + name, "uiiiiiuup", (*args, data), expected, mapped, capacity)
+        self.unpack_probe_error("gl" + name, argspec + "p", (*args, data), expected, mapped, capacity)
+
+    def compressed_upload_error(self, op, name, sig, args, data, expected):
+        """Check failed ETC2/EAC array uploads and subimages before passing NULL."""
+        c = self.ctx
+        target, level, size = args[0], args[1], args[-1]
+        if op == 0x9B:
+            fmt, w, h, d, border = args[2:-1]
+            x = y = z = 0
+        else:
+            border = 0
+            if op == 0x16:
+                x, y, w, h, fmt = args[2:-1]
+                z, d = 0, 1
+            else:
+                x, y, z, w, h, d, fmt = args[2:-1]
+        face = 0x8515 <= target <= 0x851A
+        limit = c.binding(0x851C if face or target == 0x9009 else 0x0D33)
+        layers = c.binding(0x88FF) if target in (0x8C1A, 0x9009) else 1
+        require(limit and layers and max(x, y, z) <= 8192 and
+                (max(w, h) <= 8192 or (op == 0x9B and max(w, h) == limit + 1)) and
+                (d <= 2048 or (op == 0x9B and d == layers + 1)),
+                "unsafe compressed probe extent")
+        key = c.bindings.get(0x88EC)
+        capacity = c.buffer_sizes.get(key, 0)
+        mapped = key and c.mapped and c.mapped[0] == 0x88EC
+        if key:
+            require(data == 0 and c.binding(0x88EF) == c.buffers.get(key) and size > 0
+                    and (mapped or size > capacity),
+                    "invalid compressed unpack probe")
+        cube = op == 0x9B and target == 0x9009 and w != h
+        require(data is None or key or cube, "unexpected compressed client probe")
+        if cube:
+            # With the ES 3.1 override Mesa rejected the target before
+            # checking imageSize. ES 3.2 checks the ETC2 block count first.
+            required = ((w + 3) // 4) * ((h + 3) // 4) * d * 8
+            require(not key and fmt == 0x9274 and min(w, h, d) > 0 and d % 6 == 0
+                    and size >= required,
+                    "invalid compressed cube probe")
+            version = c.binding(0x821B), c.binding(0x821C)
+            reason = 0x501 if version >= (3, 2) and size != required else 0x502
+        elif not target or (op == 0x9B and (face or fmt in (0, 0x8058))):
+            reason = 0x500
+        elif (not 0 <= level < limit.bit_length() or min(x, y, z, w, h, d, size) < 0 or border
+              or (op == 0x9B and (max(w, h) > limit >> level or d > layers))):
+            reason = 0x501
+        else:
+            require(0x9270 <= fmt <= 0x9279, "unexpected compressed probe format")
+            block = 16 if fmt in (0x9272, 0x9273, 0x9278, 0x9279) else 8
+            if size != ((w + 3) // 4) * ((h + 3) // 4) * d * block:
+                reason = 0x501
+            elif key or (op == 0x9C and target == 0x806F):
+                # ETC2/EAC cannot be used with GL_TEXTURE_3D.
+                reason = 0x502
+            else:
+                require((op, target) in ((0x16, 0xDE1), (0x9C, 0x8C1A)),
+                        "unexpected compressed upload")
+                query = c.fn("glGetTexLevelParameteriv", "uiup")
+
+                def field(pname):
+                    value = I()
+                    query(target, level, pname, C.byref(value))
+                    return value.value
+
+                width, height = field(0x1000), field(0x1001)
+                depth = field(0x8071) if op == 0x9C else 1
+                internal = field(0x1003)
+                c.check()
+                require(min(width, height, depth) > 0 and 0x9270 <= internal <= 0x9279,
+                        "missing compressed subimage storage")
+                if x + w > width or y + h > height or z + d > depth:
+                    reason = 0x501
+                else:
+                    require(internal != fmt or x % 4 or y % 4 or
+                            (w % 4 and x + w != width) or (h % 4 and y + h != height),
+                            "in-bounds compressed subimage")
+                    reason = 0x502
+        require(expected == reason, "unexpected compressed texture error")
+        self.unpack_probe_error(name, sig, (*args, data), expected, mapped, capacity)
 
     def compressed_image_2d_null(self, args):
         """Validate null data (or unpack buffer offset zero) before replaying a probe."""

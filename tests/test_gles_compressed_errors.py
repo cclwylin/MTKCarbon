@@ -100,3 +100,101 @@ class CompressedImageErrors(unittest.TestCase):
         self.player.gl(0x15)
         self.upload.assert_called_once_with(*args, b"abcdefgh")
         self.assertEqual(s.pos, len(s.data))
+
+    def compressed_probe(self, op, args, expected, data=None, *, actual=None, query=None, minor=1):
+        self.ctx.binding = {0x0D33: 16384, 0x851C: 16384, 0x88FF: 2048,
+                            0x88EF: 71, 0x821B: 3, 0x821C: minor}.__getitem__
+        s = self.player.s = Stream.__new__(Stream)
+        s.pos = 0
+        fmt = {0x16: "IiiiiiIi", 0x9B: "IiIiiiii", 0x9C: "IiiiiiiiIi"}[op]
+        s.data = struct.pack("<" + fmt + "Q", *args, 0 if data is None else 0x10000)
+        if data is not None:
+            s.data += struct.pack("<Q", len(data)) + data + bytes(-len(data) % 4)
+        s.data += struct.pack("<QIIQI", 1, expected, 0x0200003C, 0,
+                              expected if query is None else query)
+        self.driver["glGetError"].return_value = expected if actual is None else actual
+        self.player.gl(op)
+        self.assertEqual(s.get(), 0x0200003C)
+
+    def test_array_dimensions_and_sizes_remain_signed(self):
+        image = self.driver["glCompressedTexImage3D"]
+        for params in ((-1, 0, 0, 0, 0, 0), (15, 0, 0, 0, 0, 0),
+                       (0, -1, -1, -1, 0, 0), (0, 0, 0, 0, -1, 0),
+                       (0, 0, 0, 0, 0, -1), (0, 16, 16, 2, 0, 256),
+                       (0, 16385, 0, 0, 0, 0), (0, 0, 0, 2049, 0, 0)):
+            level, *extent = params
+            args = (0x8C1A, level, 0x9278, *extent)
+            self.compressed_probe(0x9B, args, 0x501)
+            image.assert_called_with(*args, None)
+        image.reset_mock()
+        for args in ((0x8C1A, 0, 0x9278, 8193, 4, 1, 0, 16),
+                     (0x8C1A, 0, 0x9278, 16, 16, 2, 0, 512)):
+            with self.assertRaises(ValueError):
+                self.compressed_probe(0x9B, args, 0x501)
+        image.assert_not_called()
+
+    def test_cube_array_probe_uses_only_the_validated_payload(self):
+        image = self.driver["glCompressedTexImage3D"]
+        args = (0x9009, 0, 0x9274, 4, 6, 6, 0, 192)
+        self.compressed_probe(0x9B, args, 0x501, minor=2)
+        with self.assertRaisesRegex(ValueError, "unexpected compressed"):
+            self.compressed_probe(0x9B, args, 0x502, minor=2)
+        for data in (None, bytes(range(192))):
+            self.compressed_probe(0x9B, args, 0x502, data)
+            image.assert_called_with(*args, data)
+        image.reset_mock()
+        for size, data in ((192, bytes(96)), (95, bytes(95)), (-1, bytes(4))):
+            with self.assertRaises(ValueError):
+                self.compressed_probe(0x9B, (*args[:-1], size), 0x502, data)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            self.compressed_probe(0x9B, args, 0x502, query=0x501)
+        image.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "error mismatch"):
+            self.compressed_probe(0x9B, args, 0x502, actual=0x501)
+
+    def test_null_subimages_require_invalid_block_alignment_or_out_of_bounds(self):
+        def query(target, level, pname, output):
+            self.assertIn(target, (0xDE1, 0x8C1A))
+            self.assertEqual(level, 0)
+            output._obj.value = {0x1000: 18, 0x1001: 18, 0x8071: 1, 0x1003: 0x9278}[pname]
+
+        self.driver["glGetTexLevelParameteriv"].side_effect = query
+        for op, target in ((0x16, 0xDE1), (0x9C, 0x8C1A)):
+            sub = self.driver["glCompressedTexSubImage2D" if op == 0x16 else "glCompressedTexSubImage3D"]
+
+            def params(x, w, size):
+                shape = (x, 0, w, 4) if op == 0x16 else (x, 0, 0, w, 4, 1)
+                return (target, 0, *shape, 0x9278, size)
+
+            for args, error in ((params(-4, 4, 16), 0x501), (params(0, 4, -1), 0x501),
+                                (params(1, 4, 16), 0x502), (params(4, 10, 48), 0x502),
+                                (params(12, 8, 32), 0x501)):
+                self.compressed_probe(op, args, error)
+                sub.assert_called_with(*args, None)
+            sub.reset_mock()
+            # A partial block at the right edge is legal and needs real data.
+            for args in (params(0, 4, 16), params(16, 2, 16)):
+                with self.assertRaisesRegex(ValueError, "in-bounds"):
+                    self.compressed_probe(op, args, 0x502)
+            sub.assert_not_called()
+
+    def test_mapped_or_short_unpack_buffer_must_be_bound(self):
+        self.ctx.buffers = {7: 71}
+        self.ctx.bindings[0x88EC] = 7
+        self.ctx.buffer_sizes[7] = 16
+        args = (0x8C1A, 0, 0, 0, 0, 4, 4, 1, 0x9278, 16)
+        with self.assertRaisesRegex(ValueError, "unpack probe"):
+            self.compressed_probe(0x9C, args, 0x502)
+        self.ctx.mapped = (0x88EC, 0, 16, 2)
+        self.compressed_probe(0x9C, args, 0x502)
+        self.driver["glMapBufferRange"].assert_called_once_with(*self.ctx.mapped)
+        self.driver["glUnmapBuffer"].assert_called_once_with(0x88EC)
+        self.ctx.mapped = None
+        self.ctx.buffer_sizes[7] = 8
+        self.compressed_probe(0x9C, args, 0x502)
+        self.driver["glCompressedTexSubImage3D"].assert_called_with(*args, 0)
+        self.ctx.buffers[7] = 33
+        with self.assertRaisesRegex(ValueError, "unpack probe"):
+            self.compressed_probe(0x9C, args, 0x502)
+        with self.assertRaisesRegex(ValueError, "oversized GLES array"):
+            self.compressed_probe(0x9C, args, 0x502, bytes(16))

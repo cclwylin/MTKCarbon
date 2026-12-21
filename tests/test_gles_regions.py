@@ -53,6 +53,14 @@ class ShaderEnvironmentTests(unittest.TestCase):
                 self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
                 self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
 
+    def test_negative_cube_array_checks_size_on_native_es_version(self):
+        for mode in ("callbacks", "log", "get_error"):
+            prefix = f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.texture."
+            env = cross_environment(prefix + "compressedteximage3d_invalid_width_height")
+            self.assertEqual(env["MTK_GLES_TEXTURE_PROBE"], "compressedteximage3d")
+            self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+            self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+
     def test_glsl_320_keeps_native_extensions(self):
         prefix = "dEQP-GLES31.functional."
         for stage in ("geometry", "tess_control", "tess_eval", "compute"):

@@ -2181,15 +2181,98 @@ GL_EVENT(
         }
     } if (id || textureBound || graphics) recordGL(6, t, id);
     textureBound = id != 0)
+// Only the API under test is followed by glGetError. Setup can use
+// other upload APIs without a query, so leave their packets alone.
+static bool textureProbe(const char *name) {
+    const char *api = std::getenv("MTK_GLES_TEXTURE_PROBE");
+    return api && !std::strcmp(name, api) && commands();
+}
+template <class... Args>
+static void textureProbeCall(unsigned op, Args... args) {
+    event(0x110u, op, args...);
+    awaitingProbeError = true;
+}
+template <class... Args>
+static void rejectedUpload(unsigned op, const void *data, Args... args) {
+    // Rejected calls do not establish any readable client span. Keep
+    // unpack-buffer offsets, which are never host pointers.
+    if (data && !state(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
+        event(0xffffffffu);
+        return;
+    }
+    textureProbeCall(op, args..., uint64_t(data));
+}
 GL_EVENT(glTexStorage2D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h),
          (t, levels, fmt, w, h),
-         if (t == GL_TEXTURE_2D && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
+         if (textureProbe("texstorage2d")) textureProbeCall(0x21e, t, levels, fmt, w, h);
+         else if (t == GL_TEXTURE_2D && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
          else recordGL(0x21e, t, levels, fmt, w, h))
 GL_EVENT(glTexStorage2DMultisample,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLboolean fixed),
          (t, samples, fmt, w, h, fixed), recordGL(0x133, t, samples, fmt, w, h, uint32_t(fixed)))
+// Only dEQP's negative parameter probes promise an immediate glGetError.
+// Do not intercept the subsequent valid LOD and border-color resets.
+template <class T>
+static bool texParameterProbe(GLuint op, GLenum t, GLenum key, const T *value) {
+    if (!commands() || !std::getenv("MTK_GLES_TEXPARAM_PROBE"))
+        return false;
+    const bool scalar = op == 0x6a || op == 0x6c;
+    const bool ms = t == GL_TEXTURE_2D_MULTISAMPLE || t == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+    if (!ms && t != GL_NONE && t != GL_TEXTURE_2D)
+        return false;
+    if (!ms && t != GL_NONE && (key == GL_TEXTURE_MIN_LOD || key == GL_TEXTURE_MAX_LOD ||
+                                  (key == GL_TEXTURE_BORDER_COLOR && !scalar)))
+        return false;
+    if (!value) {
+        event(0xffffffffu);
+        return true;
+    }
+    // A rejected target/pname need not supply any readable client storage.
+    // In particular, a multisample border probe need not point at four values.
+    uint32_t bits = 0;
+    if (scalar || (t != GL_NONE && key != GL_NONE && key != GL_TEXTURE_BORDER_COLOR)) {
+        if (!scalar && !(key == GL_DEPTH_STENCIL_TEXTURE_MODE || key == GL_TEXTURE_COMPARE_MODE ||
+                         key == GL_TEXTURE_COMPARE_FUNC || key == GL_TEXTURE_MAG_FILTER ||
+                         key == GL_TEXTURE_MIN_FILTER || key == GL_TEXTURE_WRAP_S ||
+                         key == GL_TEXTURE_WRAP_T || key == GL_TEXTURE_WRAP_R ||
+                         key == GL_TEXTURE_MIN_LOD || key == GL_TEXTURE_MAX_LOD ||
+                         key == GL_TEXTURE_BASE_LEVEL || key == GL_TEXTURE_MAX_LEVEL ||
+                         (key >= GL_TEXTURE_SWIZZLE_R && key <= GL_TEXTURE_SWIZZLE_A) ||
+                         key == 0x8a48)) // GL_TEXTURE_SRGB_DECODE_EXT
+            return false;
+        static_assert(sizeof(T) == sizeof(bits));
+        std::memcpy(&bits, value, sizeof(bits));
+    }
+    if (t == GL_TEXTURE_2D && key && key != GL_TEXTURE_BORDER_COLOR) {
+        const uint32_t invalid = (op == 0x6a || op == 0x6b) ? 0xbf800000u : // -1.0f
+                                 (op == 0x21a ? 0x1100u : UINT32_MAX);
+        if (bits != invalid)
+            return false;
+    }
+    if (ms && ((key >= GL_TEXTURE_SWIZZLE_R && key <= GL_TEXTURE_SWIZZLE_A) ||
+               key == GL_TEXTURE_MAX_LEVEL || (key == GL_TEXTURE_BASE_LEVEL && !bits)))
+        return false;
+    event(0x10fu, op, t, key, bits);
+    awaitingProbeError = true;
+    return true;
+}
 GL_EVENT(glTexParameteri, (GLenum t, GLenum key, GLint val), (t, key, val),
-         if (textureBound || graphics) recordGL(0x6c, t, key, val))
+         if (!texParameterProbe(0x6c, t, key, &val) && (textureBound || graphics))
+             recordGL(0x6c, t, key, val))
+GL_EVENT(glTexParameterf, (GLenum t, GLenum key, GLfloat val), (t, key, val),
+         if (!texParameterProbe(0x6a, t, key, &val)) recordGL(0x6a, t, key, val))
+#define PARAM_VECTOR(name, type, op)                                                               \
+    GL_EVENT(name, (GLenum t, GLenum key, const type *val), (t, key, val),                         \
+             texParameterProbe(op, t, key, val))
+PARAM_VECTOR(glTexParameterfv, GLfloat, 0x6b)
+PARAM_VECTOR(glTexParameteriv, GLint, 0x6d)
+PARAM_VECTOR(glTexParameterIiv, GLint, 0x219)
+PARAM_VECTOR(glTexParameterIuiv, GLuint, 0x21a)
+PARAM_VECTOR(glTexParameterIivEXT, GLint, 0x219)
+PARAM_VECTOR(glTexParameterIuivEXT, GLuint, 0x21a)
+PARAM_VECTOR(glTexParameterIivOES, GLint, 0x219)
+PARAM_VECTOR(glTexParameterIuivOES, GLuint, 0x21a)
+#undef PARAM_VECTOR
 GL_EVENT(glBindImageTexture,
          (GLuint unit, GLuint tex, GLint level, GLboolean layered, GLint layer, GLenum access,
           GLenum format),
@@ -2368,7 +2451,6 @@ GL_EVENT(glPolygonOffset, (GLfloat a, GLfloat b), (a, b), recordGL(91, a, b))
 GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d), recordGL(100, a, b, c, d))
 GL_EVENT(glStencilMaskSeparate, (GLenum a, GLuint b), (a, b), recordGL(102, a, b))
 GL_EVENT(glStencilOpSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(104, a, b, c, d))
-GL_EVENT(glTexParameterf, (GLenum a, GLenum b, GLfloat c), (a, b, c), recordGL(106, a, b, c))
 GL_EVENT(glUniform2f, (GLint a, GLfloat b, GLfloat c), (a, b, c), recordGL(115, a, b, c))
 GL_EVENT(glUniform2i, (GLint a, GLint b, GLint c), (a, b, c), recordGL(117, a, b, c))
 GL_EVENT(glUniform3f, (GLint a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(119, a, b, c, d))
@@ -2412,7 +2494,8 @@ GL_EVENT(glCompressedTexImage2D,
              const GLenum error = compressedImage2DError(t, level, fmt, w, h, border, size, pbo);
              if (!p && error)
                  Packet(21, t, level, fmt, w, h, border, size, uint64_t(0), uint64_t(1), error);
-             else if (!p && !pbo && !w && !h && !size && fmt >= 0x9270 && fmt <= 0x9279)
+             else if (!p && !pbo && fmt >= 0x9270 && fmt <= 0x9279 &&
+                      ((!w && !h && !size) || textureProbe("compressedtexsubimage2d")))
                  Packet(21, t, level, fmt, w, h, border, size, uint64_t(0), noErrors);
              else if (error || !p || size <= 0 || size_t(size) > maxBuffer || pbo)
                  event(0xffffffffu);
@@ -2471,11 +2554,13 @@ GL_EVENT(glFramebufferTextureLayer, (GLenum t, GLenum a, GLuint tex, GLint level
          })
 GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
          (t, levels, fmt, w, h, d),
-         if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
+         if (textureProbe("texstorage3d")) textureProbeCall(0xdc, t, levels, fmt, w, h, d);
+         else if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
          else recordGL(220, t, levels, fmt, w, h, d))
 GL_EVENT(glTexStorage3DEXT, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
          (t, levels, fmt, w, h, d),
-         if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
+         if (textureProbe("texstorage3d")) textureProbeCall(0x21f, t, levels, fmt, w, h, d);
+         else if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
          else recordGL(0x21f, t, levels, fmt, w, h, d))
 // PVRCarbon 0.17 plays the ES 3.2 core packet but rejects its own OES
 // packet (0x325). Both entry points have the same target and arguments.
@@ -2575,7 +2660,9 @@ GL_EVENT(glCompressedTexSubImage2D,
          (GLenum t, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt,
           GLsizei size, const void *p),
          (t,level,x,y,w,h,fmt,size,p), if(commands()) {
-             if (state(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
+             if (textureProbe("compressedtexsubimage2d"))
+                 rejectedUpload(0x16, p, t, level, x, y, w, h, fmt, size);
+             else if (state(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
                  Packet rec(22,t,level,x,y,w,h,fmt,size,uint64_t(p));
                  if (p) rec.append(uint64_t(0));
                  rec.append(noErrors);
@@ -2595,6 +2682,17 @@ static void compressedTexture3D(GLenum target, GLint level, GLint x, GLint y, GL
     if (!commands())
         return;
     const bool pbo = state(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+    if (textureProbe(subImage ? "compressedtexsubimage3d" : "compressedteximage3d")) {
+        if (subImage)
+            rejectedUpload(0x9c, data, target, level, x, y, z, w, h, d, format, size);
+        else {
+            // A non-square cube array is rejected before reading pixels.
+            if (target == GL_TEXTURE_CUBE_MAP_ARRAY && w != h && !pbo)
+                data = nullptr;
+            rejectedUpload(0x9b, data, target, level, format, w, h, d, border, size);
+        }
+        return;
+    }
     if ((target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY &&
          target != GL_TEXTURE_CUBE_MAP_ARRAY) || level < 0 || border || x < 0 || y < 0 || z < 0 ||
         w < 0 || h < 0 || d < 0 || w > 8192 || h > 8192 || d > 2048 ||
@@ -2629,6 +2727,18 @@ static void texture3D(GLenum target, GLint level, GLint internal, GLint x, GLint
                       const void *data, bool subImage) {
     if (!commands())
         return;
+    // dEQP also resets the default textures to zero-sized RGBA levels
+    // without checking each one. Those are ordinary valid uploads.
+    const bool reset = (target == GL_TEXTURE_3D || target == GL_TEXTURE_2D_ARRAY) &&
+                       !level && !w && !h && !d && !border && !data &&
+                       internal == GL_RGBA && fmt == GL_RGBA && type == GL_UNSIGNED_BYTE;
+    if (!reset && textureProbe(subImage ? "texsubimage3d" : "teximage3d")) {
+        if (subImage)
+            rejectedUpload(0xdd, data, target, level, x, y, z, w, h, d, fmt, type);
+        else
+            rejectedUpload(0xda, data, target, level, internal, w, h, d, border, fmt, type);
+        return;
+    }
     const bool cubeArray = target == GL_TEXTURE_CUBE_MAP_ARRAY;
     if ((target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY && !cubeArray) ||
         (cubeArray && !subImage && (w != h || d % 6)) || level < 0 || border ||
@@ -2662,6 +2772,11 @@ static void texture3D(GLenum target, GLint level, GLint internal, GLint x, GLint
     }
     packet.append(noErrors);
 }
+GL_EVENT(glCopyTexSubImage3D,
+         (GLenum t, GLint level, GLint x, GLint y, GLint z, GLint sx, GLint sy, GLsizei w, GLsizei h),
+         (t, level, x, y, z, sx, sy, w, h),
+         if (textureProbe("copytexsubimage3d"))
+             textureProbeCall(0x9e, t, level, x, y, z, sx, sy, w, h))
 GL_EVENT(glTexImage3D,
          (GLenum t, GLint level, GLint internal, GLsizei w, GLsizei h, GLsizei d, GLint border,
           GLenum fmt, GLenum type, const void *p),
@@ -2769,10 +2884,14 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBlitFramebuffer);
     if (!std::strcmp(name, "glGetError") &&
         (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE") ||
+         std::getenv("MTK_GLES_TEXPARAM_PROBE") || std::getenv("MTK_GLES_TEXTURE_PROBE") ||
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
+    if (textureProbe("copytexsubimage3d")) {
+        HOOK(glCopyTexSubImage3D);
+    }
     HOOK(glTexImage3D);
     HOOK(glTexSubImage3D);
     HOOK(glActiveTexture);
@@ -2935,6 +3054,16 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glTexStorage2D);
     HOOK(glTexStorage2DMultisample);
     HOOK(glTexParameteri);
+    if (std::getenv("MTK_GLES_TEXPARAM_PROBE")) {
+        HOOK(glTexParameterfv);
+        HOOK(glTexParameteriv);
+        HOOK(glTexParameterIiv);
+        HOOK(glTexParameterIuiv);
+        HOOK(glTexParameterIivEXT);
+        HOOK(glTexParameterIuivEXT);
+        HOOK(glTexParameterIivOES);
+        HOOK(glTexParameterIuivOES);
+    }
     HOOK(glBindImageTexture);
     HOOK(glGenFramebuffers);
     HOOK(glDeleteFramebuffers);

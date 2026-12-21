@@ -559,6 +559,18 @@ def cross_environment(name):
         env["MTK_GLES_MIPMAP_PROBE"] = "1"
     if name.startswith("dEQP-GLES31.functional.geometry_shading.negative.type_"):
         env["MTK_GLES_GEOMETRY_PROBE"] = "1"
+    if name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and ".texture." in name:
+        # Keep the native ES 3.2 cube-array target. Dropping to 3.1 rejects
+        # the target before the driver can validate the ETC2 image size.
+        if name.endswith(".texture.compressedteximage3d_invalid_width_height"):
+            env.pop("MESA_EXTENSION_OVERRIDE", None)
+        api = name.rsplit(".", 1)[-1].split("_", 1)[0]
+        if api in ("compressedtexsubimage2d", "compressedteximage3d", "compressedtexsubimage3d",
+                   "teximage3d", "texsubimage3d", "copytexsubimage3d", "texstorage2d", "texstorage3d"):
+            env["MTK_GLES_TEXTURE_PROBE"] = api
+    if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                    r"\.texture\.(srgb_decode_)?texparameter(i|f|iv|fv|Iiv|Iuiv)", name):
+        env["MTK_GLES_TEXPARAM_PROBE"] = "1"
     return env
 
 

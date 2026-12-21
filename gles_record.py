@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from gles_play import DRAW_APIS
+from gles_play import DRAW_APIS, TEXTURE_PARAMETERS, texture_parameter_error
 from writer import field, pack
 
 LAYER = Path(__file__).resolve().parent / "native/libgles.so"
@@ -49,7 +49,10 @@ def environment(proxy, rgba=None):
         env["MTK_GLES_TF"] = os.environ["MTK_GLES_TF"]
     if os.environ.get("MTK_GLES_DEBUG_MAP"):
         env["MTK_GLES_DEBUG_MAP"] = os.environ["MTK_GLES_DEBUG_MAP"]
+    if os.environ.get("MTK_GLES_TEXTURE_PROBE"):
+        env["MTK_GLES_TEXTURE_PROBE"] = os.environ["MTK_GLES_TEXTURE_PROBE"]
     for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
+                  "MTK_GLES_TEXPARAM_PROBE",
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
@@ -119,6 +122,54 @@ def setup(width, height, version, config):
     return data
 
 
+def texture_parameter_probe(payload, error):
+    op, target, pname, bits = struct.unpack("<4I", payload)
+    if op not in TEXTURE_PARAMETERS:
+        raise ValueError("invalid GLES texture parameter opcode")
+    value = struct.unpack_from("<" + TEXTURE_PARAMETERS[op][1], payload, 12)[0]
+    if not error or error != texture_parameter_error(op, target, pname, value):
+        raise ValueError("inconsistent GLES texture parameter error")
+    packet = pack("III", 0x02000000 | op, target, pname)
+    if op in (106, 108):
+        return packet + pack("I", bits)
+    # The recorder does not access a rejected border-color array or an
+    # unknown target/pname. Only the wire format needs a full-sized array.
+    count = 4 if pname == 0x1004 else 1
+    if bits and (not target or not pname or count == 4):
+        raise ValueError("unexpected GLES texture parameter data")
+    return packet + pack("QQI", PTR, count, bits) + bytes(4 * (count - 1))
+
+
+def texture_upload_probe(log, offset):
+    """Serialize only a transfer followed by the application's matching error query."""
+    if offset + 8 > len(log):
+        raise ValueError("short GLES texture probe")
+    op = struct.unpack_from("<I", log, offset + 4)[0]
+    sizes = {0x16: 40, 0x9B: 40, 0x9C: 48, 0xDA: 44, 0xDD: 48,
+             0x9E: 36, 0x21E: 20, 0x21F: 24, 0xDC: 24}
+    if op not in sizes:
+        raise ValueError("invalid GLES texture probe command")
+    end = offset + 8 + sizes[op]
+    if end + 8 > len(log):
+        raise ValueError("short GLES texture probe")
+    marker, error = struct.unpack_from("<II", log, end)
+    # Only storage probes also include successful immutable allocations.
+    allowed = (0x500, 0x501, 0x502)
+    if op in (0x21E, 0x21F, 0xDC):
+        allowed += (0,)
+    elif op == 0x9E:
+        allowed += (0x506,)
+    if marker != 0x10A or error not in allowed:
+        raise ValueError("unverified GLES texture probe error")
+    packet = pack("I", 0x02000000 | op) + log[offset + 8:end]
+    if op in (0x16, 0x9B, 0x9C, 0xDA, 0xDD):
+        # Nonzero PBO offsets carry an explicit empty payload.
+        if struct.unpack_from("<Q", log, end - 8)[0]:
+            packet += pack("Q", 0)
+    packet += pack("QI", 1, error) if error else pack("Q", 0)
+    return packet + pack("IQI", 0x0200003C, 0, error), end + 8
+
+
 def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=False):
     probe_formats = []
     sizes = {
@@ -164,13 +215,18 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
-        if code in (0x109, 0x10C, 0x10D, 0x10E):
+        if code == 0x110:
+            packet, offset = texture_upload_probe(log, offset)
+            commands += packet
+            continue
+        if code in (0x109, 0x10C, 0x10D, 0x10E, 0x10F):
             # Only an immediate glGetError can be attributed to this call.
             name, opcode, length, allowed = {
                 0x109: ("blit", 0x95, 44, (0, 0x500, 0x501, 0x502, 0x506)),
                 0x10C: ("copy image", 0x140, 64, (0, 0x500, 0x501, 0x502)),
                 0x10D: ("mipmap", 0x35, 8, (0, 0x500, 0x502)),
                 0x10E: ("geometry draw", 0x28, 24, (0x502,)),
+                0x10F: ("texture parameter", None, 20, (0x500, 0x501, 0x502)),
             }[code]
             end = offset + length
             if end + 8 > len(log):
@@ -184,7 +240,10 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
                         or not 1 <= count <= 1_000_000 - first):
                     raise ValueError("invalid GLES geometry draw probe")
                 # An invalid draw cannot initialize the readback surface.
-            commands += pack("I", 0x02000000 | opcode) + log[offset + 4:end]
+            if code == 0x10F:
+                commands += texture_parameter_probe(log[offset + 4:end], error)
+            else:
+                commands += pack("I", 0x02000000 | opcode) + log[offset + 4:end]
             commands += pack("QI", 1, error) if error else pack("Q", 0)
             commands += pack("IQI", 0x0200003C, 0, error)
             offset = end + 8
