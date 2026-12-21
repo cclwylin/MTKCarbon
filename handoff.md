@@ -1,20 +1,32 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸**　台灣時間 2026-12-21 18:47:06（2026-12-21T10:47:06Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 3/4 個工作在執行。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 19:29:36（2026-12-21T11:29:36Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 0/4 個工作在執行。有暫停記號，請核對本輪檢查點。
 
 ## 全量進度
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 758,821 / 3,163,559 | 280,669 | 257 | 91,535 | 86,673 | 221 | 4,641 | 0 | 189,134 |
-| GLES | 100,708 / 100,708 | 94,942 | 149 | 10,675 | 7,169 | 0 | 3,497 | 9 | 84,267 |
-| 合計 | 859,529 / 3,264,267 | 375,611 | 406 | 102,210 | 93,842 | 221 | 8,138 | 9 | 273,401 |
+| Vulkan | 845,493 / 3,163,559 | 331,741 | 257 | 91,846 | 86,677 | 409 | 4,760 | 0 | 239,895 |
+| GLES | 100,708 / 100,708 | 94,942 | 149 | 11,169 | 7,425 | 0 | 3,735 | 9 | 83,773 |
+| 合計 | 946,201 / 3,264,267 | 426,683 | 406 | 103,015 | 94,102 | 409 | 8,495 | 9 | 323,668 |
 
-相較台灣時間 2026-12-21 18:13:26 的快照，原生已處理 +21,508 例，交叉已查 +561 例，雙向相同 +249 例。
+相較台灣時間 2026-12-21 18:47:06 的快照，原生已處理 +86,672 例，交叉已查 +805 例，雙向相同 +260 例。
 
-Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdKHR`。另有 207 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均與原生相同，僅列單向。所有單向案例均保留 `cross_error` 及另一方向的讀回結果。Vulkan 雙向相同的案例中，2,524 例使用固定裝置位址配置，未驗證原廠播放器在任意位址下的相容性。原生單次繪製逾 5 秒共 4 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
+Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdKHR`。另有 395 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均與原生相同，僅列單向。所有單向案例均保留 `cross_error` 及另一方向的讀回結果。Vulkan 雙向相同的案例中，2,524 例使用固定裝置位址配置，未驗證原廠播放器在任意位址下的相容性。原生單次繪製逾 5 秒共 4 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
 
 <!-- deqp-report-end -->
+
+### 2026-12-21 台灣時間 19:29，GLES 3.2 著色器與 Vulkan 可變及推送描述元
+
+- **GLES 立方體陣列與緩衝區紋理**　18:50:53 第 170 批第 8 筆 `texture.format.unsized.alpha_cube_array_pot` 暫停。交叉環境隱藏部分 Mesa 擴充後，GLSL ES 降為 3.10，觀測與兩次錄製都未能編譯 3.20 著色器。[保留這些案例的原生擴充並補上紋理緩衝區錄放](https://github.com/cclwylin/MTKCarbon/commit/f58dfce9f2693ecda0a592699eb38ab9c0b7559d) 後，首例 12 張 64×64 影像每向 196,608 bytes，原生、MTK 錄製時及雙向播放均一致。正式重試只更新第 8 筆，前 7 筆未變。[88 個獨立繪圖對照](reports/gles31-texture-formats.json.gz) 共 352 張影像，每向 5,313,600 bytes。另 6 例純查詢無影像。
+- **Vulkan 可變描述元**　同時停在 `binding_model/00005375` 索引 5386–5417。首例 `mutable_descriptor.compute_comp_type_mask1` 單獨重跑時，MTK 播放在第 25 筆不認得 `0x04000110`，錄製遇到 `pNext` 1000351002 未產生事件檔。[補上 vkGetDescriptorSetLayoutSupport 及巢狀類型清單](https://github.com/cclwylin/MTKCarbon/commit/73aa5655e9dfa83f156f66b2f41636ee7c96ee02) 後首例讀回 `uvec4(59,0,0,0)`。原廠播放 MTK 錄檔在第 58 筆、自播在第 61 筆回報 `vkGetDescriptorSetLayoutSizeEXT` 未實作。正式 32 筆逐例重試，核對三份 QPA 的著色器和預期比較次數、原生、兩次錄製及 MTK 播放兩份錄檔，原始雜湊皆未變。兩次原廠播放均確認同一限制，保留 `cross_error`，只列單向。19:07:36 續跑。[636 個原生對照](reports/vk-mutable-native.json.gz) 中 384 例符合預期，252 例無讀回。[43 個單例對照](reports/vk-mutable-descriptors.json.gz) 中 38 例單向、5 例無讀回，76 份錄檔匯出皆無錯誤或警告。
+- **GLES 分離式著色器**　19:10:37 第 173 批第 34 筆 `separate_shader.validation.es32.varying.missing_input` 同樣因擴充被隱藏而編譯失敗。[保留該組原生設定](https://github.com/cclwylin/MTKCarbon/commit/22833918f22852f06156627f2533cb903557c782) 後，[40 個獨立案例](reports/gles31-separate-validation.json.gz) 的觀測與兩次錄製 QPA 均為 Pass，管線驗證回傳 GL_FALSE，繪製回傳預期的 GL_INVALID_OPERATION。這些案例沒有影像，錄放要求一幀時仍回報零幀。正式只重試第 34 筆，維持 `NoReference`，前 33 筆未變。19:13:05 續跑。
+- **Vulkan 推送描述元**　[支援 Vulkan 1.4 核心指令及多種範本項目](https://github.com/cclwylin/MTKCarbon/commit/205456a30520dc18daaca5ed748ced14796daec0)。原本漏錄 `vkCmdPushDescriptorSet`，更新範本只支援兩個儲存緩衝區。現在逐項驗證型別、數量、範圍及位移，依播放端物件還原。PVRCarbon 2026 R2 錄製 `vkCmdPushDescriptorSetWithTemplate2` 時重複寫入資料指標，原廠讀取會誤判成指令。MTK 播放核對兩個指標，錄製只在無延伸鏈時改寫為語義相同的舊指令。若原廠自播另報未知指令，必須核對播放位置、重複欄位和原廠文字匯出的錯誤、最後指令都相符，且兩份原廠播放都確認配置查詢未實作，才列單向。[直接推送 6 例](reports/vk-push-descriptor.json.gz) 中 3 例雙向、3 例單向。[推送範本 30 例](reports/vk-push-template.json.gz) 中 16 例雙向、14 例單向，其中 7 例另有原廠載入錯誤。10 份變更單一位元組的測試副本均正確拒絕。
+- **GLES 著色器負向呼叫**　19:14:24 第 175 批第 6 筆 `debug.negative_coverage.callbacks.shader.create_shader` 遇到 `glCreateShader(0xffffffff)`。MTK 先前拒絕了故意傳入的無效著色器類型。[錄製改採應用程式實際取得的錯誤，播放核對物件類型、錯誤欄位、緊接的 glGetError 和驅動結果](https://github.com/cclwylin/MTKCarbon/commit/c733999d54d736a4b10740fe54c1ad3b9001edea)，建立失敗時須回傳 0。[36 個負向對照](reports/gles31-shader-errors.json.gz) 共 111 次錯誤，12 個回呼案例的三方訊息逐條一致。[另 6 個程式二進位檔對照](reports/gles31-negative-binary.json.gz) 中已連結程式的原生與 MTK 長度為 3,391 bytes，原廠回報 0，少做過小容量測試及兩次錯誤匯入。分開核對實際執行的分支，匯入時只使用本機匯出並逐位元組核對的資料。42 例及兩例正常匯出、載入對照均無讀回。正式僅重試第 6 筆，前 5 筆未變。新列保留零幀、零讀回與 `NoReference`。19:22:32 續跑。
+- **GLES 取樣器負向呼叫**　19:22:42 第 175 批第 20 筆 `callbacks.shader.gen_samplers` 因 MTK 拒絕負數數量而暫停。[保留負數數量的錯誤與輸出指標是否為空](https://github.com/cclwylin/MTKCarbon/commit/df0c3e341baa837eb2850c88f2dc75c3517d6e7b)，並補上超過紋理單位上限、無效名稱及參數的錯誤核對。播放只傳本機指標，驗證驅動結果與應用程式的 `glGetError`。另補上整數向量的 EXT、OES 別名，這台機器實測走 EXT。[57 筆單例](reports/gles31-sampler-errors.json.gz) 共 99 次錯誤，19 個回呼案例的 33 條訊息在原生與兩次錄製逐條一致。所有案例皆無讀回。正式僅重試第 20 筆，前 19 筆未變，維持 `NoReference`。19:27:08 續跑。
+- **GLES 位置查詢**　19:27:20 第 175 批第 33 筆 `callbacks.shader.get_attrib_location` 把錯誤碼當作位置值。[分開核對錯誤欄位、回傳值和緊接的 glGetError](https://github.com/cclwylin/MTKCarbon/commit/28cbe6fd03009799e23be14e00446779bf79e79e)。屬性與 uniform 查詢共 6 個獨立案例，兩組回呼各 3 條三方相符。正式只重試第 33 筆，前 32 筆未變，無讀回。原批次在 `resumed/mutable37/location/original`。後續 `bind_attrib_location` 與 `uniform_block_binding` 的獨立預查仍有錯誤，未計入全量。
+- **目前暫停**　Vulkan 原生第 `memory/00005632` 批索引 5792 的 `dEQP-VK.memory.requirements.core.buffer.sparse` 於 19:28:22 發生 SIGBUS。保留原批次於 `resumed/mutable37/location/memory`，以 `--retry-incomplete` 單例重跑 0.066 秒仍退出 -7，保留 `Interrupted`。未計入 Pass 或繪製逾時。原生已處理數含此筆。暫停記號仍指向已修的 GLES 位置查詢，須先處理 Vulkan 原生中斷，再確認階段、記號與鎖才可恢復。
+- **保存與測試**　原始批次及四次已解決的暫停記號分別保存在工作區 `resumed/mutable37` 與其 `separate`、`debug`、`sampler` 子目錄。獨立對照未納入全量。維持 Mesa 單次直接繪製超過 5 秒才列 `SlowTimeout`。為避免觸及磁碟保護門檻，將 `vk-use-after-msaa/big2` 和 `vk-resolve-layout` 的 `fixedlarge/173747`、`expanded/173747` 共三個舊 `data-*` 中間檔改存 gzip，解壓核對 SHA-256 後釋出約 294 MiB。清單位於 `resumed/mutable37/scratch-compression.json`，原錄檔及正式批次保留。`make test` 通過 547 項 Python 與 5 項 C++ 測試。
 
 ### 2026-12-21 台灣時間 18:47，GLES 間接繪製與 Vulkan 描述元、記憶體重試
 
