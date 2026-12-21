@@ -118,6 +118,31 @@ class NegativeBuffers(unittest.TestCase):
             self.run_command(12, struct.pack("<IqQI", target, size, 0, usage), error)
             self.calls["glBufferData"].assert_called_with(target, size, None, usage)
 
+    def test_allocation_debug_log_reproduces_recorder_query_only_for_two_errors(self):
+        probe = self.calls["glGetBufferParameteriv"] = Mock()
+        for target, error in ((0xFFFFFFFF, 0x500), (0x8892, 0x502)):
+            self.ctx.bindings.clear()
+            for count in (1, 2):
+                probe.reset_mock()
+                stream = self.player.s = Stream.__new__(Stream)
+                stream.pos = 0
+                stream.data = (struct.pack("<IqQIQIIQI", target, 0, 0, 0x88E0, 1, error,
+                                           0x0200003C, 0, error)
+                               + struct.pack("<IIQQQI", 0x0200003F, 0x9145, 12, 0, 1, count))
+                self.calls["glGetError"].return_value = error
+                self.player.buffers(12)
+                self.assertEqual(stream.get(), 0x0200003C)
+                self.assertEqual(probe.call_count, count - 1)
+                if count == 2:
+                    self.assertEqual(probe.call_args.args[:2], (target, 0x88BC))
+                self.calls["glBufferData"].assert_called_with(target, 0, None, 0x88E0)
+        stream.pos = 0
+        self.calls["glGetError"].return_value = 0
+        self.calls["glBufferData"].reset_mock()
+        with self.assertRaisesRegex(ValueError, "buffer query error mismatch"):
+            self.player.buffers(12)
+        self.calls["glBufferData"].assert_not_called()
+
     def test_invalid_subrange(self):
         for start, size in ((-1, 1), (1, -1), (1, 15), (8, 8)):
             self.run_command(13, struct.pack("<IqqQ", 0x8892, start, size, 0), 0x501)

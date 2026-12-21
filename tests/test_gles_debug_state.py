@@ -87,6 +87,15 @@ class DebugStateTests(unittest.TestCase):
             self.dispatch(0xA5, struct.pack("<iQQ", -1, 0, 0))
         self.calls["glDrawBuffers"].assert_called_once()
 
+    def test_debug_queue_count_and_length_must_match_live_values(self):
+        self.player.ctx.binding = {0x9145: 2, 0x8243: 40}.__getitem__
+        for pname, value in ((0x9145, 2), (0x8243, 40)):
+            self.dispatch(63, struct.pack("<IQQQi", pname, 1, 0, 1, value))
+            with self.assertRaisesRegex(ValueError, "debug queue differs"):
+                self.dispatch(63, struct.pack("<IQQQi", pname, 1, 0, 1, value - 1))
+            with self.assertRaisesRegex(ValueError, "invalid debug queue query"):
+                self.dispatch(63, struct.pack("<IQQQi", pname, 1, 0, 2, value))
+
     def test_debug_log_text_and_metadata_are_checked(self):
         values = (0x8246, 0x824C, 1, 0x9146, 4)
         packet = struct.pack("<Ii7QI", 1, 4, 1, 2, 3, 4, 5, 6, 0, 1)

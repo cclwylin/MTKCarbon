@@ -1,5 +1,6 @@
 """Exercise ES 3.0 buffer copy targets, ranges and binding aliases."""
 
+import ctypes as C
 import itertools
 import struct
 import unittest
@@ -53,6 +54,50 @@ class CopyTargetTests(unittest.TestCase):
         self.assertEqual(self.ctx.buffer_data[1], b"01230123")
         self.copy(dst, dst, 0, 2, 2)
         self.assertEqual(self.ctx.buffer_data[1], b"01010123")
+
+    def mapped_copy(self, target, log):
+        self.driver.reset_mock()
+        self.player.current = self.ctx.context = 1
+        self.ctx.bindings = {0x8F36: 1, 0x8F37: 2}
+        self.ctx.binding = {0x9145: 1, 0x8243: 4}.__getitem__
+        self.driver.glGetError.return_value = 0x502
+        self.driver.glMapBufferRange.return_value = C.create_string_buffer(b"abcd")
+        self.driver.glUnmapBuffer.return_value = 1
+
+        def query(count, size, *outputs):
+            self.assertEqual((count, size), (1, 4))
+            self.driver.glUnmapBuffer.assert_not_called()
+            for ptr, value in zip(outputs[:5], (0x8246, 0x824C, 1, 0x9146, 4), strict=True):
+                ptr._obj.value = value
+            outputs[-1].raw = b"err\0"
+            return 1
+
+        self.driver.glGetDebugMessageLog.side_effect = query
+        s = self.player.s = Stream.__new__(Stream)
+        s.pos = 0
+        s.data = (struct.pack("<IqqIQQQ", target, 0, 4, 1, 0, 1, 4) + b"abcd"
+                  + struct.pack("<IIIqqqQIIQI", 0x0200009D, 0x8F36, 0x8F37, 0, 0, 8,
+                                1, 0x502, 0x0200003C, 0, 0x502)
+                  + log + struct.pack("<IIQQI", 0x02000311, target, 0, 0, 1))
+        self.player.gl(0xCF)
+        self.assertEqual(s.pos, len(s.data))
+        self.driver.glUnmapBuffer.assert_called_once_with(target)
+
+    def test_mapped_copy_can_query_the_log_before_unmap(self):
+        queries = b"".join(struct.pack("<IIQQQI", 0x0200003F, name, 1, 0, 1, value)
+                           for name, value in ((0x9145, 1), (0x8243, 4)))
+        message = (struct.pack("<IIi7QI", 0x02000240, 1, 4, 1, 2, 3, 4, 5, 6, 0, 1)
+                   + b"".join(struct.pack("<QI", 1, v) for v in (0x8246, 0x824C, 1, 0x9146, 4))
+                   + struct.pack("<Q", 4) + b"err\0")
+        for target in (0x8F36, 0x8F37):
+            self.mapped_copy(target, b"")
+            self.driver.glGetDebugMessageLog.assert_not_called()
+            self.mapped_copy(target, queries + message)
+            self.driver.glGetDebugMessageLog.assert_called_once()
+        for log in (queries, queries + message[:-4] + b"bad\0", queries + message[:4] + bytes(8)):
+            with self.assertRaises(ValueError):
+                self.mapped_copy(0x8F36, log)
+            self.driver.glUnmapBuffer.assert_called_once_with(0x8F36)
 
     def test_mapping_via_another_binding_is_checked_by_buffer_identity(self):
         src, dst, alias = 0x8893, 0x88EB, 0x8C8E

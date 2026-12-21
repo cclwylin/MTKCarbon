@@ -1900,6 +1900,9 @@ class Player:
             if op == 63 and pname == 0x8E7D:  # GL_MAX_PATCH_VERTICES
                 require(out and not errors and s.get("Q") == 1, "invalid patch vertex limit query")
                 require(0 < s.get("i") == c.binding(pname), "patch vertex limit differs")
+            elif op == 63 and pname in (0x9145, 0x8243):  # Logged message count / next length
+                require(out and not errors and s.get("Q") == 1, "invalid debug queue query")
+                require(0 <= s.get("i") == c.binding(pname), "debug queue differs")
             elif pname == 0x826D or (pname == 0x8DFA and op == 58):  # debug depth / shader compiler
                 name, scalar = {58: ("Boolean", B), 61: ("Float", F), 63: ("Integer", I)}[op]
                 require(out and not errors, "invalid scalar state query")
@@ -4199,6 +4202,20 @@ class Player:
                 if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
                     require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
                             "inconsistent buffer error")
+                    # The recorder probes the mapping before glBufferData. On
+                    # an invalid target or missing binding, the log includes
+                    # both errors. The app discards the first and reads the second.
+                    after_error = s.pos + 16
+                    if (op == 12 and (target == 0xFFFFFFFF or not key)
+                            and s.data[after_error:after_error + 8] == struct.pack("<II", 0x0200003F, 0x9145)):
+                        query = packet_layout("IQQQI")
+                        require(after_error + 4 + query.size <= len(s.data), "truncated debug queue query")
+                        _, out, err, length, count = query.unpack_from(s.data, after_error + 4)
+                        require(out and not err and length == 1, "invalid debug queue query")
+                        if count == 2:
+                            c.check()
+                            c.fn("glGetBufferParameteriv", "uup")(target, 0x88BC, C.byref(I()))
+                            require(c.fn("glGetError", "", U)() == expected, "buffer query error mismatch")
                 c.check()
                 # Read maps have already been copied and unmapped. Recreate
                 # the live mapping for the illegal update, without re-counting it.
@@ -4332,6 +4349,19 @@ class Player:
                     self.copy_buffer(mapped=target)
                     if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
                         require(s.get("IQI") == (0x0200003C, 0, 0x502), "unexpected mapped copy error")
+                        # In log mode the application reads the single error while
+                        # the source or destination is still mapped. Decode these
+                        # inside the map packet, without re-entering trim indexing.
+                        if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003F):
+                            for pname in (0x9145, 0x8243):  # message count, next length
+                                s.tag(0x0200003F)
+                                require(s.data[s.pos:s.pos + 4] == struct.pack("<I", pname),
+                                        "unexpected mapped copy debug query")
+                                Player.gl(self, 63)
+                            s.tag(0x02000240)
+                            require(s.data[s.pos:s.pos + 8] == struct.pack("<II", 1, c.binding(0x8243))
+                                    and c.binding(0x9145) == 1, "invalid mapped copy debug read")
+                            Player.gl(self, 0x240)
                     require(s.get() in (0x02000311, 0x020000EE) and s.get() == target
                             and not s.blob(limit=0) and s.get("QI") == (0, 1), "invalid copy unmap")
                 finally:
