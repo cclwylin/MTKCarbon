@@ -37,7 +37,18 @@ class DebugReadTests(unittest.TestCase):
         self.assertEqual(args[:6], (0, 0, w, h, fmt, typ))
         if size is not None:
             self.assertEqual(args[6], size)
-        self.assertEqual(len(args[-1]), 4 if size or typ != 0x1406 else 16)
+        self.assertEqual(len(args[-1]), size or {0x1403: 8, 0x1404: 16, 0x1406: 16}.get(typ, 4))
+
+    def test_failed_rgba16_reads_never_emit_pixels(self):
+        self.probe(1, 1, 0x506, typ=0x1403)
+        self.probe(1, 1, 0x502, typ=0x1403, status=0x8CD5)
+        with self.assertRaisesRegex(ValueError, "error mismatch"):
+            self.probe(1, 1, 0x502, typ=0x1403, status=0x8CD5, live=0)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            self.probe(1, 1, 0x506, typ=0x1403, following=0x502)
+        for w, h, status, size in ((1, 1, 0x8CD5, None), (2, 1, 0x8CD7, None), (1, 1, 0x8CD7, 4)):
+            with self.subTest(w=w, status=status, size=size), self.assertRaisesRegex(ValueError, "parameters"):
+                self.probe(w, h, 0x506, typ=0x1403, status=status, size=size)
 
     def test_bounded_probes_keep_the_actual_destination_size(self):
         self.probe(4660, 4660, 0x502, size=4)

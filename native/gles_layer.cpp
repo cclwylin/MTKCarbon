@@ -538,7 +538,8 @@ void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type,
                     ((fmt == GL_ALPHA || fmt == GL_RGBA) && type == GL_UNSIGNED_SHORT_5_6_5))) {
             error = GL_INVALID_OPERATION;
         } else if (w == 1 && h == 1 && fmt == GL_RGBA &&
-                   (type == GL_UNSIGNED_BYTE || type == GL_FLOAT || type == GL_INT)) {
+                   (type == GL_UNSIGNED_BYTE || type == GL_UNSIGNED_SHORT ||
+                    type == GL_FLOAT || type == GL_INT)) {
             auto version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
             const bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
             const GLenum target = es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
@@ -557,8 +558,26 @@ void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type,
                     if (draw == read)
                         get(GL_SAMPLE_BUFFERS, &samples);
                     get(GL_READ_BUFFER, &slot);
-                    if (samples > 0) {
+                    if (samples > 0 || (type == GL_UNSIGNED_SHORT && slot == GL_NONE)) {
                         error = GL_INVALID_OPERATION;
+                    } else if (slot >= GL_COLOR_ATTACHMENT0 && type == GL_UNSIGNED_SHORT) {
+                        // EXT_texture_norm16 allows RGBA/UNSIGNED_SHORT on normalized
+                        // 16-bit images even when the implementation prefers RED.
+                        auto query = gl<decltype(&glGetFramebufferAttachmentParameteriv)>(
+                            "glGetFramebufferAttachmentParameteriv");
+                        GLint kind = 0;
+                        query(target, slot, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &kind);
+                        if (kind == GL_NONE) {
+                            error = GL_INVALID_OPERATION;
+                        } else {
+                            GLint preferred = 0, component = 0, bits = 0;
+                            get(GL_IMPLEMENTATION_COLOR_READ_TYPE, &preferred);
+                            query(target, slot, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &component);
+                            query(target, slot, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, &bits);
+                            if (preferred != GL_UNSIGNED_SHORT &&
+                                (component != GL_UNSIGNED_NORMALIZED || bits != 16))
+                                error = GL_INVALID_OPERATION;
+                        }
                     } else if (slot >= GL_COLOR_ATTACHMENT0 && (type == GL_FLOAT || type == GL_INT)) {
                         GLint component = 0;
                         auto query = gl<decltype(&glGetFramebufferAttachmentParameteriv)>(

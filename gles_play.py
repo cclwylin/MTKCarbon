@@ -1403,6 +1403,13 @@ class Player:
                 w, h = I(w).value, I(h).value
                 if expected == 0x501:
                     valid = (w, h) in ((-1, 1), (1, -1), (-1, -1)) and (fmt, typ) == (0x1908, 0x1401)
+                elif (fmt, typ) == (0x1908, 0x1403):
+                    # Only unbounded one-pixel RGBA16 probes. The actual read
+                    # below must return the recorded error, not pixel data.
+                    valid = (not bounded and w == h == 1 and expected in (0x502, 0x506)
+                             and c.fn("glCheckFramebufferStatus", "u", U)(
+                                 0x8CA8 if c.es3 else 0x8D40
+                             ) == (0x8CD7 if expected == 0x506 else 0x8CD5))
                 elif expected == 0x502:
                     valid = (w == h == 1 and (fmt, typ) in {
                         (0x190A, 0x8033), (0x1906, 0x8363), (0x1906, 0x8033), (0x1906, 0x8034),
@@ -1416,7 +1423,7 @@ class Player:
                 if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
                     require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
                             "inconsistent readback error")
-                bpp = 16 if typ in (0x1404, 0x1406) else 4
+                bpp = {0x1403: 8, 0x1404: 16, 0x1406: 16}.get(typ, 4)
                 dst = C.create_string_buffer(4 if bounded else pixel_pack(c, 1, 1, bpp).extent)
                 c.check()
                 if bounded:

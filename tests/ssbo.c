@@ -81,6 +81,34 @@ void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum 
     get(GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
     if (buffer)
         return;
+    // Negative probes leave the destination unchanged. Inspect the read
+    // attachment without taking the application's pending GL error.
+    if (!x && !y && w == 1 && h == 1 && type == GL_UNSIGNED_SHORT) {
+        GLint fbo = 0, draw = 0, samples = 0, slot = 0;
+        get(GL_READ_FRAMEBUFFER_BINDING, &fbo);
+        if (fbo) {
+            PFNGLCHECKFRAMEBUFFERSTATUSPROC status = (PFNGLCHECKFRAMEBUFFERSTATUSPROC)next("glCheckFramebufferStatus");
+            if (status(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                return;
+            get(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+            if (draw == fbo)
+                get(GL_SAMPLE_BUFFERS, &samples);
+            get(GL_READ_BUFFER, &slot);
+            if (samples || slot == GL_NONE)
+                return;
+            PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC query =
+                (PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC)next("glGetFramebufferAttachmentParameteriv");
+            GLint kind = 0, preferred = 0, component = 0, bits = 0;
+            query(GL_READ_FRAMEBUFFER, slot, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &kind);
+            if (!kind)
+                return;
+            get(GL_IMPLEMENTATION_COLOR_READ_TYPE, &preferred);
+            query(GL_READ_FRAMEBUFFER, slot, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &component);
+            query(GL_READ_FRAMEBUFFER, slot, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, &bits);
+            if (preferred != GL_UNSIGNED_SHORT && (component != GL_UNSIGNED_NORMALIZED || bits != 16))
+                return;
+        }
+    }
     get(GL_PACK_ROW_LENGTH, &length);
     get(GL_PACK_SKIP_ROWS, &rows);
     get(GL_PACK_SKIP_PIXELS, &pixels);
