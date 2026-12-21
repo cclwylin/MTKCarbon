@@ -50,7 +50,7 @@ def environment(proxy, rgba=None):
     if os.environ.get("MTK_GLES_DEBUG_MAP"):
         env["MTK_GLES_DEBUG_MAP"] = os.environ["MTK_GLES_DEBUG_MAP"]
     for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
-                  "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE"):
+                  "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if rgba and "MTK_GLES_RECTS" in os.environ:
@@ -164,12 +164,13 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
-        if code in (0x109, 0x10C, 0x10D):
+        if code in (0x109, 0x10C, 0x10D, 0x10E):
             # Only an immediate glGetError can be attributed to this call.
             name, opcode, length, allowed = {
                 0x109: ("blit", 0x95, 44, (0, 0x500, 0x501, 0x502, 0x506)),
                 0x10C: ("copy image", 0x140, 64, (0, 0x500, 0x501, 0x502)),
                 0x10D: ("mipmap", 0x35, 8, (0, 0x500, 0x502)),
+                0x10E: ("geometry draw", 0x28, 24, (0x502,)),
             }[code]
             end = offset + length
             if end + 8 > len(log):
@@ -177,6 +178,12 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
             marker, error = struct.unpack_from("<II", log, end)
             if marker != 0x10A or error not in allowed:
                 raise ValueError(f"unverified GLES {name} error")
+            if code == 0x10E:
+                mode, first, count, clients = struct.unpack_from("<IIIQ", log, offset + 4)
+                if (not (mode <= 6 or 10 <= mode <= 13) or clients
+                        or not 1 <= count <= 1_000_000 - first):
+                    raise ValueError("invalid GLES geometry draw probe")
+                # An invalid draw cannot initialize the readback surface.
             commands += pack("I", 0x02000000 | opcode) + log[offset + 4:end]
             commands += pack("QI", 1, error) if error else pack("Q", 0)
             commands += pack("IQI", 0x0200003C, 0, error)

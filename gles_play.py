@@ -3669,6 +3669,26 @@ class Player:
         finally:
             require(c.fn("glUnmapBuffer", "u", B)(target), "indirect unmap failed")
 
+    def geometry_draw_error(self, mode):
+        """Verify a glDrawArrays primitive mismatch against the linked program."""
+        s, c = self.s, self.ctx
+        # Line loops/strips and triangle strips/fans feed the same input
+        # primitives as lists. Adjacency inputs form two separate families.
+        modes = {0: (0,), 1: (1, 2, 3), 4: (4, 5, 6), 10: (10, 11), 12: (12, 13)}
+        require(c.bound_program in c.objects and any(mode in group for group in modes.values()),
+                "invalid geometry draw program or mode")
+        require(s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
+                "missing or inconsistent glGetError after geometry draw")
+        primitive = I(-1)
+        c.fn("glGetProgramiv", "uup")(
+            c.objects[c.bound_program], 0x8917, C.byref(primitive)  # GL_GEOMETRY_INPUT_TYPE
+        )
+        # The query itself fails if there is no geometry shader. Its error
+        # must never be mistaken for the draw's INVALID_OPERATION.
+        c.check()
+        require(primitive.value in modes and mode not in modes[primitive.value],
+                "expected a geometry primitive mismatch")
+
     def draw(self, op):
         """Decode input spans before submitting a draw. Only live GL buffers use offsets."""
         s, c = self.s, self.ctx
@@ -3823,16 +3843,20 @@ class Player:
             c.fn("glBindBuffer", "uu")(0x8892, c.buffers[saved])
         errors = s.get("Q")
         if errors:
-            # A draw through a pipeline with mismatched stage interfaces
-            # must fail validation and independently raise INVALID_OPERATION.
-            require(errors == 1 and s.get() == 0x502 and not c.bound_program
-                    and c.bound_pipeline in c.pipelines, "unexpected recorded draw error")
-            status = I(-1)
-            c.fn("glGetProgramPipelineiv", "uup")(
-                c.pipelines[c.bound_pipeline], 0x8B83, C.byref(status)
-            )
-            c.check()
-            require(status.value == 0, "expected an invalid pipeline")
+            require(errors == 1 and s.get() == 0x502, "unexpected recorded draw error")
+            if c.bound_program:
+                require(op == 40, "unexpected recorded draw error")
+                self.geometry_draw_error(mode)
+            else:
+                # A pipeline with mismatched stage interfaces must fail
+                # validation and independently raise INVALID_OPERATION.
+                require(c.bound_pipeline in c.pipelines, "unexpected recorded draw error")
+                status = I(-1)
+                c.fn("glGetProgramPipelineiv", "uup")(
+                    c.pipelines[c.bound_pipeline], 0x8B83, C.byref(status)
+                )
+                c.check()
+                require(status.value == 0, "expected an invalid pipeline")
         if op == 0xFE:
             c.fn("glDrawArraysIndirect", "up")(mode, offset)
         elif op == 0xFF:
@@ -3858,7 +3882,7 @@ class Player:
         else:
             c.fn("glDrawArrays", "uii")(mode, first, count)
         if errors:
-            require(c.fn("glGetError", "", U)() == 0x502, "pipeline draw error mismatch")
+            require(c.fn("glGetError", "", U)() == 0x502, "draw error mismatch")
 
     def run(self):
         s = self.s

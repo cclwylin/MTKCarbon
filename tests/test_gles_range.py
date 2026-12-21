@@ -140,6 +140,51 @@ class RangeTests(unittest.TestCase):
                 self.read(40, data)
         self.assertEqual(draw.call_count, 2)
 
+    def test_geometry_draw_requires_incompatible_live_primitive_and_matching_error(self):
+        c = self.ctx
+        c.bound_program, c.objects, c.check = 3, {3: 71}, Mock()
+        draw = Mock()
+
+        def query(program, pname, out):
+            self.assertEqual((program, pname), (71, 0x8917))
+            out._obj.value = primitive
+
+        error = Mock(return_value=0x502)
+        calls = {"glDrawArrays": draw, "glGetError": error, "glGetProgramiv": query}
+        c.fn = lambda name, *_: calls[name]
+
+        def packet(mode, count=1, recorded=0x502, returned=0x502):
+            return words(mode, 0, 1, 0, 0, count, 0, recorded, 0x0200003C, 0, 0, returned)
+
+        for primitive, compatible in ((0, (0,)), (1, (1, 2, 3)), (4, (4, 5, 6)),
+                                      (10, (10, 11)), (12, (12, 13))):
+            for mode in (*range(7), *range(10, 14)):
+                with self.subTest(primitive=primitive, mode=mode):
+                    draw.reset_mock()
+                    if mode in compatible:
+                        with self.assertRaisesRegex(ValueError, "primitive mismatch"):
+                            self.read(40, packet(mode))
+                        draw.assert_not_called()
+                    else:
+                        self.read(40, packet(mode))
+                        draw.assert_called_once_with(mode, 0, 1)
+
+        primitive = 0
+        draw.reset_mock()
+        for data in (packet(7), packet(14), packet(1, count=2), packet(1, recorded=0x501),
+                     packet(1, returned=0), packet(1)[:-16]):
+            with self.assertRaises(ValueError):
+                self.read(40, data)
+        c.check.side_effect = ValueError("geometry query failed")
+        with self.assertRaisesRegex(ValueError, "query failed"):
+            self.read(40, packet(1))
+        draw.assert_not_called()
+        c.check.side_effect = None
+        for actual in (0, 0x501):
+            error.return_value = actual
+            with self.assertRaisesRegex(ValueError, "draw error mismatch"):
+                self.read(40, packet(1))
+
     def test_invalid_ranges_are_never_submitted(self):
         for bounds in [(2, 1), (0, 2), (2, 4)]:
             with self.assertRaisesRegex(ValueError, "range"):

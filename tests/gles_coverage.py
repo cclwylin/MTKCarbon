@@ -557,6 +557,8 @@ def cross_environment(name):
     if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
             and name.endswith(".texture.generatemipmap")):
         env["MTK_GLES_MIPMAP_PROBE"] = "1"
+    if name.startswith("dEQP-GLES31.functional.geometry_shading.negative.type_"):
+        env["MTK_GLES_GEOMETRY_PROBE"] = "1"
     return env
 
 

@@ -1398,15 +1398,11 @@ struct IndexRange {
 // A draw can reference more than 65536 elements even with 16-bit indices.
 // Bound the element count separately from the byte span of each client array.
 constexpr GLsizei maxDrawCount = 1000000;
-bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *indices = nullptr,
-                   unsigned indexSize = 1, bool buffered = false,
-                   const IndexRange *range = nullptr, int instances = -1, GLint baseVertex = 0) {
+bool clientArrays(std::vector<GLuint> &clients) {
     auto get = gl<decltype(&glGetVertexAttribiv)>("glGetVertexAttribiv");
-    auto pointer = gl<decltype(&glGetVertexAttribPointerv)>("glGetVertexAttribPointerv");
     int limit = state(GL_MAX_VERTEX_ATTRIBS);
     if (limit < 1 || limit > 64)
         return false;
-    std::vector<GLuint> clients;
     for (GLint i = 0; i < limit; ++i) {
         GLint enabled = 0, buffer = 0;
         get(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled);
@@ -1416,6 +1412,14 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
         if (!buffer)
             clients.push_back(i);
     }
+    return true;
+}
+bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *indices = nullptr,
+                   unsigned indexSize = 1, bool buffered = false,
+                   const IndexRange *range = nullptr, int instances = -1, GLint baseVertex = 0) {
+    std::vector<GLuint> clients;
+    if (!clientArrays(clients))
+        return false;
     packet.append(uint64_t(clients.size()));
     if (clients.empty())
         return true;
@@ -1449,6 +1453,8 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
     }
     const uint32_t restartIndex = UINT32_MAX >> (8 * (4 - indexSize));
     constexpr size_t maxSpan = 16u << 20;
+    auto get = gl<decltype(&glGetVertexAttribiv)>("glGetVertexAttribiv");
+    auto pointer = gl<decltype(&glGetVertexAttribPointerv)>("glGetVertexAttribPointerv");
     for (GLuint i : clients) {
         GLint components = 0, kind = 0, stride = 0;
         get(i, GL_VERTEX_ATTRIB_ARRAY_SIZE, &components);
@@ -1504,14 +1510,18 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
     return true;
 }
 bool supportedDrawMode(GLenum mode) {
-    return mode <= GL_TRIANGLE_FAN || mode == GL_PATCHES;
+    return mode <= GL_TRIANGLE_FAN || mode == GL_PATCHES ||
+           (mode >= GL_LINES_ADJACENCY && mode <= GL_TRIANGLE_STRIP_ADJACENCY);
 }
+// Negative probes defer their error field until the application's own glGetError.
+bool awaitingProbeError = false;
 void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
     dirty = true;
     if (!commands())
         return;
+    const bool probe = std::getenv("MTK_GLES_GEOMETRY_PROBE");
     // Preserve zero-work calls so that draw indices stay stable for trimming.
-    if (!count || !instances) {
+    if (!probe && (!count || !instances)) {
         Packet packet(instances < 0 ? 40 : 0xa4, mode, first, count);
         if (instances >= 0) packet.append(instances);
         packet.fields(uint64_t(0), noErrors);
@@ -1520,6 +1530,17 @@ void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
     if (!graphics || !supportedDrawMode(mode) || first < 0 || first > maxDrawCount || count < 1 ||
         count > maxDrawCount - first) {
         event(0x105u);
+        return;
+    }
+    if (probe) {
+        // A rejected draw must never dereference client arrays.
+        std::vector<GLuint> clients;
+        if (instances != -1 || mode == GL_PATCHES || !clientArrays(clients) || !clients.empty()) {
+            event(0x105u);
+            return;
+        }
+        event(0x10eu, mode, first, count, uint64_t(0));
+        awaitingProbeError = true;
         return;
     }
     Packet packet(instances < 0 ? 40 : 0xa4, mode, first, count);
@@ -1663,7 +1684,7 @@ RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertexOES)
 RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertexEXT)
 #undef RANGE_BASE_VERTEX
 GL_EVENT(glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei n, GLsizei count),
-         (mode, first, n, count), drawArrays(mode, first, n, count))
+         (mode, first, n, count), if (count < 0) event(0x105u); else drawArrays(mode, first, n, count))
 GL_EVENT(glDrawElementsInstanced,
          (GLenum mode, GLsizei n, GLenum type, const void *p, GLsizei count),
          (mode, n, type, p, count), if (count < 0) event(0x105u);
@@ -2304,9 +2325,6 @@ INDEXED_EVENT(glColorMaski, (GLuint i, GLboolean r, GLboolean g, GLboolean b, GL
 
 GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
          recordGL(0x18b, origin, depth))
-// Negative copy, blit and mipmap probes query glGetError immediately after each
-// call. Defer only these packets so the application sees its original error.
-static bool awaitingProbeError = false;
 // Forward the requested entry point, then serialize the equivalent ES 3.2
 // core command. Carbon 0.17 records EXT but cannot replay its own EXT opcode.
 #define COPY_IMAGE_EVENT(name)                                                                     \
@@ -2751,7 +2769,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBlitFramebuffer);
     if (!std::strcmp(name, "glGetError") &&
         (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE") ||
-         std::getenv("MTK_GLES_MIPMAP_PROBE")))
+         std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
