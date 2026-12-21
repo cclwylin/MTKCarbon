@@ -2313,6 +2313,18 @@ extern "C" void GL_APIENTRY glTexImage2D(GLenum target, GLint level, GLint inter
         return;
     if (recordUnpack2D(0x69, error, unpack, data, target, level, internal, w, h, border, fmt, type))
         return;
+    // A zero-sized level affects texture completeness. Its client pointer
+    // can be non-null, but the transfer consumes no bytes, even with padding.
+    const bool cube = target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+                      target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+    if ((target == GL_TEXTURE_2D || cube) && (!w || !h) && w <= 8192 && h <= 8192 &&
+        texelBytes(fmt, type)) {
+        if (data)
+            recordGL(0x69, target, level, internal, w, h, border, fmt, type, token, uint64_t(0));
+        else
+            recordGL(0x69, target, level, internal, w, h, border, fmt, type, uint64_t(0));
+        return;
+    }
     if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || border ||
         (data && (!pixelBytes(w, h, fmt, type) || state(GL_UNPACK_ROW_LENGTH) ||
                   state(GL_UNPACK_SKIP_ROWS) || state(GL_UNPACK_SKIP_PIXELS)))) {
