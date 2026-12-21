@@ -27,10 +27,12 @@ from gles_all import COMPUTE, eligible, subsets, write_json
 from regression_pause import gles_issue, paused, request_pause
 from gles_coverage import (
     BUFFER_READ_PREFIX,
+    BUFFER_READ_WRITE_PREFIX,
     BUFFER_WRITE_READ_PREFIX,
     DISPLAY,
     ROOT,
     VERSIONS,
+    buffer_map_reads,
     buffer_map_sequence,
     buffer_read_map,
     classify,
@@ -118,13 +120,20 @@ def verified_map_retry(before, after):
     name = before["name"]
     read = buffer_read_map(name)
     ref = before.get("reference_sha256")
+    # A rejected read/write map stopped the old player before either
+    # readback could be published. Keep the original native bytes mandatory.
+    rejected = (name.startswith(BUFFER_READ_WRITE_PREFIX) and "mtk_play_sha256" not in before
+                and before.get("observed") == before.get("pvr_record") == "Pass"
+                and before.get("pvr_to_mtk_result") == "RejectedReplayCall"
+                and re.fullmatch(r"MTKCarbon: GLES offset 0x[0-9a-f]+, opcode 0x20000cf: unsupported storage map",
+                                 before.get("mtk_play_reason", "")))
     if (not read or not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
-            or before.get("mtk_play_sha256") != ref or before.get("images") != 0
+            or (not rejected and before.get("mtk_play_sha256") != ref) or before.get("images") != 0
             or "native_maps" in before or "reads" in before):
         return False
     # The checkpoint and the new evaluation have both been JSON-serialized.
     maps = [list(entry) for entry in buffer_map_sequence(name)]
-    reads = [[read[0], int(read[2])]]
+    reads = [list(entry) for entry in buffer_map_reads(name)]
     return (
         after.get("cross") == "Both" and after.get("reference") == "Comparable"
         and all(after.get(k) == "Pass" for k in ("observed", "typed_observer", "pvr_record", "mtk_record"))
@@ -164,7 +173,8 @@ def retry_batch(path, history, run, stopping):
                       "typed_rectangles", "read_format")
         )
         if (before.get("reference") == "UnverifiedReadback"
-                and name.startswith((BUFFER_READ_PREFIX + "map_write.", BUFFER_WRITE_READ_PREFIX))):
+                and name.startswith((BUFFER_READ_PREFIX + "map_write.", BUFFER_WRITE_READ_PREFIX,
+                                     BUFFER_READ_WRITE_PREFIX))):
             same_ref &= verified_map_retry(before, after)
         elif before.get("reference_sha256"):
             same_ref &= before.get("reads") == after.get("reads")

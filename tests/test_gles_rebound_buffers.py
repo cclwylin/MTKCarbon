@@ -153,13 +153,69 @@ class ReboundBuffers(unittest.TestCase):
         self.assertEqual(self.ctx.buffer_data[7], bytes(1019))
         self.assertIn(7, self.ctx.index_bounds)
 
-    def initial_store(self, data, usage=0x88E4):
+    def initial_store(self, data, usage=0x88E4, mode="map_write_partial"):
         packet = struct.pack("<IqQ", 0x88EB, 1019, int(data is not None))
         if data is not None:
             packet += struct.pack("<Q", len(data)) + data + bytes(-len(data) % 4)
         packet += struct.pack("<IQ", usage, 0)
-        with patch.dict(os.environ, MTK_GLES_BUFFER_READ="1", MTK_GLES_BUFFER_UPLOAD="map_write_partial"):
+        with patch.dict(os.environ, MTK_GLES_BUFFER_READ="1", MTK_GLES_BUFFER_UPLOAD=mode):
             self.replay(12, packet)
+
+    def test_read_write_map_verifies_input_and_full_store_before_and_after(self):
+        mode = "map_read_write_partial"
+        data, live = self.mapped_store()
+        self.initial_store(data, mode=mode)
+        live.raw = data
+        upload = b"z" * 501
+        expected = data[:17] + upload + data[518:]
+
+        def modify(captured=data[17:518], **kwargs):
+            self.mapping(3, upload, offset=17, length=501, captured=captured, mode=mode, **kwargs)
+
+        with self.assertRaises(ValueError):
+            modify()
+        self.mapping(1, captured=data, mode=mode)
+        for capture in (b"", upload, data[17:517]):
+            with self.assertRaises(ValueError):
+                modify(capture)
+        with self.assertRaises(ValueError):
+            self.mapping(1, mode=mode)
+        live[17] = 0
+        with self.assertRaisesRegex(ValueError, "input differs"):
+            modify()
+        self.assertEqual(live[17], b"\x00")
+        self.assertEqual(self.driver.glUnmapBuffer.call_count, 2)
+        self.assertIsNone(self.player.buffer_upload)
+        live.raw = data
+        modify(check=0)
+        self.assertEqual(live.raw, expected)
+        self.assertNotIn(7, self.ctx.index_bounds)
+        with self.assertRaises(ValueError):
+            modify()
+        for i in (0, 17, 517, 518, 1018):
+            live[i] = expected[i] ^ 1
+            with self.assertRaises(ValueError):
+                self.mapping(1, captured=live.raw, mode=mode)
+            live[i] = expected[i]
+        self.mapping(1, captured=expected, mode=mode)
+        self.assertEqual(self.player.ssbo, [data, expected])
+        with self.assertRaises(ValueError):
+            self.mapping(1, mode=mode)
+
+    def test_render_read_write_upload_checks_initial_range_and_unmap(self):
+        self.ctx.bindings[0x8F36] = 7
+        data, live = self.mapped_store()
+        live.raw = self.ctx.buffer_data[7] = data
+        for opts in (dict(captured=data, unmap=0), dict(captured=data, check=0x502),
+                     dict(captured=data[1:]), dict(captured=data[::-1])):
+            with self.assertRaises(ValueError):
+                self.mapping(3, data[::-1], mode="", target=0x8F36, **opts)
+        self.driver.glMapBufferRange.assert_not_called()
+        self.mapping(3, data[::-1], captured=data, mode="", target=0x8F36)
+        self.assertEqual(live.raw, data[::-1])
+        self.assertEqual(self.ctx.buffer_data[7], live.raw)
+        self.assertNotIn(7, self.ctx.index_bounds)
+        self.assertEqual(self.player.ssbo, [])
 
     def test_partial_write_verifies_both_untouched_ranges_and_updated_bytes(self):
         data, live = self.mapped_store()

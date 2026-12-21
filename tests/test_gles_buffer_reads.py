@@ -6,14 +6,40 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from gles_coverage import buffer_map_sequence, buffer_read_map, cross, cross_environment, typed_layout
+from gles_coverage import buffer_map_reads, buffer_map_sequence, buffer_read_map, cross, cross_environment, typed_layout
 
 
 PREFIX = "dEQP-GLES3.functional.buffer.map.read.sub_data."
+READ_WRITE = "dEQP-GLES3.functional.buffer.map.read_write.map_read."
 LOG = "mapped 88eb 17 501 1\nreadback 88eb 501\n"
 
 
 class BufferReadTests(unittest.TestCase):
+    def test_read_write_checks_full_store_before_and_after_update(self):
+        for target, tag in (
+            ("array", "8892"), ("element_array", "8893"), ("pixel_pack", "88eb"),
+            ("pixel_unpack", "88ec"), ("copy_read", "8f36"), ("copy_write", "8f37"),
+            ("uniform", "8a11"), ("transform_feedback", "8c8e"),
+        ):
+            read = (tag, "0", "1019", "1")
+            for extent, start, size in (("full", "0", "1019"), ("partial", "17", "501")):
+                name = READ_WRITE + target + "_" + extent
+                with self.subTest(name=name):
+                    env = cross_environment(name)
+                    self.assertEqual(env["MTK_GLES_BUFFER_READ"], "1")
+                    self.assertEqual(env["MTK_GLES_BUFFER_USAGE"], str(0x88E4))
+                    self.assertEqual(env["MTK_GLES_BUFFER_UPLOAD"],
+                                     "map_read_write" if extent == "full" else "map_read_write_partial")
+                    self.assertEqual(buffer_read_map(name), read)
+                    self.assertEqual(buffer_map_sequence(name), [read, (tag, start, size, "3"), read])
+                    self.assertEqual(buffer_map_reads(name), [(tag, 1019), (tag, 1019)])
+        for name in (READ_WRITE + "array_full.more", READ_WRITE + "unknown_full",
+                     READ_WRITE.replace("map_read", "render_as_vertex_array") + "array_partial",
+                     READ_WRITE.replace("map_read", "render_as_index_array") + "array_full",
+                     READ_WRITE.replace("map_read", "usage_hints") + "array_static_draw"):
+            self.assertEqual(buffer_map_reads(name), [])
+            self.assertNotIn("MTK_GLES_BUFFER_READ", cross_environment(name))
+
     def test_map_write_extent_only_changes_upload_not_final_read(self):
         prefix = "dEQP-GLES3.functional.buffer.map.write.map_read."
         for target, tag in (
@@ -67,7 +93,7 @@ class BufferReadTests(unittest.TestCase):
             self.assertIsNone(buffer_read_map(name))
             self.assertNotIn("MTK_GLES_BUFFER_READ", cross_environment(name))
 
-    def probe(self, *, native=LOG, vendor=LOG, corrupt=None, method="sub_data"):
+    def probe(self, *, native=LOG, vendor=LOG, corrupt=None, method="sub_data", corrupt_index=-1):
         def invoke(path, command, env, timeout, log, **kwargs):
             self.assertEqual(env["MTK_GLES_BUFFER_READ"], "1")
             stage = log.removesuffix(".log")
@@ -83,7 +109,9 @@ class BufferReadTests(unittest.TestCase):
             if stage != "pvr_record":
                 stem = {"observed": "reference", "typed_observer": "typed",
                         "mtk_record": "mtk_live"}.get(stage, stage)
-                payload = b"x" * 500 + (b"y" if stem == corrupt else b"x")
+                payload = bytearray(b"a" * 1019 + b"b" * 1019 if method == "read_write" else b"x" * 501)
+                if stem == corrupt:
+                    payload[corrupt_index] ^= 1
                 (path / (stem + ".raw")).write_bytes(payload)
             return "0"
 
@@ -93,7 +121,25 @@ class BufferReadTests(unittest.TestCase):
                 patch("gles_coverage.observed", lambda path, env, name: env.copy()), \
                 patch("gles_coverage.vendor_ssbo", lambda path, env: env.copy()):
             args = SimpleNamespace(work=tmp, suite=Path(tmp), pvr=Path(tmp), egl="", gles="", timeout=1)
-            return cross(args, PREFIX.replace("sub_data", method) + "pixel_pack_partial")
+            prefix = READ_WRITE if method == "read_write" else PREFIX.replace("sub_data", method)
+            return cross(args, prefix + "pixel_pack_partial")
+
+    def test_read_write_requires_both_reads_and_exact_middle_mapping(self):
+        read = "mapped 88eb 0 1019 1\nreadback 88eb 1019\n"
+        update = "mapped 88eb 17 501 3\n"
+        valid = read + update + read
+        row = self.probe(native=valid, vendor=valid, method="read_write")
+        self.assertEqual(row["cross"], "Both")
+        self.assertEqual(row["reads"], [("88eb", 1019), ("88eb", 1019)])
+        for wrong in (read + update, update + read, read + read + update, read + read,
+                      valid.replace("501 3", "501 2"), valid.replace("17 501", "0 1019"),
+                      valid.replace("17 501", "18 501"), valid + "readback 88eb 501\n"):
+            self.assertEqual(self.probe(native=wrong, vendor=valid, method="read_write")["cross"], "NotVerified")
+            self.assertNotEqual(self.probe(native=valid, vendor=wrong, method="read_write")["cross"], "Both")
+        for stage in ("reference", "typed", "mtk_live", "mtk_play", "pvr_play"):
+            for index in (0, 1019, 2037):
+                self.assertNotEqual(self.probe(native=valid, vendor=valid, method="read_write",
+                                               corrupt=stage, corrupt_index=index)["cross"], "Both")
 
     def test_mapped_upload_precedes_read_and_does_not_create_an_extra_output(self):
         write = "mapped 88eb 0 1019 2\n"

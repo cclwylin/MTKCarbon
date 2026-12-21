@@ -529,7 +529,8 @@ bool bufferTarget(GLenum target) {
 // vertex or index array. Keep copy reads restricted to the explicit probes.
 bool copyWriteMap(GLenum target, GLbitfield access) {
     return (target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER) &&
-           (access & (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT)) == GL_MAP_WRITE_BIT;
+           ((access & (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT)) == GL_MAP_WRITE_BIT ||
+            access == (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT));
 }
 // ES 3.0 allows different binding points for the same buffer. Only the
 // copy targets happen to have the same enum as their binding query.
@@ -1142,9 +1143,11 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
         const char *mode = std::getenv("MTK_GLES_BUFFER_UPLOAD");
         // Partial writes update an initialized buffer. Only the mapped bytes
         // are inputs at unmap, while the subsequent read covers the whole buffer.
-        const bool upload = mode && access == GL_MAP_WRITE_BIT &&
-            ((!std::strcmp(mode, "map_write") && offset == 0 && length == 1019) ||
-             (!std::strcmp(mode, "map_write_partial") && offset == 17 && length == 501));
+        const bool rw = access == (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT);
+        const bool upload = mode && (access == GL_MAP_WRITE_BIT || rw) &&
+            ((!std::strcmp(mode, rw ? "map_read_write" : "map_write") && offset == 0 && length == 1019) ||
+             (!std::strcmp(mode, rw ? "map_read_write_partial" : "map_write_partial") &&
+              offset == 17 && length == 501));
         GLint actual = -1;
         const auto query = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
         query(target, GL_BUFFER_ACCESS_FLAGS, &actual);
@@ -1164,10 +1167,10 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
                                    (flushable ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
                                    GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
-    // A texture-buffer read/modify/write is an upload. Only the committed
-    // bytes at unmap belong in the capture, not a second readback.
-    bool writing = ((access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess)) ||
-                   (target == GL_TEXTURE_BUFFER && access == (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT));
+    // Capture the initial range before the application modifies a read/write
+    // mapping. Its replacement bytes are supplied separately at unmap.
+    const bool readWrite = bufferBinding(target) && access == (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT);
+    const bool writing = ((access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess)) || readWrite;
     if (!ptr || offset < 0 || length <= 0 || size_t(length) > maxBuffer ||
         (access != GL_MAP_READ_BIT && !writing) || mapped.address) {
         event(0xffffffffu);
@@ -1181,15 +1184,16 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
         }
     }
     GLuint flushBuffer = 0;
-    if ((access & GL_MAP_FLUSH_EXPLICIT_BIT) && commands()) {
+    if (((access & GL_MAP_FLUSH_EXPLICIT_BIT) || readWrite) && commands()) {
         flushBuffer = state(bufferBinding(target));
         if (!flushBuffer)
             event(0xffffffffu);
     }
     mapped = {target, ptr, size_t(length), access, flushBuffer};
-    if (commands())
-        Packet(0xcf, target, uint64_t(offset), uint64_t(length), access, noErrors, token,
-               uint64_t(0));
+    if (commands()) {
+        Packet packet(0xcf, target, uint64_t(offset), uint64_t(length), access, noErrors, token);
+        packet.blob(ptr, readWrite && target != GL_TEXTURE_BUFFER ? size_t(length) : 0);
+    }
     // The negative subdata probe maps uninitialized storage only to provoke
     // GL_INVALID_OPERATION. Keep the bytes for an independent control check.
     if (const char *path = std::getenv("MTK_GLES_DEBUG_MAP"); path && *path &&

@@ -647,13 +647,15 @@ def raster_probe_packet(log, offset):
 def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
            shader_probe=False, uniform_probe=False, fragment_probe=False, vertex_probe=False,
            state_probe=None, texture_query=False, buffer_upload="sub_data", buffer_usage=0x88E5):
-    partial_write = buffer_upload == "map_write_partial"
+    read_modify = buffer_read and buffer_upload in ("map_read_write", "map_read_write_partial")
+    partial_write = buffer_upload in ("map_write_partial", "map_read_write_partial")
+    expected_reads = 2 if read_modify else 1
     if buffer_read:
         # GL_STREAM, STATIC and DYNAMIC, each with DRAW, READ or COPY.
         if (buffer_usage not in (0x88E0, 0x88E1, 0x88E2, 0x88E4, 0x88E5, 0x88E6, 0x88E8, 0x88E9, 0x88EA)
-                or buffer_upload not in ("sub_data", "map_write", "map_write_partial")
+                or (not read_modify and buffer_upload not in ("sub_data", "map_write", "map_write_partial"))
                 or (buffer_upload == "map_write" and buffer_usage not in (0x88E4, 0x88E5))
-                or (partial_write and buffer_usage != 0x88E4)):
+                or ((partial_write or read_modify) and buffer_usage != 0x88E4)):
             raise ValueError("invalid buffer read mode")
     probe_formats = []
     sizes = {
@@ -690,7 +692,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
     allocation = upload = buffer_id = None
     capacity = 0
     write_size = 0
-    unmapped = False
+    initial_store = None
+    completed_reads = 0
     cleared = attachment_cleared = typed = dispatched = drawn = unsupported = False
     size = 0
     while offset < len(log):
@@ -890,7 +893,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                 if length != 20 or any(log[end-8:end]):
                     raise ValueError("invalid buffer read binding")
                 target, name = struct.unpack_from("<II", log, offset + 12)
-                if target == allocation and name != buffer_id and (write_size or (map_reads and not unmapped)):
+                if target == allocation and name != buffer_id and (write_size or len(map_reads) != completed_reads):
                     raise ValueError("changed mapped buffer binding")
                 bindings[target] = name
             if buffer_read and op == 12:
@@ -903,13 +906,14 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                         or not buffer_id or not 0 < capacity <= 64 << 20
                         or usage != buffer_usage or errors):
                     raise ValueError("unexpected buffer read allocation")
-                if partial_write:
+                if partial_write or read_modify:
                     # Untouched bytes must come from the application's initial
                     # store. Never fill them from the eventual readback.
                     if (ptr != PTR or capacity != 1019 or length != 44 + ((capacity + 3) & ~3)
                             or struct.unpack_from("<Q", log, offset + 32)[0] != capacity
                             or any(log[offset + 40 + capacity:end - 12])):
                         raise ValueError("invalid initialized buffer allocation")
+                    initial_store = log[offset + 40:offset + 40 + capacity]
                 elif ptr or length != 36:
                     raise ValueError("expected empty buffer allocation")
             if buffer_read and op == 13:
@@ -923,20 +927,34 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                         or any(log[end-8:end])):
                     raise ValueError("incomplete buffer read upload")
             if (state_maps or buffer_read) and op == 0xCF:
-                if length != 52:
+                if length < 52:
                     raise ValueError("invalid state map packet")
                 target, start, count, access, errors, token, payload_size = struct.unpack_from(
                     "<IQQIQQQ", log, offset + 12
                 )
-                if errors or not token or payload_size:
+                if errors or not token or length != 52 + ((payload_size + 3) & ~3):
+                    raise ValueError("invalid state map result")
+                if read_modify and access == 3:
+                    # This is the pre-write input. Only the subsequent unmap
+                    # contains the updated bytes, including partial updates.
+                    if (initial_store is None or payload_size != count or
+                            log[offset + 60:offset + 60 + count] != initial_store[start:start + count]
+                            or any(log[offset + 60 + count:end])):
+                        raise ValueError("invalid read-write map contents")
+                elif payload_size:
                     raise ValueError("invalid state map result")
                 if buffer_read:
                     if (target != allocation or bindings.get(target) != buffer_id
-                            or map_reads or write_size or not 0 < count <= 16 << 20 or start + count > capacity):
+                            or len(map_reads) != completed_reads or completed_reads == expected_reads
+                            or write_size or not 0 < count <= 16 << 20 or start + count > capacity):
                         raise ValueError("unexpected buffer read map")
-                    if access == 2 and (buffer_upload == "map_write" or partial_write):
+                    if read_modify and (completed_reads == 0 or upload is not None):
+                        # Verify the entire store before and after the update.
+                        if access != 1 or start or count != capacity:
+                            raise ValueError("expected a full buffer read")
+                    elif read_modify or (access == 2 and (buffer_upload == "map_write" or partial_write)):
                         expected = (17, 501) if partial_write else (0, capacity)
-                        if upload is not None or (start, count) != expected:
+                        if upload is not None or access != (3 if read_modify else 2) or (start, count) != expected:
                             raise ValueError("unexpected buffer write map")
                         write_size = count
                     elif access != 1 or target != upload:
@@ -950,7 +968,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                 # has an empty blob even when its range covers the full store.
                 amount = write_size
                 padded = (amount + 3) & ~3
-                if (length != 28 + padded or unmapped or allocation is None
+                if (length != 28 + padded or allocation is None
                         or bindings.get(allocation) != buffer_id
                         or struct.unpack_from("<IQ", log, offset + 12) != (allocation, amount)
                         or any(log[offset + 24 + amount:end - 12])
@@ -959,8 +977,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                 if write_size:
                     write_size = 0
                     upload = allocation
-                elif seen == 1 and map_reads:
-                    unmapped = True
+                elif seen == len(map_reads) == completed_reads + 1:
+                    completed_reads += 1
                 else:
                     raise ValueError("unexpected buffer read unmap")
             if state_maps and op in (0x3B, 0xB4):
@@ -1028,7 +1046,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                 raise ValueError("zero length typed readback")
             if state_maps and (chunk != 16 or seen != len(map_reads)):
                 raise ValueError("unmatched state map readback")
-            if buffer_read and (seen != 1 or not map_reads or chunk != map_reads[0][2]):
+            if buffer_read and (seen != len(map_reads) or chunk != map_reads[-1][2]):
                 raise ValueError("unmatched buffer readback")
             size += chunk
             if size > 256 << 20:
@@ -1076,7 +1094,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
     if dispatched and drawn and (typed or not seen):
         raise ValueError("mixed graphics and compute workloads are unsupported")
     if buffer_read:
-        if not typed or not unmapped or seen != 1 or drawn or dispatched or attachment_cleared or swaps:
+        if (not typed or completed_reads != expected_reads or seen != expected_reads
+                or drawn or dispatched or attachment_cleared or swaps):
             raise ValueError("incomplete buffer readback")
     elif typed and state_maps:
         targets = [0x8892, 0x8F36, 0x8C8E, 0x8A11]

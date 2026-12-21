@@ -516,6 +516,7 @@ def check_feedback(path, row):
 
 BUFFER_READ_PREFIX = "dEQP-GLES3.functional.buffer.map.read."
 BUFFER_WRITE_READ_PREFIX = "dEQP-GLES3.functional.buffer.map.write.map_read."
+BUFFER_READ_WRITE_PREFIX = "dEQP-GLES3.functional.buffer.map.read_write.map_read."
 BUFFER_USAGES = {
     f"{frequency}_{direction}": base + i
     for frequency, base in (("stream", 0x88E0), ("static", 0x88E4), ("dynamic", 0x88E8))
@@ -527,6 +528,8 @@ def buffer_read_map(name):
     """Expected final read-only mapping, independent of the upload method."""
     if name.startswith(BUFFER_WRITE_READ_PREFIX):
         mode, suffix = "map_read", name[len(BUFFER_WRITE_READ_PREFIX):]
+    elif name.startswith(BUFFER_READ_WRITE_PREFIX):
+        mode, suffix = "map_read", name[len(BUFFER_READ_WRITE_PREFIX):]
     elif name.startswith(BUFFER_READ_PREFIX):
         mode, _, suffix = name[len(BUFFER_READ_PREFIX):].partition(".")
         if mode not in ("map_write", "sub_data", "usage_hints"):
@@ -545,7 +548,7 @@ def buffer_read_map(name):
         "pixel_pack": "88eb", "pixel_unpack": "88ec", "transform_feedback": "8c8e", "uniform": "8a11",
     }.get(target)
     if tag and extent in ("full", "partial"):
-        # In write.map_read the suffix describes the upload. The final
+        # In both map_read groups the suffix describes the upload. The final
         # read covers the untouched prefix and suffix as well.
         offset, size = ("0", "1019") if extent == "full" or mode == "map_read" else ("17", "501")
         return tag, offset, size, "1"
@@ -556,12 +559,20 @@ def buffer_map_sequence(name):
     read = buffer_read_map(name)
     if not read:
         return []
-    if name.startswith(BUFFER_WRITE_READ_PREFIX):
+    if name.startswith((BUFFER_WRITE_READ_PREFIX, BUFFER_READ_WRITE_PREFIX)):
         start, count = ("17", "501") if name.endswith("_partial") else ("0", "1019")
+        if name.startswith(BUFFER_READ_WRITE_PREFIX):
+            return [read, (read[0], start, count, "3"), read]
         return [(read[0], start, count, "2"), read]
     if name.startswith(BUFFER_READ_PREFIX + "map_write."):
         return [(read[0], "0", "1019", "2"), read]
     return [read]
+
+
+def buffer_map_reads(name):
+    # In read_write.map_read dEQP checks the entire store before and after
+    # a read-modify-write. Only the two pure reads are output ranges.
+    return [(tag, int(length)) for tag, _, length, access in buffer_map_sequence(name) if access == "1"]
 
 
 def cross_environment(name):
@@ -637,9 +648,10 @@ def cross_environment(name):
             env.pop("MESA_EXTENSION_OVERRIDE", None)
     if buffer_read_map(name):
         env["MTK_GLES_BUFFER_READ"] = "1"
-        if name.startswith(BUFFER_WRITE_READ_PREFIX):
+        if name.startswith((BUFFER_WRITE_READ_PREFIX, BUFFER_READ_WRITE_PREFIX)):
             env["MTK_GLES_BUFFER_USAGE"] = str(BUFFER_USAGES["static_draw"])
-            env["MTK_GLES_BUFFER_UPLOAD"] = "map_write_partial" if name.endswith("_partial") else "map_write"
+            mode = "map_read_write" if name.startswith(BUFFER_READ_WRITE_PREFIX) else "map_write"
+            env["MTK_GLES_BUFFER_UPLOAD"] = mode + ("_partial" if name.endswith("_partial") else "")
         elif name.startswith(BUFFER_READ_PREFIX + "map_write."):
             env["MTK_GLES_BUFFER_UPLOAD"] = "map_write"
         elif name.startswith(BUFFER_READ_PREFIX + "usage_hints."):
@@ -847,7 +859,7 @@ def cross(args, name):
                 access = re.findall(map_pattern, log)
                 row["native_maps"] = access
             if buffer_read:
-                if access != buffer_map_sequence(name) or shapes != [(buffer_read[0], int(buffer_read[2]))]:
+                if access != buffer_map_sequence(name) or shapes != buffer_map_reads(name):
                     shapes = []
             if state_maps:
                 # glBufferData(NULL) has undefined initial contents. Require

@@ -32,7 +32,69 @@ def events(target=0x8892, start=17, count=501, capacity=1019, *, usage=0x88E5, m
     ]
 
 
+def read_write_events(target=0x8892, partial=True):
+    start, length = (17, 501) if partial else (0, 1019)
+    padded = (length + 3) & ~3
+    initial = (bytes(range(256)) * 4)[:1019]
+    base = events(target, 0, len(initial))
+    return [
+        base[0],
+        packet(12, "IQQQ1020sIQ", target, 1019, PTR, 1019, initial, 0x88E4, 0),
+        *base[3:],
+        packet(0xCF, f"IQQIQQQ{padded}s", target, start, length, 3, 0, PTR, length,
+               initial[start:start + length]),
+        packet(0x311, f"IQ{padded}sQI", target, length, b"z" * length, 0, 1),
+        *base[4:],
+    ]
+
+
 class BufferMapRecordTests(unittest.TestCase):
+    def test_read_write_preserves_preimage_and_update_between_two_full_reads(self):
+        for target in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11):
+            for partial in (True, False):
+                mode = "map_read_write_partial" if partial else "map_read_write"
+                parts = read_write_events(target, partial)
+                calls, size, compute = encode(b"".join(parts), 2, buffer_read=True,
+                                              buffer_upload=mode, buffer_usage=0x88E4)
+                self.assertEqual((size, compute), (2038, False))
+                self.assertIn(b"".join(parts[i][8:] for i in (0, 1, 3, 5, 6, 7, 8, 10)), calls)
+
+    def test_read_write_needs_exact_order_ranges_contents_and_completed_maps(self):
+        parts = read_write_events()
+
+        def reject(seq, mode="map_read_write_partial", usage=0x88E4):
+            with self.assertRaises(ValueError):
+                encode(b"".join(seq), 2, buffer_read=True, buffer_upload=mode, buffer_usage=usage)
+
+        reject(parts, mode="map_read_write")
+        reject(parts, mode="map_write_partial")
+        reject(parts, usage=0x88E5)
+        reject(parts[:3] + parts[6:8] + parts[3:6] + parts[8:])
+        reject(parts[:6] + parts[8:] + parts[6:8])
+        for i, part in enumerate(parts):
+            with self.subTest(i=i):
+                reject(parts[:i] + parts[i + 1:])
+                if i:
+                    reject(parts[:i] + [part] + parts[i:])
+        for i, bad in (
+            (1, events(usage=0x88E4)[1]),
+            (3, events()[4]),
+            (4, struct.pack("<II", 0x103, 501)),
+            (5, parts[7]),
+            (6, packet(0xCF, "IQQIQQQ", 0x8892, 17, 501, 3, 0, PTR, 0)),
+            (6, parts[6][:60] + b"X" + parts[6][61:]),
+            (6, parts[6][:-1] + b"X"),
+            (6, packet(3, "IIQ", 0x8892, 8, 0) + parts[6]),
+            (6, read_write_events(0x8F36)[6]),
+            (7, parts[5]),
+            (7, parts[7][:-4] + bytes(4)),
+            (8, events()[4]),
+            (9, struct.pack("<II", 0x103, 501)),
+            (10, parts[7]),
+        ):
+            with self.subTest(i=i):
+                reject(parts[:i] + [bad] + parts[i + 1:])
+
     def test_static_draw_read_covers_the_entire_upload(self):
         parts = events(start=0, count=1019, usage=0x88E4, mapped=True)
         def record(parts):

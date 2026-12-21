@@ -19,6 +19,11 @@ from gles_state_blocks import PROBES as ACTIVE_PROBES, rejected_active_query
 from gles_state import STATE_CALLS, replay_state_error
 
 
+READ_WRITE_MODES = ("map_read_write", "map_read_write_partial")
+MAPPED_UPLOAD_MODES = ("map_write", "map_write_partial", *READ_WRITE_MODES)
+HOST_MAP_TARGETS = (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
+
+
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -3545,7 +3550,7 @@ class Player:
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
 
-    def replay_map_pair(self, target, offset, length, access, *, check_unmap):
+    def replay_map_pair(self, target, offset, length, access, *, check_unmap, initial=None):
         """Apply a contiguous map/unmap pair and return the bytes transferred."""
         s, c = self.s, self.ctx
         writing = bool(access & 2)
@@ -3561,6 +3566,8 @@ class Player:
         ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, access)
         require(ptr, "buffer map failed")
         try:
+            if access == 3:
+                require(C.string_at(ptr, length) == initial, "mapped buffer input differs")
             if writing:
                 C.memmove(ptr, upload, length)
                 return upload
@@ -3568,22 +3575,46 @@ class Player:
         finally:
             require(c.fn("glUnmapBuffer", "u", B)(target), "buffer unmap failed")
 
+    def read_write_buffer(self, target, offset, length, token, captured):
+        """Validate a read/modify/write against both the recorded store and the live mapping."""
+        c = self.ctx
+        key = c.bindings.get(target)
+        data = c.buffer_data.get(key)
+        require(target in HOST_MAP_TARGETS and key and token and c.pack_read is None
+                and data is not None and offset + length <= len(data) == c.buffer_sizes.get(key)
+                and len(captured) == length and captured == data[offset:offset + length],
+                "invalid read/write buffer mapping")
+        upload = self.replay_map_pair(target, offset, length, 3, check_unmap=True, initial=captured)
+        self.patch_buffer(target, offset, upload)
+        return upload
+
     def read_uploaded_buffer(self, target, offset, length, access, token, captured):
         """Replay an optional mapped upload and verify the live read against the resulting store."""
         c = self.ctx
         key = c.bindings.get(target)
         data = c.buffer_data.get(key)
         mode = os.getenv("MTK_GLES_BUFFER_UPLOAD")
-        partial = mode == "map_write_partial"
-        map_write = mode in ("map_write", "map_write_partial")
-        writing = map_write and access == 2
-        require(target in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
-                and key and token and c.pack_read is None and not self.ssbo
+        read_write = mode in READ_WRITE_MODES
+        partial = mode in ("map_write_partial", "map_read_write_partial")
+        map_write = mode in MAPPED_UPLOAD_MODES
+        writing = map_write and access == (3 if read_write else 2)
+        require(target in HOST_MAP_TARGETS and key and token and c.pack_read is None
                 and data is not None and offset + length <= len(data) == c.buffer_sizes.get(key),
                 "invalid buffer read mapping")
+        if read_write:
+            # Require exactly one full read on each side of the modification.
+            if self.buffer_upload is None:
+                require(self.buffer_initial is not None and self.buffer_initial[:2] == (target, key)
+                        and self.buffer_initial[2] is data and len(self.ssbo) == int(writing),
+                        "missing initial read or unexpected read/write mapping")
+            else:
+                require(not writing and len(self.ssbo) == 1, "unexpected final buffer mapping")
+            require(writing or (offset, length) == (0, len(data)), "expected a full buffer read")
+        else:
+            require(not self.ssbo, "duplicate buffer read mapping")
         if writing:
             expected = (17, 501) if partial else (0, len(data))
-            require(self.buffer_upload is None and not captured and (offset, length) == expected,
+            require(self.buffer_upload is None and (read_write or not captured) and (offset, length) == expected,
                     "invalid buffer write mapping")
             if partial:
                 require(self.buffer_initial is not None and self.buffer_initial[:2] == (target, key)
@@ -3592,17 +3623,21 @@ class Player:
             require(access == 1 and len(captured) in (0, length), "invalid buffer read mapping")
             if partial:
                 require((offset, length) == (0, len(data)), "partial upload requires a full read")
-            if map_write:
+            if map_write and (not read_write or self.buffer_upload is not None):
                 require(self.buffer_upload is not None, "missing buffer write mapping")
                 upload_target, upload_key, store, payload = self.buffer_upload
                 require(target == upload_target and key == upload_key and data is store and data == payload,
                         "mapped buffer upload changed")
-        actual = self.replay_map_pair(target, offset, length, access, check_unmap=map_write)
+        if read_write and writing:
+            actual = self.read_write_buffer(target, offset, length, token, captured)
+        else:
+            actual = self.replay_map_pair(target, offset, length, access, check_unmap=map_write)
         if writing:
             # A partial write replaces only the mapped interval. Keep an immutable
             # expectation, including both untouched ends, independent of later GL calls.
             expected = data[:offset] + actual + data[offset + length:] if partial else actual
-            self.patch_buffer(target, offset, actual)
+            if not read_write:
+                self.patch_buffer(target, offset, actual)
             self.buffer_upload = (target, key, c.buffer_data[key], expected)
             return
         require(actual == data[offset:offset + length] and (not captured or captured == actual),
@@ -4011,7 +4046,7 @@ class Player:
             errors = s.get("Q")
             key = c.bindings.get(target)
             if (os.getenv("MTK_GLES_BUFFER_READ") == "1"
-                    and os.getenv("MTK_GLES_BUFFER_UPLOAD") == "map_write_partial"):
+                    and os.getenv("MTK_GLES_BUFFER_UPLOAD") in ("map_write_partial", *READ_WRITE_MODES)):
                 require(op == 12 and not errors and key and self.buffer_initial is None
                         and data is not None and len(data) == size == 1019 and usage == 0x88E4,
                         "invalid initial buffer contents")
@@ -4111,7 +4146,7 @@ class Player:
             target, offset, length, access, errors = s.get("IqqIQ")
             if errors:
                 require(os.getenv("MTK_GLES_BUFFER_READ") != "1"
-                        or os.getenv("MTK_GLES_BUFFER_UPLOAD") not in ("map_write", "map_write_partial"),
+                        or os.getenv("MTK_GLES_BUFFER_UPLOAD") not in MAPPED_UPLOAD_MODES,
                         "recorded buffer map failed")
                 require(errors == 1, "invalid map error count")
                 self.failed_map(target, offset, length, access)
@@ -4134,7 +4169,7 @@ class Player:
                 )
                 and 0 <= offset and offset + length <= 128 << 20
                 and 0 < length <= 16 << 20
-                and (access == 1 or access & 3 == 2 or (target == 0x8C2A and access == 3))
+                and (access == 1 or access & 3 == 2 or (access == 3 and (target == 0x8C2A or target in HOST_MAP_TARGETS)))
                 and not c.mapped,
                 "unsupported storage map",
             )
@@ -4146,6 +4181,9 @@ class Player:
                 return self.texture_buffer_upload(offset, length, access, _token, captured)
             if os.getenv("MTK_GLES_BUFFER_READ") == "1":
                 return self.read_uploaded_buffer(target, offset, length, access, _token, captured)
+            if access == 3:
+                self.read_write_buffer(target, offset, length, _token, captured)
+                return
             if self.mapped_queries(
                 target, offset, length, access, errors, _token, captured
             ):
@@ -5271,8 +5309,9 @@ class Player:
                 require(self.indirect_errors == 1 and not (self.swaps or self.readbacks or self.ssbo),
                         "expected a single rejected indirect draw without readback")
             if (os.getenv("MTK_GLES_BUFFER_READ") == "1"
-                    and os.getenv("MTK_GLES_BUFFER_UPLOAD") in ("map_write", "map_write_partial")):
-                require(self.buffer_upload is not None and len(self.ssbo) == 1, "missing buffer write or read")
+                    and os.getenv("MTK_GLES_BUFFER_UPLOAD") in MAPPED_UPLOAD_MODES):
+                reads = 2 if os.getenv("MTK_GLES_BUFFER_UPLOAD") in READ_WRITE_MODES else 1
+                require(self.buffer_upload is not None and len(self.ssbo) == reads, "missing buffer write or read")
             require(
                 self.ctx.pack_read is None,
                 "missing matching PBO control readback or unmap",

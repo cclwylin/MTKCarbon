@@ -95,6 +95,24 @@ class RepairTests(unittest.TestCase):
             self.assertEqual(self.recheck(dict(repaired, native_maps=wrong, pvr_play_maps=wrong)), self.rows)
             self.assertEqual(self.recheck(dict(repaired, pvr_play_sha256="b" * 64)), self.rows)
 
+    def test_rejected_read_write_map_retry_requires_original_hash_and_both_full_reads(self):
+        name = "dEQP-GLES3.functional.buffer.map.read_write.map_read.array_partial"
+        repaired = self.map_retry(name=name)
+        del self.bad["mtk_play_sha256"]
+        self.bad.update(pvr_record="Pass", pvr_to_mtk_result="RejectedReplayCall",
+                        mtk_play_reason="MTKCarbon: GLES offset 0xc0dc, opcode 0x20000cf: unsupported storage map")
+        self.original = gzip.compress(json.dumps(self.rows).encode())
+        reads = [["8892", 1019]] * 2
+        maps = [["8892", "0", "1019", "1"], ["8892", "17", "501", "3"], ["8892", "0", "1019", "1"]]
+        repaired.update(native_maps=maps, pvr_play_maps=maps, reads=reads, pvr_play_reads=reads)
+        self.assertEqual(self.recheck(repaired), [*self.rows[:2], repaired])
+        for change in (dict(mtk_play_sha256="b" * 64), dict(reads=reads[:1], pvr_play_reads=reads[:1]),
+                       dict(native_maps=maps[1:], pvr_play_maps=maps[1:]), dict(reference_sha256="c" * 64)):
+            self.assertEqual(self.recheck(dict(repaired, **change)), self.rows)
+        for old in (dict(mtk_play_sha256="d" * 64), dict(mtk_play_reason="unknown failure")):
+            self.original = gzip.compress(json.dumps([*self.rows[:2], dict(self.bad, **old)]).encode())
+            self.assertEqual(self.recheck(repaired)[-1], dict(self.bad, **old))
+
     def test_map_retry_rejects_mismatches_even_when_both_claimed(self):
         repaired = self.map_retry()
         maps = repaired["native_maps"]

@@ -42,8 +42,8 @@ void *glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
         if (!f || fwrite(p, 1, (size_t)length, f) != (size_t)length || fclose(f))
             exit(EXIT_FAILURE);
     }
-    // A mapped upload precedes the final read in map_write. Observe the
-    // driver's actual flags/range for both, and copy only the read mapping.
+    // A mapped upload may have a full read before it as well as after it.
+    // Log every map and copy only the read-only mappings.
     const char *state = getenv("WATCH_STATE_MAPS");
     const char *buffer_read = getenv("WATCH_BUFFER_READ");
     const int read_probe = buffer_read && !strcmp(buffer_read, "1");
@@ -57,14 +57,17 @@ void *glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
             exit(EXIT_FAILURE);
         if (read_probe) {
             const char *mode = getenv("MTK_GLES_BUFFER_UPLOAD");
-            int upload = mode && access == GL_MAP_WRITE_BIT &&
-                         ((!strcmp(mode, "map_write") && offset == 0 && length == 1019) ||
-                          (!strcmp(mode, "map_write_partial") && offset == 17 && length == 501));
+            const int full = offset == 0 && length == 1019;
+            const int partial = offset == 17 && length == 501;
+            const int read = access == GL_MAP_READ_BIT && (full || partial);
+            const int write = mode && access == GL_MAP_WRITE_BIT &&
+                ((!strcmp(mode, "map_write") && full) || (!strcmp(mode, "map_write_partial") && partial));
+            const int update = mode && access == (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT) &&
+                ((!strcmp(mode, "map_read_write") && full) || (!strcmp(mode, "map_read_write_partial") && partial));
             GLint start = -1, size = -1;
             query(target, GL_BUFFER_MAP_OFFSET, &start);
             query(target, GL_BUFFER_MAP_LENGTH, &size);
-            if ((!upload && access != GL_MAP_READ_BIT) || start != offset || size != length ||
-                !((offset == 0 && length == 1019) || (offset == 17 && length == 501)))
+            if (start != offset || size != length || (!read && !write && !update))
                 exit(EXIT_FAILURE);
         }
         fprintf(stderr, "mapped %04x %ld %ld %x\n", target, (long)offset, (long)length, flags);
