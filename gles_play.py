@@ -236,7 +236,7 @@ class Context:
         self.syncs = {}
         self.feedback_objects = {}
         self.feedback_slots = {}
-        self.feedback_queries = set()
+        self.query_targets = {}
         self.unpack_alignment = 4
         self.unpack_offsets = set()
         self.bound_program = 0
@@ -1096,7 +1096,11 @@ class Player:
             c.attach_2d(target, slot, live if live in c.levels_2d else 0)
         elif op == 0x100:
             target, pname, param, errors = s.get("IIiQ")
-            require(pname == 0x9312 and not errors, "invalid framebuffer default layers")
+            # Width, height, layers, samples and fixed sample locations for
+            # framebuffers without attachments. Zero extent is legal and
+            # deliberately makes an attachmentless framebuffer incomplete.
+            require(target in (0x8D40, 0x8CA8, 0x8CA9) and 0x9310 <= pname <= 0x9314
+                    and param >= 0 and not errors, "invalid framebuffer default")
             c.fn("glFramebufferParameteri", "uui")(target, pname, param)
         elif op in (0x103, 0x42, 0x10D):
             # Each of these layer or sample counts is a single GLint.
@@ -1140,17 +1144,19 @@ class Player:
             )
             expected = s.blob(4, 4)
             require(len(expected) == 4, "GLES query result length")
-            if name in c.feedback_queries:
-                require(param in (0x8866, 0x8867), "invalid transform feedback query")
-                value = U()
+            target = c.query_targets.get(name)
+            if target in (0x8C88, 0x8C2F):  # Primitives written or any samples passed.
+                require(param in (0x8866, 0x8867), "invalid GLES query parameter")
+                value = U(~int.from_bytes(expected, "little"))
                 c.fn("glGetQueryObjectuiv", "uup")(
                     c.queries[name], param, C.byref(value)
                 )
-                # Availability depends on scheduling. The final primitive count does not.
+                # Availability depends on scheduling, the final result does not.
                 if param == 0x8866:
                     require(
                         bytes(value) == expected,
-                        "transform feedback primitive count differs",
+                        "transform feedback primitive count differs" if target == 0x8C88
+                        else "occlusion query result differs",
                     )
         elif op in (0x4F, 0xBA, 0xB2):
             s.take({0x4F: 8, 0xBA: 16, 0xB2: 12}[op])
@@ -1646,10 +1652,7 @@ class Player:
         elif op == 0x327:
             c.bind_array(key)
         elif op == 0x8E:
-            if args[0] == 0x8C88:  # GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
-                c.feedback_queries.add(key)
-            else:
-                c.feedback_queries.discard(key)
+            c.query_targets[key] = args[0]
 
     def pipeline(self, op):
         s, c = self.s, self.ctx
@@ -2524,7 +2527,8 @@ class Player:
                         if c.bound_pipeline == key:
                             c.bound_pipeline = 0
                 if kind == "Queries":
-                    c.feedback_queries.difference_update(ids)
+                    for key in ids:
+                        c.query_targets.pop(key, None)
                 if kind == "Textures":
                     for live in values:
                         c.levels_2d.pop(live, None)

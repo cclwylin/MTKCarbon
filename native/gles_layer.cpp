@@ -1887,6 +1887,8 @@ extern "C" GLenum GL_APIENTRY glCheckFramebufferStatus(GLenum target) {
     GLenum result = gl<decltype(&glCheckFramebufferStatus)>("glCheckFramebufferStatus")(target);
     if (commands() && !result && (target == GL_INVALID_INDEX || target == GL_RENDERBUFFER))
         Packet(14, target, uint64_t(1), uint32_t(GL_INVALID_ENUM), result);
+    else if (commands() && result && framebufferBound)
+        Packet(14, target, noErrors, result);
     return result;
 }
 GL_EVENT(glFramebufferTexture2D, (GLenum t, GLenum attach, GLenum tgt, GLuint tex, GLint level),
@@ -2003,6 +2005,8 @@ GL_EVENT(glSamplerParameteri, (GLuint id, GLenum key, GLint value), (id,key,valu
          recordGL(216,id,key,value))
 GL_EVENT(glSamplerParameterf, (GLuint id, GLenum key, GLfloat value), (id,key,value),
          recordGL(214,id,key,value))
+GL_EVENT(glFramebufferParameteri, (GLenum target, GLenum pname, GLint param),
+         (target, pname, param), recordGL(0x100, target, pname, param))
 GL_EVENT(glFramebufferTexture, (GLenum t, GLenum a, GLuint tex, GLint level),
          (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
 GL_EVENT(glFramebufferTextureEXT, (GLenum t, GLenum a, GLuint tex, GLint level),
@@ -2029,6 +2033,9 @@ GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids), names(0xad, n, ids, t
 GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids), names(0x9f, n, ids, false))
 GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id), recordGL(0x8e, target, id))
 GL_EVENT(glEndQuery, (GLenum target), (target), recordGL(0xa8, target))
+GL_EVENT(glGetQueryObjectuiv, (GLuint id, GLenum pname, GLuint *out), (id, pname, out),
+         if (commands() && out && pname == GL_QUERY_RESULT)
+             Packet(0xbc, id, pname, token, noErrors, uint64_t(1), *out))
 GL_EVENT(glGenTransformFeedbacks, (GLsizei n, GLuint *ids), (n, ids), names(0xaf, n, ids, true))
 GL_EVENT(glDeleteTransformFeedbacks, (GLsizei n, const GLuint *ids), (n, ids),
          names(0xa2, n, ids, false))
@@ -2211,6 +2218,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBindSampler);
     HOOK(glSamplerParameteri);
     HOOK(glSamplerParameterf);
+    HOOK(glFramebufferParameteri);
     HOOK(glFramebufferTexture);
     HOOK(glFramebufferTextureEXT);
     HOOK(glFramebufferTextureOES);
@@ -2223,6 +2231,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDeleteQueries);
     HOOK(glBeginQuery);
     HOOK(glEndQuery);
+    HOOK(glGetQueryObjectuiv);
     HOOK(glGenTransformFeedbacks);
     HOOK(glDeleteTransformFeedbacks);
     HOOK(glBindTransformFeedback);

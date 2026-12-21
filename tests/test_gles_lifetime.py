@@ -167,7 +167,7 @@ class UngeneratedNameTests(unittest.TestCase):
         self.p = Player.__new__(Player)
         self.p.current = 1
         self.c = self.p.ctx = SimpleNamespace(
-            context=1, check=Mock(), bind_array=Mock(), feedback_queries={7},
+            context=1, check=Mock(), bind_array=Mock(), query_targets={7: 0x8C88},
             fn=lambda name, *rest: functions[name],
         )
         self.objects = {7: 0xFFFFFFFF}
@@ -185,7 +185,7 @@ class UngeneratedNameTests(unittest.TestCase):
                 self.p.gl(case[0])
                 self.call.assert_called_once_with(*case[3], 0xFFFFFFFD)
                 self.assertEqual(self.objects, {7: 0xFFFFFFFF})
-                self.assertEqual(self.c.feedback_queries, {7})
+                self.assertEqual(self.c.query_targets, {7: 0x8C88})
                 self.c.bind_array.assert_not_called()
                 self.assertEqual(self.c.check.call_count, 2)
                 self.get_error.assert_called_once_with()
@@ -221,7 +221,7 @@ class UngeneratedNameTests(unittest.TestCase):
                 if case[0] == 0x327:
                     self.c.bind_array.assert_called_once_with(7)
                 if case[0] == 0x8E:
-                    self.assertFalse(self.c.feedback_queries)
+                    self.assertEqual(self.c.query_targets, {7: 0x8C2F})
 
 
 class DeleteActiveFeedbackTests(unittest.TestCase):

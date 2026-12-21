@@ -122,6 +122,14 @@ class ScalarQueryTests(unittest.TestCase):
             call(0x1AF, 0x8CA9, 0x8CE0, 9, 0, 0, 0)
         call(0x100, 0x8CA9, 0x9312, 12, 0, 0)
         default.assert_called_once_with(0x8CA9, 0x9312, 12)
+        for pname, value in ((0x9310, 16384), (0x9311, 257), (0x9313, 3), (0x9310, 0)):
+            call(0x100, 0x8CA9, pname, value, 0, 0)
+            default.assert_called_with(0x8CA9, pname, value)
+        default.reset_mock()
+        for pname, value, errors in ((0x9315, 1, 0), (0x9313, 0xFFFFFFFF, 0), (0x9310, 0, 1)):
+            with self.assertRaisesRegex(ValueError, "invalid framebuffer default"):
+                call(0x100, 0x8CA9, pname, value, errors, 0)
+        default.assert_not_called()
         for op, args, live in ((0x103, (0x8CA9, 0x9312), 12),
                                (0x42, (0x8D41, 0x8CAB), 4),
                                (0x10D, (0x9100, 0, 0x9106), 4),

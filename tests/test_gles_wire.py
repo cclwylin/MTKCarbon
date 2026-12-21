@@ -248,7 +248,7 @@ class GLESWireTests(unittest.TestCase):
 
         player = Player.__new__(Player)
         player.current = 1
-        player.ctx = SimpleNamespace(context=1, queries={2: 37}, feedback_queries={2},
+        player.ctx = SimpleNamespace(context=1, queries={2: 37}, query_targets={2: 0x8C88},
                                      fn=Mock(return_value=query), check=Mock())
         header = struct.pack("<IIQQQ", 2, 0x8866, PTR, 0, 1)
         player.s = stream(header + words(5, 0x0200005C))
@@ -256,6 +256,25 @@ class GLESWireTests(unittest.TestCase):
         self.assertEqual(player.s.get(), 0x0200005C)
         player.s = stream(header + words(4))
         with self.assertRaisesRegex(ValueError, "primitive count differs"):
+            player.gl(0xBC)
+
+    def test_occlusion_query_checks_final_value_but_not_availability(self):
+        def query(obj, param, result):
+            self.assertEqual((obj, param), (37, pname))
+            ctypes.cast(result, ctypes.POINTER(ctypes.c_uint))[0] = 1
+
+        player = Player.__new__(Player)
+        player.current = 1
+        player.ctx = SimpleNamespace(context=1, queries={2: 37}, query_targets={2: 0x8C2F},
+                                     fn=Mock(return_value=query), check=Mock())
+        for pname, expected in ((0x8866, 1), (0x8867, 0)):
+            header = struct.pack("<IIQQQ", 2, pname, PTR, 0, 1)
+            player.s = stream(header + words(expected, 0x0200005C))
+            player.gl(0xBC)
+            self.assertEqual(player.s.get(), 0x0200005C)
+        pname = 0x8866
+        player.s = stream(struct.pack("<IIQQQ", 2, pname, PTR, 0, 1) + words(0))
+        with self.assertRaisesRegex(ValueError, "occlusion query result differs"):
             player.gl(0xBC)
 
     def test_integer_attribute_scalars_and_counted_vectors(self):
