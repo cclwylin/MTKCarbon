@@ -504,12 +504,28 @@ def check_feedback(path, row):
             row[stage + "_tf_result"] = row[direction]
 
 
+BUFFER_READ_PREFIX = "dEQP-GLES3.functional.buffer.map.read."
+BUFFER_USAGES = {
+    f"{frequency}_{direction}": base + i
+    for frequency, base in (("stream", 0x88E0), ("static", 0x88E4), ("dynamic", 0x88E8))
+    for i, direction in enumerate(("draw", "read", "copy"))
+}
+
+
 def buffer_read_map(name):
-    """Expected target, offset, size and access in the dEQP sub-data read tests."""
-    prefix = "dEQP-GLES3.functional.buffer.map.read.sub_data."
-    if not name.startswith(prefix):
+    """Expected final read-only mapping, independent of the upload method."""
+    if not name.startswith(BUFFER_READ_PREFIX):
         return None
-    target, _, extent = name[len(prefix):].rpartition("_")
+    mode, _, suffix = name[len(BUFFER_READ_PREFIX):].partition(".")
+    if mode == "usage_hints":
+        fields = suffix.rsplit("_", 2)
+        if len(fields) != 3 or "_".join(fields[1:]) not in BUFFER_USAGES:
+            return None
+        target, extent = fields[0], "full"
+    elif mode in ("map_write", "sub_data"):
+        target, _, extent = suffix.rpartition("_")
+    else:
+        return None
     tag = {
         "array": "8892", "element_array": "8893", "copy_read": "8f36", "copy_write": "8f37",
         "pixel_pack": "88eb", "pixel_unpack": "88ec", "transform_feedback": "8c8e", "uniform": "8a11",
@@ -518,6 +534,15 @@ def buffer_read_map(name):
         offset, size = ("0", "1019") if extent == "full" else ("17", "501")
         return tag, offset, size, "1"
     return None
+
+
+def buffer_map_sequence(name):
+    read = buffer_read_map(name)
+    if not read:
+        return []
+    if name.startswith(BUFFER_READ_PREFIX + "map_write."):
+        return [(read[0], "0", "1019", "2"), read]
+    return [read]
 
 
 def cross_environment(name):
@@ -548,6 +573,11 @@ def cross_environment(name):
         env["MESA_GLES_VERSION_OVERRIDE"] = "3.1"
     if buffer_read_map(name):
         env["MTK_GLES_BUFFER_READ"] = "1"
+        if name.startswith(BUFFER_READ_PREFIX + "map_write."):
+            env["MTK_GLES_BUFFER_UPLOAD"] = "map_write"
+        elif name.startswith(BUFFER_READ_PREFIX + "usage_hints."):
+            usage = "_".join(name.rsplit("_", 2)[1:])
+            env["MTK_GLES_BUFFER_USAGE"] = str(BUFFER_USAGES[usage])
     if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
             and name.endswith((".buffer.blit_framebuffer", ".buffer.blit_framebuffer_multisample"))):
         env["MTK_GLES_BLIT_PROBE"] = "1"
@@ -728,7 +758,7 @@ def cross(args, name):
                 access = re.findall(map_pattern, log)
                 row["native_maps"] = access
             if buffer_read:
-                if access != [buffer_read] or shapes != [(buffer_read[0], int(buffer_read[2]))]:
+                if access != buffer_map_sequence(name) or shapes != [(buffer_read[0], int(buffer_read[2]))]:
                     shapes = []
             if state_maps:
                 # glBufferData(NULL) has undefined initial contents. Require

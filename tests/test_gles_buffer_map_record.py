@@ -11,14 +11,20 @@ def packet(op, fmt, *args):
     return struct.pack("<II", 0x102, len(data)) + data
 
 
-def events(target=0x8892, start=17, count=501, capacity=1019):
+def events(target=0x8892, start=17, count=501, capacity=1019, *, usage=0x88E5, mapped=False):
     config = struct.pack("<9I", 0x101, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8)
     data = (bytes(range(256)) * 4)[:capacity]
     padded = (len(data) + 3) & ~3
+    upload = [
+        packet(0xCF, "IQQIQQQ", target, 0, len(data), 2, 0, PTR, 0),
+        packet(0x311, f"IQ{padded}sQI", target, len(data), data, 0, 1),
+    ] if mapped else [
+        packet(13, f"IQQQQ{padded}sQ", target, 0, len(data), PTR, len(data), data, 0),
+    ]
     return [
         packet(3, "IIQ", target, 7, 0),
-        packet(12, "IQQIQ", target, len(data), 0, 0x88E5, 0),
-        packet(13, f"IQQQQ{padded}sQ", target, 0, len(data), PTR, len(data), data, 0),
+        packet(12, "IQQIQ", target, len(data), 0, usage, 0),
+        *upload,
         config.ljust(268, b"\0") + struct.pack("<4I", 0x104, 160, 90, 3),
         packet(0xCF, "IQQIQQQ", target, start, count, 1, 0, PTR, 0),
         struct.pack("<II", 0x103, count),
@@ -27,6 +33,54 @@ def events(target=0x8892, start=17, count=501, capacity=1019):
 
 
 class BufferMapRecordTests(unittest.TestCase):
+    def test_write_map_serializes_one_complete_input_and_no_read_payload(self):
+        for capacity in (12, 13, 14, 15, 1019):
+            parts = events(0x88EB, 1, capacity - 1, capacity, mapped=True)
+            log = b"".join(parts)
+            with self.assertRaises(ValueError):
+                encode(log, 1, buffer_read=True)
+            calls, size, compute = encode(log, 1, buffer_read=True, buffer_upload="map_write")
+            self.assertEqual((size, compute), (capacity - 1, False))
+            self.assertIn(b"".join(parts[i][8:] for i in (2, 3, 5, 7)), calls)
+
+    def test_write_map_rejects_missing_duplicate_or_inconsistent_operations(self):
+        parts = events(mapped=True)
+        def reject(i, replacement):
+            log = b"".join(parts[:i] + [replacement] + parts[i + 1:])
+            with self.subTest(i=i, packet=replacement[:48]), self.assertRaises(ValueError):
+                encode(log, 1, buffer_read=True, buffer_upload="map_write")
+
+        for i, part in enumerate(parts[1:], 1):
+            reject(i, b"")
+            reject(i, part + part)
+        for start, count, flags in ((1, 1018, 2), (0, 1020, 2), (0, 1018, 2),
+                                    (0, 1019, 1), (0, 1019, 3)):
+            reject(2, packet(0xCF, "IQQIQQQ", 0x8892, start, count, flags, 0, PTR, 0))
+        reject(2, events()[2])
+        reject(2, packet(3, "IIQ", 0x8892, 8, 0) + parts[2])
+        reject(3, packet(3, "IIQ", 0x8892, 8, 0) + parts[3])
+        reject(3, events(0x8893, mapped=True)[3])
+        reject(3, packet(0x311, "IQ1016sQI", 0x8892, 1019, b"", 0, 1))
+        reject(3, packet(0x311, "IQ1020sQI", 0x8892, 1018, b"", 0, 1))
+        reject(3, packet(0x311, "IQ1020sQI", 0x8892, 1019, b"", 1, 1))
+        reject(3, parts[3][:-13] + b"X" + parts[3][-12:])
+        reject(3, parts[3][:-4] + bytes(4))
+        reject(3, parts[7])
+        reject(7, parts[3])
+
+    def test_buffer_usage_hints_must_match_the_requested_allocation(self):
+        for base in (0x88E0, 0x88E4, 0x88E8):
+            for usage in range(base, base + 3):
+                log = b"".join(events(usage=usage))
+                self.assertEqual(encode(log, 1, buffer_read=True, buffer_usage=usage)[1], 501)
+                with self.assertRaises(ValueError):
+                    encode(log, 1, buffer_read=True, buffer_usage=base + (usage + 1 - base) % 3)
+            with self.assertRaises(ValueError):
+                encode(b"".join(events(usage=base + 3)), 1, buffer_read=True, buffer_usage=base + 3)
+        with self.assertRaises(ValueError):
+            encode(b"".join(events(usage=0x88E0, mapped=True)), 1, buffer_read=True,
+                   buffer_upload="map_write", buffer_usage=0x88E0)
+
     def test_buffer_read_is_opt_in_and_keeps_only_the_input_payload(self):
         for target in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11):
             for start, count in ((0, 1019), (17, 501)):

@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import signal
 import time
 from collections import Counter, defaultdict
@@ -25,9 +26,12 @@ from pathlib import Path
 from gles_all import COMPUTE, eligible, subsets, write_json
 from regression_pause import gles_issue, paused, request_pause
 from gles_coverage import (
+    BUFFER_READ_PREFIX,
     DISPLAY,
     ROOT,
     VERSIONS,
+    buffer_map_sequence,
+    buffer_read_map,
     classify,
     cross,
     digest,
@@ -103,6 +107,30 @@ def evaluate(args, name, build):
     return row
 
 
+def verified_map_retry(before, after):
+    """Recover a missing read layout only from the original bytes and both map traces."""
+    name = before["name"]
+    read = buffer_read_map(name)
+    ref = before.get("reference_sha256")
+    if (not read or not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
+            or before.get("mtk_play_sha256") != ref or before.get("images") != 0
+            or "native_maps" in before or "reads" in before):
+        return False
+    # The checkpoint and the new evaluation have both been JSON-serialized.
+    maps = [list(entry) for entry in buffer_map_sequence(name)]
+    reads = [[read[0], int(read[2])]]
+    return (
+        after.get("cross") == "Both" and after.get("reference") == "Comparable"
+        and all(after.get(k) == "Pass" for k in ("observed", "typed_observer", "pvr_record", "mtk_record"))
+        and all(after.get(k) == "Match" for k in
+                ("live", "mtk_to_pvr", "pvr_to_mtk", "pvr_to_mtk_result", "mtk_to_pvr_result"))
+        and all(after.get(k) == ref for k in
+                ("reference_sha256", "typed_sha256", "mtk_live_sha256", "mtk_play_sha256", "pvr_play_sha256"))
+        and after.get("native_maps") == after.get("pvr_play_maps") == maps
+        and after.get("reads") == after.get("pvr_play_reads") == reads
+    )
+
+
 def retry_batch(path, history, run, stopping):
     """Publish only confirmed repairs. Never lose a previous reference."""
     original = path.read_bytes()
@@ -126,9 +154,14 @@ def retry_batch(path, history, run, stopping):
         write_json(history / f"{path.stem}-{i}.json", after)
         same_ref = not before.get("reference_sha256") or all(
             before.get(k) == after.get(k)
-            for k in ("reference_sha256", "images", "reads", "rectangles",
+            for k in ("reference_sha256", "images", "rectangles",
                       "typed_rectangles", "read_format")
         )
+        if (before.get("reference") == "UnverifiedReadback"
+                and name.startswith(BUFFER_READ_PREFIX + "map_write.")):
+            same_ref &= verified_map_retry(before, after)
+        elif before.get("reference_sha256"):
+            same_ref &= before.get("reads") == after.get("reads")
         if before.get("observed_tf_sha256"):
             same_ref &= before["observed_tf_sha256"] == after.get("observed_tf_sha256")
         for metadata in ("reference_surfaces", "native_maps"):

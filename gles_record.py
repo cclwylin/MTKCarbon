@@ -56,6 +56,10 @@ def environment(proxy, rgba=None):
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
+    if "MTK_GLES_BUFFER_READ" in env:
+        for key in ("MTK_GLES_BUFFER_UPLOAD", "MTK_GLES_BUFFER_USAGE"):
+            if key in os.environ:
+                env[key] = os.environ[key]
     if rgba and "MTK_GLES_RECTS" in os.environ:
         env["MTK_GLES_RECTS"] = os.environ["MTK_GLES_RECTS"]
     if rgba:
@@ -170,7 +174,14 @@ def texture_upload_probe(log, offset):
     return packet + pack("IQI", 0x0200003C, 0, error), end + 8
 
 
-def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=False):
+def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=False,
+           buffer_upload="sub_data", buffer_usage=0x88E5):
+    if buffer_read:
+        # GL_STREAM, STATIC and DYNAMIC, each with DRAW, READ or COPY.
+        if (buffer_usage not in (0x88E0, 0x88E1, 0x88E2, 0x88E4, 0x88E5, 0x88E6, 0x88E8, 0x88E9, 0x88EA)
+                or buffer_upload not in ("sub_data", "map_write")
+                or (buffer_upload == "map_write" and buffer_usage != 0x88E5)):
+            raise ValueError("invalid buffer read mode")
     probe_formats = []
     sizes = {
         15: 4,
@@ -200,6 +211,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
     bindings = {}
     allocation = upload = buffer_id = None
     capacity = 0
+    writing = False
     unmapped = False
     cleared = attachment_cleared = typed = dispatched = drawn = unsupported = False
     size = 0
@@ -261,20 +273,23 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
                 if length != 20 or any(log[end-8:end]):
                     raise ValueError("invalid buffer read binding")
                 target, name = struct.unpack_from("<II", log, offset + 12)
+                if target == allocation and name != buffer_id and (writing or (map_reads and not unmapped)):
+                    raise ValueError("changed mapped buffer binding")
                 bindings[target] = name
             if buffer_read and op == 12:
                 if length != 36 or allocation is not None:
                     raise ValueError("invalid buffer read allocation")
                 allocation, capacity, ptr, usage, errors = struct.unpack_from("<IQQIQ", log, offset + 12)
                 buffer_id = bindings.get(allocation)
-                # A new, empty GL_STATIC_READ store within the layer's maxBuffer limit.
+                # A new, empty store within the layer's maxBuffer limit.
                 if (allocation not in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
                         or not buffer_id or not 0 < capacity <= 64 << 20
-                        or (ptr, usage, errors) != (0, 0x88E5, 0)):
+                        or (ptr, usage, errors) != (0, buffer_usage, 0)):
                     raise ValueError("unexpected buffer read allocation")
             if buffer_read and op == 13:
                 # One full sub-data upload, including four-byte packet padding.
-                if not capacity or length != 48 + ((capacity + 3) & ~3) or upload is not None:
+                if (buffer_upload != "sub_data" or not capacity or upload is not None
+                        or length != 48 + ((capacity + 3) & ~3)):
                     raise ValueError("invalid buffer read upload")
                 upload, start, count, ptr, extent = struct.unpack_from("<IQQQQ", log, offset + 12)
                 if (upload != allocation or bindings.get(upload) != buffer_id
@@ -289,19 +304,36 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
                 )
                 if errors or not token or payload_size:
                     raise ValueError("invalid state map result")
-                # Standalone reads must fit both the upload and the player's map limit.
-                if buffer_read and (target != upload or bindings.get(target) != buffer_id
-                                    or map_reads or access != 1 or not 0 < count <= 16 << 20
-                                    or start + count > capacity):
-                    raise ValueError("unexpected buffer read map")
+                if buffer_read:
+                    if (target != allocation or bindings.get(target) != buffer_id
+                            or map_reads or writing or not 0 < count <= 16 << 20 or start + count > capacity):
+                        raise ValueError("unexpected buffer read map")
+                    if access == 2 and buffer_upload == "map_write":
+                        if upload is not None or start or count != capacity:
+                            raise ValueError("unexpected buffer write map")
+                        writing = True
+                    elif access != 1 or target != upload:
+                        raise ValueError("unexpected buffer read map")
                 if access == 1:
                     map_reads.append((target, start, count))
             if buffer_read and op == 0x311:
-                if (length != 28 or unmapped or seen != 1 or not map_reads
-                        or bindings.get(upload) != buffer_id
-                        or struct.unpack_from("<IQQI", log, offset + 12) != (upload, 0, 0, 1)):
+                # Only a write unmap carries bytes. The later read unmap
+                # has an empty blob even when its range covers the full store.
+                amount = capacity if writing else 0
+                padded = (amount + 3) & ~3
+                if (length != 28 + padded or unmapped or allocation is None
+                        or bindings.get(allocation) != buffer_id
+                        or struct.unpack_from("<IQ", log, offset + 12) != (allocation, amount)
+                        or any(log[offset + 24 + amount:end - 12])
+                        or struct.unpack_from("<QI", log, end - 12) != (0, 1)):
                     raise ValueError("invalid buffer read unmap")
-                unmapped = True
+                if writing:
+                    writing = False
+                    upload = allocation
+                elif seen == 1 and map_reads:
+                    unmapped = True
+                else:
+                    raise ValueError("unexpected buffer read unmap")
             if state_maps and op in (0x3B, 0xB4):
                 width = 4 if op == 0x3B else 8
                 if length != 36 + width:
@@ -455,6 +487,8 @@ def record(command, out, rgba=None, frames=1):
         calls, size, compute = encode(
             events.read_bytes(), frames, state_maps=env.get("MTK_GLES_STATE_MAPS") == "1",
             buffer_read=env.get("MTK_GLES_BUFFER_READ") == "1",
+            buffer_upload=env.get("MTK_GLES_BUFFER_UPLOAD", "sub_data"),
+            buffer_usage=int(env.get("MTK_GLES_BUFFER_USAGE", str(0x88E5))),
             format_probe=os.getenv("MTK_GLES_FORMAT_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):

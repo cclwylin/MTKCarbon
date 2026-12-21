@@ -46,10 +46,11 @@ class RepairTests(unittest.TestCase):
         self.assertTrue(gles_issue(dict(self.no_reference, mtk_to_pvr_result="UnsupportedCapture")))
 
     def recheck(self, result):
+        self.path.write_bytes(self.original)
         run = Mock(return_value=result)
         with patch("builtins.print"):
             retry_batch(self.path, self.history, run, lambda: False)
-        run.assert_called_once_with("changed")
+        run.assert_called_once_with(self.bad["name"])
         self.assertEqual((self.history / self.path.name).read_bytes(), self.original)
         return json.loads(gzip.decompress(self.path.read_bytes()))
 
@@ -60,6 +61,47 @@ class RepairTests(unittest.TestCase):
     def test_changed_reference_cannot_pass(self):
         repaired = dict(self.bad, cross="Both", reference_sha256="b" * 64)
         self.assertEqual(self.recheck(repaired), self.rows)
+
+    def map_retry(self, extent="full", **changes):
+        name = "dEQP-GLES3.functional.buffer.map.read.map_write.array_" + extent
+        ref = "a" * 64
+        self.bad.clear()
+        self.bad.update(name=name, cross="NotVerified", reference="UnverifiedReadback", images=0,
+                        reference_sha256=ref, mtk_play_sha256=ref, observed="Pass")
+        self.bad.update(changes)
+        self.original = gzip.compress(json.dumps(self.rows).encode())
+        self.path.write_bytes(self.original)
+        start, size = (0, 1019) if extent == "full" else (17, 501)
+        maps = [["8892", "0", "1019", "2"], ["8892", str(start), str(size), "1"]]
+        return dict(self.bad, cross="Both", reference="Comparable", mtk_play_sha256=ref,
+                    typed_sha256=ref, mtk_live_sha256=ref, pvr_play_sha256=ref,
+                    typed_observer="Pass", mtk_record="Pass", pvr_record="Pass", live="Match",
+                    pvr_to_mtk="Match", mtk_to_pvr="Match", mtk_to_pvr_result="Match", pvr_to_mtk_result="Match",
+                    reads=[["8892", size]], pvr_play_reads=[["8892", size]], native_maps=maps, pvr_play_maps=maps)
+
+    def test_map_retry_proves_missing_layout_for_original_bytes(self):
+        for extent in ("full", "partial"):
+            repaired = self.map_retry(extent)
+            self.assertEqual(self.recheck(repaired), [*self.rows[:2], repaired])
+
+    def test_map_retry_rejects_mismatches_even_when_both_claimed(self):
+        repaired = self.map_retry()
+        maps = repaired["native_maps"]
+        for field in ("reference_sha256", "typed_sha256", "mtk_live_sha256", "pvr_play_sha256",
+                      "mtk_play_sha256", "pvr_to_mtk_result", "mtk_to_pvr_result", "typed_observer",
+                      "pvr_play_reads", "pvr_play_maps", "native_maps", "reads"):
+            with self.subTest(field=field):
+                self.assertEqual(self.recheck(dict(repaired, **{field: "b" * 64})), self.rows)
+        for changed in (maps[1:], maps[::-1], [maps[0], ["8892", "17", "501", "1"]]):
+            self.assertEqual(self.recheck(dict(repaired, native_maps=changed, pvr_play_maps=changed)), self.rows)
+        wrong = [["8892", 500]]
+        self.assertEqual(self.recheck(dict(repaired, reads=wrong, pvr_play_reads=wrong)), self.rows)
+
+    def test_map_retry_never_replaces_old_evidence_or_guesses_an_unknown_layout(self):
+        for old in (dict(mtk_play_sha256="b" * 64), dict(native_maps=[["8892", "0", "3", "1"]]),
+                    dict(reads=[["8892", 999]]), dict(reference="Comparable"), dict(extent="unknown")):
+            with self.subTest(old=old):
+                self.assertEqual(self.recheck(self.map_retry(**old)), self.rows)
 
     def test_wrong_region_cannot_pass(self):
         repaired = dict(self.bad, cross="Both", rectangles=[[1, 0, 1, 1]])

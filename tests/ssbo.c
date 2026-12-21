@@ -42,12 +42,12 @@ void *glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
         if (!f || fwrite(p, 1, (size_t)length, f) != (size_t)length || fclose(f))
             exit(EXIT_FAILURE);
     }
-    // State probes include write-only mappings. Sub-data read probes must
-    // instead have one read-only map with the exact range requested by CTS.
+    // A mapped upload precedes the final read in map_write. Observe the
+    // driver's actual flags/range for both, and copy only the read mapping.
     const char *state = getenv("WATCH_STATE_MAPS");
     const char *buffer_read = getenv("WATCH_BUFFER_READ");
-    const int sub_data = buffer_read && !strcmp(buffer_read, "1");
-    if (sub_data || (state && !strcmp(state, "1") &&
+    const int read_probe = buffer_read && !strcmp(buffer_read, "1");
+    if (read_probe || (state && !strcmp(state, "1") &&
         (target == GL_ARRAY_BUFFER || target == GL_COPY_READ_BUFFER ||
          target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_UNIFORM_BUFFER))) {
         GLint flags = -1;
@@ -55,17 +55,20 @@ void *glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
         query(target, GL_BUFFER_ACCESS_FLAGS, &flags);
         if (!p || (GLbitfield)flags != access)
             exit(EXIT_FAILURE);
-        if (sub_data) {
+        if (read_probe) {
+            const char *mode = getenv("MTK_GLES_BUFFER_UPLOAD");
+            int upload = mode && !strcmp(mode, "map_write") && access == GL_MAP_WRITE_BIT &&
+                         offset == 0 && length == 1019;
             GLint start = -1, size = -1;
             query(target, GL_BUFFER_MAP_OFFSET, &start);
             query(target, GL_BUFFER_MAP_LENGTH, &size);
-            if (access != GL_MAP_READ_BIT || start != offset || size != length ||
+            if ((!upload && access != GL_MAP_READ_BIT) || start != offset || size != length ||
                 !((offset == 0 && length == 1019) || (offset == 17 && length == 501)))
                 exit(EXIT_FAILURE);
         }
         fprintf(stderr, "mapped %04x %ld %ld %x\n", target, (long)offset, (long)length, flags);
         if (access == GL_MAP_READ_BIT) {
-            if (!sub_data && (offset != 0 || length != 16))
+            if (!read_probe && (offset != 0 || length != 16))
                 exit(EXIT_FAILURE);
             append(p, (size_t)length, target, 0, 0, 0, 0);
         }

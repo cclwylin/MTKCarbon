@@ -729,6 +729,7 @@ class Player:
         self.read_rects = []
         self.dispatched = False
         self.ssbo = []
+        self.buffer_upload = None
         self.typed_rects = []
         self.typed_formats = set()
         self.mixed = False
@@ -2840,26 +2841,48 @@ class Player:
         self.ctx.index_bounds.pop(key, None)
 
     def read_uploaded_buffer(self, target, offset, length, access, token, captured):
-        """Validate a standalone read map of data uploaded through glBufferSubData."""
+        """Replay an optional full write map and verify one live read against the upload."""
         s, c = self.s, self.ctx
         key = c.bindings.get(target)
         data = c.buffer_data.get(key)
+        map_write = os.getenv("MTK_GLES_BUFFER_UPLOAD") == "map_write"
+        writing = map_write and access == 2
         require(target in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
-                and key and token and access == 1 and c.pack_read is None
-                and not self.ssbo and len(captured) in (0, length)
+                and key and token and c.pack_read is None and not self.ssbo
                 and data is not None and offset + length <= len(data) == c.buffer_sizes.get(key),
                 "invalid buffer read mapping")
+        if writing:
+            require(self.buffer_upload is None and not captured and offset == 0 and length == len(data),
+                    "invalid buffer write mapping")
+        else:
+            require(access == 1 and len(captured) in (0, length), "invalid buffer read mapping")
+            if map_write:
+                require(self.buffer_upload is not None, "missing buffer write mapping")
+                upload_target, upload_key, store, payload = self.buffer_upload
+                require(target == upload_target and key == upload_key and data is store and data == payload,
+                        "mapped buffer upload changed")
         # The vendor may also have recorded the application's error check.
         if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
-            require(s.get("IQI") == (0x0200003C, 0, 0), "recorded buffer read error")
-        require(s.get() in (0x02000311, 0x020000EE) and s.get() == target
-                and not s.blob(limit=0) and s.get("QI") == (0, 1), "invalid buffer read unmap")
+            require(s.get("IQI") == (0x0200003C, 0, 0), "recorded buffer map error")
+        require(s.get() in (0x02000311, 0x020000EE) and s.get() == target, "invalid buffer unmap")
+        upload = s.blob(limit=length if writing else 0)
+        require(len(upload) == (length if writing else 0) and s.get("QI") == (0, 1),
+                "invalid buffer unmap data or status")
+        if map_write and s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+            require(s.get("IQI") == (0x0200003C, 0, 0), "recorded buffer unmap error")
         ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, access)
-        require(ptr, "buffer read map failed")
+        require(ptr, "buffer map failed")
         try:
-            actual = C.string_at(ptr, length)
+            if writing:
+                C.memmove(ptr, upload, length)
+            else:
+                actual = C.string_at(ptr, length)
         finally:
-            require(c.fn("glUnmapBuffer", "u", B)(target), "buffer read unmap failed")
+            require(c.fn("glUnmapBuffer", "u", B)(target), "buffer unmap failed")
+        if writing:
+            self.patch_buffer(target, offset, upload)
+            self.buffer_upload = (target, key, c.buffer_data[key], upload)
+            return
         require(actual == data[offset:offset + length] and (not captured or captured == actual),
                 "mapped buffer read differs")
         self.ssbo.append(actual)
@@ -3298,6 +3321,9 @@ class Player:
         elif op == 0xCF:
             target, offset, length, access, errors = s.get("IqqIQ")
             if errors:
+                require(os.getenv("MTK_GLES_BUFFER_READ") != "1"
+                        or os.getenv("MTK_GLES_BUFFER_UPLOAD") != "map_write",
+                        "recorded buffer map failed")
                 require(errors == 1, "invalid map error count")
                 self.failed_map(target, offset, length, access)
                 return
@@ -4141,6 +4167,8 @@ class Player:
                         f"GLES offset 0x{start:x}, opcode 0x{word:x}: {exc}"
                     ) from exc
             require(not s.external, "unused external GLES data")
+            if os.getenv("MTK_GLES_BUFFER_READ") == "1" and os.getenv("MTK_GLES_BUFFER_UPLOAD") == "map_write":
+                require(self.buffer_upload is not None and len(self.ssbo) == 1, "missing buffer write or read")
             require(
                 self.ctx.pack_read is None,
                 "missing matching PBO control readback or unmap",

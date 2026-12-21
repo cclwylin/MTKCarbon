@@ -1029,12 +1029,15 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     const bool probe = stateMap(target);
     const bool readProbe = bufferRead(target);
     if ((probe || readProbe) && ptr) {
+        const char *mode = std::getenv("MTK_GLES_BUFFER_UPLOAD");
+        bool upload = mode && !std::strcmp(mode, "map_write") && access == GL_MAP_WRITE_BIT &&
+                      offset == 0 && length == 1019;
         GLint actual = -1;
         gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
             target, GL_BUFFER_ACCESS_FLAGS, &actual);
         if (GLbitfield(actual) != access ||
             (probe && access == GL_MAP_READ_BIT && (offset || length != 16)) ||
-            (readProbe && access != GL_MAP_READ_BIT))
+            (readProbe && access != GL_MAP_READ_BIT && !upload))
             std::abort();
     }
     const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
