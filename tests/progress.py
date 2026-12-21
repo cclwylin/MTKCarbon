@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import vk_all
+
 ROOT = Path(__file__).resolve().parents[1]
 # Read cross results first, then each newer native summary. The workers publish
 # independently by atomic replacement. No locks, retries or process signals.
@@ -36,10 +38,12 @@ def native(row):
             row[k] for k in ("catalog", "resolved", "complete_qpa", "pending")
         )
     timed_out = counts.get("SlowTimeout", 0)
+    crashed = counts.get("DriverCrash", 0)
     if (
         sum(counts.values()) != seen
         or seen + left != total
-        or done + counts.get("Interrupted", 0) + timed_out != seen
+        or done + counts.get("Interrupted", 0) + timed_out + crashed != seen
+        or (crashed and "native" not in row)
     ):
         raise ValueError("inconsistent native counters")
     passed = counts.get("Pass", 0)
@@ -53,9 +57,10 @@ def native(row):
         "pass": passed,
         "not_supported": skipped,
         "slow_skipped": timed_out,
+        "driver_crash": crashed,
         "fail": failed,
         "warnings": warnings,
-        "other": seen - passed - skipped - timed_out - failed - warnings,
+        "other": seen - passed - skipped - timed_out - crashed - failed - warnings,
         "pending": left,
     }
 
@@ -105,6 +110,8 @@ def snapshot(folder):
         ),
     ]:
         n = native(group)
+        if label == "Vulkan":
+            vk_all.validate_driver_crashes(vk.get("driver_crashes", {}), n["driver_crash"])
         excluded = sum(source["excluded"].values())
         if size != excluded + n["eligible"]:
             raise ValueError(f"{label} catalogue does not balance")
@@ -189,6 +196,7 @@ def markdown(report):
                 "Pass",
                 "不支援",
                 "單次繪製逾 5 秒",
+                "原生驅動崩潰",
                 "Fail",
                 "警告",
                 "其他",
@@ -203,6 +211,7 @@ def markdown(report):
                 "pass",
                 "not_supported",
                 "slow_skipped",
+                "driver_crash",
                 "fail",
                 "warnings",
                 "other",
@@ -239,8 +248,8 @@ def markdown(report):
     def totals(index):
         labels, category, keys = groups[index]
         def summary(label, entry):
-            # Older snapshots predate the optional MTK-only mode.
-            values = {"mtk_only": 0, **entry[category]}
+            # Older snapshots predate these separate categories.
+            values = {"mtk_only": 0, "driver_crash": 0, **entry[category]}
             return [label, *(values[k] for k in keys)]
 
         rows = [summary(name, apis[name]) for name in API]
@@ -278,6 +287,8 @@ def markdown(report):
 原始目錄依測項名稱排除不在本輪範圍的項目。符合條件的測項中，已處理與待處理相加即為總數。「不支援」只計原生 `NotSupported`，不列入 Pass。「其他」包含中斷等狀態。待處理含尚未執行或尚無最終紀錄的測項，GLES 其中有 {workers["gles"]["awaiting_retry"]:,} 項等待重試。
 
 「單次繪製逾 5 秒」只計 Mesa 執行單次繪製超過 5 秒而被中止的原生測項（`SlowTimeout`）。這些測項列為已處理並略過，不計為 Pass、Fail 或完整 QPA 結果，也不進入交叉錄放。整個測項的耗時不影響這項判定。
+
+「原生驅動崩潰」只計已核對崩潰證據的 Vulkan 測項（`DriverCrash`）。這些測項列為已處理，未取得完整 QPA 結果，不計入 Pass、Fail、逾時或交叉錄放。逐例證據見 JSON 的 `workers.vk.driver_crashes`。
 
 - Vulkan 排除項目為 {stats(workers["vk"]["excluded"])}。
 - GLES 排除項目為 {stats(workers["gles"]["excluded"])}。

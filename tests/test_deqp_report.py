@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 import deqp_report as report
+import progress
+import vk_all
 
 
 class ReportTests(unittest.TestCase):
@@ -61,7 +63,7 @@ class ReportTests(unittest.TestCase):
                      pvr_to_mtk_result={"Match": 1}, mtk_to_pvr_result={"Match": 1})
         gl = dict(results=dict(total=total), attempted=3, driver_timing=[timing])
         self.state = dict(updated_utc="2026-12-20T21:53:44Z", totals=dict(native=stats, cross=checks),
-                          apis={}, workers={"vk_cross": vk, "gles_cross": gl})
+                          apis={}, workers={"vk": {}, "vk_cross": vk, "gles_cross": gl})
         for worker in self.state["workers"].values():
             worker["updated_utc"] = self.state["updated_utc"]
         mock = patch.object(report, "snapshot", return_value=self.state)
@@ -159,3 +161,70 @@ class ReportTests(unittest.TestCase):
         data = report.checked_report(self.root)
         self.assertFalse(data["vendor_recording_failures"])
         self.assertEqual(len(data["unresolved"]), 2)
+
+
+class NativeCrashReportTests(unittest.TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.evidence = {
+            name: dict(case=name, driver_sha256=vk_all.LVP_SHA256, stack=vk_all.LVP_QUERY_STACK,
+                       signal="SIGSEGV", termination="Crash", qpa_sha256=str(i + 1) * 64)
+            for i, name in enumerate(sorted(vk_all.LARGE_STRIDE_CASES))
+        }
+        # Only the clean Pass belongs in the pending cross queue.
+        self.group = dict(workloads=6, entered=6, completed=2, unentered=0,
+                          native={"Pass": 1, "Fail": 1, "Interrupted": 1, "SlowTimeout": 1, "DriverCrash": 2})
+        empty_vk = dict(workloads=0, entered=0, completed=0, unentered=0, native={})
+        empty_gl = dict(catalog=0, resolved=0, complete_qpa=0, pending=0, statuses={})
+        self.sources = {
+            "vk": dict(catalogue=6, excluded={}, all=self.group, compute=empty_vk, cs_by_name=empty_vk,
+                       driver_crashes=self.evidence),
+            "gles": dict(installed=0, excluded={}, total=empty_gl, compute=empty_gl, awaiting_retry=0),
+            "vk_cross": dict(checked=0, native_pass=1, pending=1, status={}, current=None, cs_by_name={},
+                             families={"compute": dict(status={}, checked=0)}, vendor_binary_diagnostic_cases={},
+                             directions=dict(pvr_to_mtk={}, mtk_to_pvr={})),
+            "gles_cross": dict(attempted=0, native_pass=0, pending=0, driver_timing=[],
+                               results=dict(total=dict(cross={}, reference={}, pvr_record={}, mtk_record={},
+                                                       pvr_to_mtk_result={}, mtk_to_pvr_result={}))),
+        }
+
+    def publish(self):
+        for key, source in self.sources.items():
+            path = self.root / progress.FILES[key]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(source, updated_utc="2026-12-21T22:08:02Z")))
+
+    def test_driver_crashes_are_separate_from_incomplete_and_completed_cases(self):
+        self.publish()
+        data = report.checked_report(self.root)
+        self.assertEqual(data["native_driver_crashes"], self.evidence)
+        self.assertEqual(data["apis"]["GLES"]["native"]["driver_crash"], 0)
+        for section in (data["apis"]["Vulkan"], data["totals"]):
+            native = section["native"]
+            self.assertEqual(native["processed"], 6)
+            self.assertEqual(native["complete_qpa"], 2)
+            self.assertEqual(native["driver_crash"], 2)
+            for key in ("pass", "fail", "other", "slow_skipped"):
+                self.assertEqual(native[key], 1)
+            self.assertEqual(section["cross"]["pending_native_pass"], 1)
+        self.assertIn("原生驅動崩潰", progress.markdown(progress.snapshot(self.root)))
+        for section in [*data["apis"].values(), data["totals"]]:
+            del section["native"]["driver_crash"]
+        current = report.checked_report(self.root, data)
+        self.assertEqual(current["delta"]["totals"]["driver_crash"], 2)
+        self.assertIn("原生驅動崩潰 +2 例", report.render(current))
+        self.assertEqual(report.delta(current, current)["apis"]["Vulkan"]["driver_crash"], 0)
+
+    def test_unverified_driver_crash_cannot_enter_a_report(self):
+        self.group["completed"] = 4
+        self.publish()
+        with self.assertRaisesRegex(ValueError, "native counters"):
+            report.checked_report(self.root)
+        self.group["completed"] = 2
+        for bad in ({}, {k: dict(v, signal="SIGBUS") for k, v in self.evidence.items()}):
+            self.sources["vk"]["driver_crashes"] = bad
+            self.publish()
+            with self.assertRaises(ValueError):
+                report.checked_report(self.root)

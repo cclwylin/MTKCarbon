@@ -176,6 +176,7 @@ def delta(report, previous):
             ("native", "processed"), ("native", "pass"), ("cross", "checked"), ("cross", "both")
         )}
         diff["mtk_only"] = new["cross"].get("mtk_only", 0) - old["cross"].get("mtk_only", 0)
+        diff["driver_crash"] = new["native"].get("driver_crash", 0) - old["native"].get("driver_crash", 0)
         return diff
 
     return {
@@ -203,6 +204,7 @@ def checked_report(scratch, previous=None):
         updated_taipei=datetime.fromisoformat(state["updated_utc"]).astimezone(ZoneInfo("Asia/Taipei")).isoformat(),
         snapshot_sources={k: v["updated_utc"] for k, v in state["workers"].items()},
         verified_outputs=outputs,
+        native_driver_crashes=state["workers"]["vk"].get("driver_crashes", {}),
         vk_cross_status=vk["status"],
         gles_cross_status=gl["results"]["total"]["cross"],
         vendor_recording_failures=failures,
@@ -223,10 +225,10 @@ def render(report):
     lines = []
     for label, data in [*report["apis"].items(), ("合計", report["totals"])]:
         n, c = data["native"], data["cross"]
-        lines.append([label, f"{n['processed']:,} / {n['eligible']:,}", n["pass"], n["fail"],
+        lines.append([label, f"{n['processed']:,} / {n['eligible']:,}", n["pass"], n["fail"], n.get("driver_crash", 0),
                       c["checked"], c["both"], c["one_direction"], c.get("mtk_only", 0), c["no_reference"],
                       0 if label == "Vulkan" else timing, c["pending_native_pass"]])
-    counts = table(["API", "原生已處理 / 符合條件", "原生 Pass", "原生 Fail", "交叉已查",
+    counts = table(["API", "原生已處理 / 符合條件", "原生 Pass", "原生 Fail", "原生驅動崩潰", "交叉已查",
                     "雙向相同", "僅單向", "僅 MTK 自播相同", "無可比讀回", "DriverTiming", "Pass 待驗"], lines)
     taipei = datetime.fromisoformat(report["updated_taipei"]).strftime("%Y-%m-%d %H:%M:%S")
     active = len(report["active_workers"])
@@ -236,6 +238,7 @@ def render(report):
         diff = report["delta"]["totals"]
         before = datetime.fromisoformat(report["delta"]["since_utc"]).astimezone(ZoneInfo("Asia/Taipei"))
         change = (f"相較台灣時間 {before:%Y-%m-%d %H:%M:%S} 的快照，原生已處理 {diff['processed']:+,} 例，"
+                  f"原生驅動崩潰 {diff.get('driver_crash', 0):+,} 例，"
                   f"交叉已查 {diff['checked']:+,} 例，雙向相同 {diff['both']:+,} 例，"
                   f"僅 MTK 自播相同 {diff.get('mtk_only', 0):+,} 例。\n\n")
     errors = len(report["unresolved"])
@@ -248,6 +251,9 @@ def render(report):
     if loader_errors:
         layout_note += f"其中 {loader_errors:,} 例原廠自播與匯出另有重複範本指標的載入錯誤。"
     slow = report["totals"]["native"]["slow_skipped"]
+    crashed = report["totals"]["native"].get("driver_crash", 0)
+    crash_note = (f"Vulkan 有 {crashed} 例原生驅動崩潰（`DriverCrash`），已保留逐例證據。"
+                  "這些測項未取得完整 QPA 結果，不計入 Pass、Fail、逾時或交叉錄放。" if crashed else "")
     placed = report["verified_outputs"].get("Vulkan_bda_placement_cases", 0)
     bda = (f"Vulkan 雙向相同的案例中，{placed:,} 例使用固定裝置位址配置，"
            "未驗證原廠播放器在任意位址下的相容性。" if placed else "")
@@ -258,7 +264,7 @@ def render(report):
         f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作 `vkGetMemoryFdKHR`。"
         f"{layout_note}所有單向案例均保留 `cross_error` 及另一方向的讀回結果。"
         "「僅 MTK 自播相同」指原廠未實作該 Vulkan 呼叫或未記錄該類範本資料，MTK 錄製與自播的讀回均符合原生。這些案例計入已查，單獨列計。"
-        f"{bda}"
+        f"{bda}{crash_note}"
         f"原生單次繪製逾 5 秒共 {slow} 例，未列入 Pass 或交叉檢查。"
         f"GLES 有 {timing} 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。"
         f"其他待查交叉問題共 {errors} 例。\n\n"
