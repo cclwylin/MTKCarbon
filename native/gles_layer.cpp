@@ -1327,11 +1327,35 @@ extern "C" void GL_APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x,
     packet.append(noErrors);
 }
 
+static bool uniformProbe() {
+    return commands() && std::getenv("MTK_GLES_UNIFORM_PROBE");
+}
+// Capture the real program binding. Location -1 is a no-op with a program,
+// but can still raise INVALID_OPERATION without one. Defer the result until
+// the application queries it, without clearing the driver's error flag.
+static void beginUniformProbe() {
+    event(0x113u, state(GL_CURRENT_PROGRAM));
+    awaitingProbeError = true;
+}
+template <class... Args> static void recordUniform(unsigned code, Args... args) {
+    if (uniformProbe())
+        beginUniformProbe();
+    recordGL(code, args...);
+}
+
 // Vector and matrix payloads store the number of scalar elements, so a count
 // of six mat3x4 uniforms contributes 72 floats to the wire packet.
 static void uniformArray(uint32_t code, GLint location, GLsizei count, const void *data,
                          unsigned components, int transpose = -1, const GLuint *program = nullptr) {
-    if (!commands() || !count || location == -1)
+    if (!commands())
+        return;
+    if (!program && uniformProbe()) {
+        if ((count != 1 && count != 2) || !data || transpose > 0) {
+            event(0x105u);
+            return;
+        }
+        beginUniformProbe();
+    } else if (!count || location == -1)
         return;
     if (!data || count < 0 || unsigned(count) > 65536 / components || transpose > 1) {
         event(0xffffffffu);
@@ -1824,12 +1848,24 @@ GL_EVENT(glBufferSubData, (GLenum t, GLintptr start, GLsizeiptr size, const void
                  record.append(noErrors);
              }
          })
+static void recordUniformLocation(GLuint program, const GLchar *name, GLint result) {
+    auto length = name ? std::strlen(name) : 0;
+    if (!length || length > 4096 || result < 0) {
+        event(0x105u);
+        return;
+    }
+    Packet packet(0x4a, program, token);
+    packet.blob(name, length);
+    packet.fields(noErrors, result);
+}
 // The location probes use a single inactive name. A -1 result alone does
 // not indicate failure: the subsequent application glGetError distinguishes it.
 #define LOCATION_PROBE(fn, op)                                                                    \
     extern "C" GLint GL_APIENTRY fn(GLuint program, const GLchar *name) {                          \
         GLint result = gl<decltype(&fn)>(#fn)(program, name);                                      \
-        if (shaderProbe() && name && !std::strcmp(name, "test") && result == -1)                  \
+        if (op == 0x4a && uniformProbe())                                                         \
+            recordUniformLocation(program, name, result);                                          \
+        else if (shaderProbe() && name && !std::strcmp(name, "test") && result == -1)             \
             rejectShaderCall(op, program, uint32_t(result));                                      \
         else if (shaderProbe())                                                                   \
             event(0x105u);                                                                        \
@@ -1944,12 +1980,12 @@ static void recordUniform1f(GLint location, GLfloat x) {
             }
         }
     }
-    recordGL(0x6f, location, x);
+    recordUniform(0x6f, location, x);
 }
 GL_EVENT(glUniform1f, (GLint i, GLfloat x), (i, x), recordUniform1f(i, x))
-GL_EVENT(glUniform1i, (GLint i, GLint x), (i, x), recordGL(0x71, i, x))
+GL_EVENT(glUniform1i, (GLint i, GLint x), (i, x), recordUniform(0x71, i, x))
 GL_EVENT(glUniform4f, (GLint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d), (i, a, b, c, d),
-         recordGL(0x7b, i, a, b, c, d))
+         recordUniform(0x7b, i, a, b, c, d))
 GL_EVENT(glClearDepthf, (GLfloat value), (value), recordGL(17, value))
 GL_EVENT(glClearStencil, (GLint value), (value), recordGL(18, value))
 GL_EVENT(glDepthFunc, (GLenum x), (x), recordGL(34, x))
@@ -2091,7 +2127,7 @@ GL_EVENT(glUseProgram, (GLuint id), (id),
                                      (state(GL_TRANSFORM_FEEDBACK_ACTIVE) &&
                                       !state(GL_TRANSFORM_FEEDBACK_PAUSED))))
              rejectShaderCall(130, id);
-         else if (id || compute || graphics) recordGL(130, id))
+         else if (id || compute || graphics || uniformProbe()) recordGL(130, id))
 GL_EVENT(glGenProgramPipelines, (GLsizei n, GLuint *ids), (n, ids), names(0x101, n, ids, true))
 GL_EVENT(glDeleteProgramPipelines, (GLsizei n, const GLuint *ids), (n, ids),
          names(0xfb, n, ids, false))
@@ -2298,12 +2334,12 @@ PROGRAM_MATRIX(glProgramUniformMatrix4x3fv, 0x131, 12)
 #undef PROGRAM_MATRIX
 
 GL_EVENT(glUniform1ui, (GLint location, GLuint value), (location, value),
-         recordGL(0xdf, location, value))
-GL_EVENT(glUniform2ui, (GLint i, GLuint x, GLuint y), (i, x, y), recordGL(0xe1, i, x, y))
+         recordUniform(0xdf, location, value))
+GL_EVENT(glUniform2ui, (GLint i, GLuint x, GLuint y), (i, x, y), recordUniform(0xe1, i, x, y))
 GL_EVENT(glUniform3ui, (GLint i, GLuint x, GLuint y, GLuint z), (i, x, y, z),
-         recordGL(0xe3, i, x, y, z))
+         recordUniform(0xe3, i, x, y, z))
 GL_EVENT(glUniform4ui, (GLint i, GLuint x, GLuint y, GLuint z, GLuint w), (i, x, y, z, w),
-         recordGL(0xe5, i, x, y, z, w))
+         recordUniform(0xe5, i, x, y, z, w))
 GL_EVENT(glUniformBlockBinding, (GLuint program, GLuint index, GLuint slot), (program, index, slot),
          if (shaderProbe()) {
              GLint count = 0;
@@ -2643,11 +2679,11 @@ GL_EVENT(glPolygonOffset, (GLfloat a, GLfloat b), (a, b), recordGL(91, a, b))
 GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d), recordGL(100, a, b, c, d))
 GL_EVENT(glStencilMaskSeparate, (GLenum a, GLuint b), (a, b), recordGL(102, a, b))
 GL_EVENT(glStencilOpSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(104, a, b, c, d))
-GL_EVENT(glUniform2f, (GLint a, GLfloat b, GLfloat c), (a, b, c), recordGL(115, a, b, c))
-GL_EVENT(glUniform2i, (GLint a, GLint b, GLint c), (a, b, c), recordGL(117, a, b, c))
-GL_EVENT(glUniform3f, (GLint a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(119, a, b, c, d))
-GL_EVENT(glUniform3i, (GLint a, GLint b, GLint c, GLint d), (a, b, c, d), recordGL(121, a, b, c, d))
-GL_EVENT(glUniform4i, (GLint a, GLint b, GLint c, GLint d, GLint e), (a, b, c, d, e), recordGL(125, a, b, c, d, e))
+GL_EVENT(glUniform2f, (GLint a, GLfloat b, GLfloat c), (a, b, c), recordUniform(115, a, b, c))
+GL_EVENT(glUniform2i, (GLint a, GLint b, GLint c), (a, b, c), recordUniform(117, a, b, c))
+GL_EVENT(glUniform3f, (GLint a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordUniform(119, a, b, c, d))
+GL_EVENT(glUniform3i, (GLint a, GLint b, GLint c, GLint d), (a, b, c, d), recordUniform(121, a, b, c, d))
+GL_EVENT(glUniform4i, (GLint a, GLint b, GLint c, GLint d, GLint e), (a, b, c, d, e), recordUniform(125, a, b, c, d, e))
 // Do not consume the application's glGetError or copy client bytes for a
 // rejected upload. A null pointer with an unpack buffer bound is offset zero.
 static GLenum compressedImage2DError(GLenum t, GLint level, GLenum fmt, GLsizei w,
@@ -3136,7 +3172,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
         (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE") ||
          std::getenv("MTK_GLES_TEXPARAM_PROBE") || std::getenv("MTK_GLES_TEXTURE_PROBE") ||
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
-         std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE")))
+         std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE") ||
+         std::getenv("MTK_GLES_UNIFORM_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
@@ -3211,6 +3248,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glCopyBufferSubData);
     if (std::getenv("MTK_GLES_LOCATION_PROBE")) {
         HOOK(glGetAttribLocation);
+    }
+    if (std::getenv("MTK_GLES_LOCATION_PROBE") || std::getenv("MTK_GLES_UNIFORM_PROBE")) {
         HOOK(glGetUniformLocation);
     }
     HOOK(glBindAttribLocation);

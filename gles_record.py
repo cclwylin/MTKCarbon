@@ -57,7 +57,8 @@ def environment(proxy, rgba=None):
     for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
                   "MTK_GLES_TEXPARAM_PROBE",
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE",
-                  "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE", "MTK_GLES_LOCATION_PROBE"):
+                  "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE", "MTK_GLES_LOCATION_PROBE",
+                  "MTK_GLES_UNIFORM_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if "MTK_GLES_BUFFER_READ" in env:
@@ -299,8 +300,69 @@ def shader_error_packet(op, a, b, c, error, binary=None):
             + result + pack("IQI", 0x0200003C, 0, error))
 
 
+# These negative cases share a shader with five non-array uniforms. Resolve
+# the locations the application queried rather than assuming numeric slots.
+PROBE_UNIFORMS = {
+    b"vec4_v": (0x7B, 0x7C), b"ivec4_f": (0x7D, 0x7E), b"uvec4_f": (0xE5, 0xE6),
+    b"mat4_v": (0x81,), b"sampler_f": (0x71, 0x72),
+}
+PROBE_MATRICES = {
+    0x7F: 4, 0x80: 9, 0x81: 16, 0xE8: 6, 0xE9: 8, 0xEA: 6,
+    0xEB: 12, 0xEC: 8, 0xED: 12,
+}
+
+
+def uniform_probe_packet(log, offset, locations):
+    """Check the dEQP uniform payload and the application's next glGetError."""
+    if offset + 16 > len(log):
+        raise ValueError("truncated GLES uniform probe")
+    program, tag, size = struct.unpack_from("<III", log, offset + 4)
+    start = offset + 16
+    end = start + size
+    if tag != 0x102 or not 20 <= size <= 168 or end + 8 > len(log):
+        raise ValueError("invalid GLES uniform packet")
+    marker, error = struct.unpack_from("<II", log, end)
+    command, location = struct.unpack_from("<Ii", log, start)
+    op = command ^ 0x02000000
+    matrix = op in PROBE_MATRICES
+    if 0x6F <= op <= 0x7E:
+        width = 1 + (op - 0x6F) // 4
+    elif 0xDF <= op <= 0xE6:
+        width = 1 + (op - 0xDF) // 2
+    elif matrix:
+        width = PROBE_MATRICES[op]
+    else:
+        raise ValueError("unexpected GLES uniform opcode")
+    count, header = 1, 8
+    if matrix or op % 2 == 0:  # Non-matrix opcodes pair each value setter with its vector form.
+        header = 32 if matrix else 28
+        if size < header + 8:
+            raise ValueError("short GLES uniform vector")
+        count = struct.unpack_from("<I", log, start + 8)[0]
+        ptr, elements = struct.unpack_from("<QQ", log, start + header - 16)
+        if (count not in (1, 2) or ptr != PTR or elements != count * width
+                or (matrix and any(log[start + 12:start + 16]))):
+            raise ValueError("invalid GLES uniform vector")
+    # The probes use zero-filled scalars, vectors and matrices. The last
+    # eight bytes are the ordinary recorder's placeholder error count.
+    if size != header + count * width * 4 + 8 or any(log[start + header:end]):
+        raise ValueError("unexpected GLES uniform probe data")
+    if location == -1 and count == 1:
+        valid = bool(program)
+    elif location == -2 and program and count == 1:
+        valid = False
+    elif program and (program, location) in locations:
+        valid = count == 1 and op in PROBE_UNIFORMS[locations[program, location]]
+    else:
+        raise ValueError("unknown GLES uniform probe location")
+    if marker != 0x10A or error != (0 if valid else 0x502):
+        raise ValueError("unverified GLES uniform error")
+    errors = pack("QI", 1, error) if error else pack("Q", 0)
+    return log[start:end - 8] + errors + pack("IQI", 0x0200003C, 0, error), end + 8, bool(error)
+
+
 def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
-           shader_probe=False,
+           shader_probe=False, uniform_probe=False,
            buffer_upload="sub_data", buffer_usage=0x88E5):
     if buffer_read:
         # GL_STREAM, STATIC and DYNAMIC, each with DRAW, READ or COPY.
@@ -333,6 +395,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
     presented = False
     rejected_indirect = False
     rejected_shader = False
+    rejected_uniform = False
+    uniform_locations = {}
     shader_binary = None
     commands = bytearray()
     map_reads = []
@@ -356,6 +420,13 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
+        if code == 0x113:
+            if not uniform_probe:
+                raise ValueError("unexpected GLES uniform probe")
+            packet, offset, rejected = uniform_probe_packet(log, offset, uniform_locations)
+            commands += packet
+            rejected_uniform |= rejected
+            continue
         if code == 0x112:
             if not shader_probe or offset + 28 > len(log):
                 raise ValueError("unexpected or truncated GLES shader probe")
@@ -414,6 +485,16 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             if length < 12 or length % 4 or end > len(log) or log[offset + 11] != 2:
                 raise ValueError("invalid GLES packet")
             op = struct.unpack_from("<I", log, offset + 8)[0] & 0xFFFFFF
+            if op == 0x4A and uniform_probe:
+                if length < 40:
+                    raise ValueError("short GLES uniform query")
+                program, ptr, n = struct.unpack_from("<IQQ", log, offset + 12)
+                errors, location = struct.unpack_from("<Qi", log, end - 12)
+                name = log[offset + 32:offset + 32 + n]
+                if (not program or ptr != PTR or errors or location < 0 or length != 36 + ((n + 3) & ~3)
+                        or name not in PROBE_UNIFORMS
+                        or uniform_locations.setdefault((program, location), name) != name):
+                    raise ValueError("invalid GLES uniform query")
             if op == 0xBB:
                 if not shader_probe or length < 60:
                     raise ValueError("unexpected GLES program binary export")
@@ -612,6 +693,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
         raise ValueError("missing GLES indirect draw probe")
     if shader_probe and not rejected_shader:
         raise ValueError("missing GLES shader probe")
+    if uniform_probe and not rejected_uniform:
+        raise ValueError("missing GLES uniform probe")
     if dispatched and drawn and (typed or not seen):
         raise ValueError("mixed graphics and compute workloads are unsupported")
     if buffer_read:
@@ -666,6 +749,7 @@ def record(command, out, rgba=None, frames=1):
             format_probe=os.getenv("MTK_GLES_FORMAT_PROBE") == "1",
             indirect_probe=env.get("MTK_GLES_INDIRECT_PROBE") == "1",
             shader_probe=env.get("MTK_GLES_SHADER_PROBE") == "1",
+            uniform_probe=env.get("MTK_GLES_UNIFORM_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
             raise ValueError("incomplete GLES live output")

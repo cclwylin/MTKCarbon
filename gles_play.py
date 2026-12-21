@@ -1059,9 +1059,13 @@ class Player:
                 n, kind = (op - 0x6F) // 4 + 1, "i" if (op - 0x6F) & 2 else "f"
             data = s.take(n * 4)
             values = struct.unpack("<" + ("I" if kind == "ui" else kind) * n, data)
-            require(not s.get("Q"), "recorded uniform error")
+            errors = s.get("Q")
+            name, fmt = f"glUniform{n}{kind}", "i" + ("u" if kind == "ui" else kind) * n
+            if errors:
+                self.rejected_uniform(errors, loc, name, fmt, values, data)
+                return
             program, location = c.uniform_target(loc)
-            c.fn(f"glUniform{n}{kind}", "i" + ("u" if kind == "ui" else kind) * n)(location, *values)
+            c.fn(name, fmt)(location, *values)
             c.remember_uniform(program, location, kind, data)
         elif op in (
             0x70,
@@ -1085,9 +1089,13 @@ class Player:
             require(token and count <= 4096, "unsupported GL uniform count")
             data = s.blob(4, 65536)
             require(len(data) == count * 4 * components, "GL uniform array length")
-            require(not s.get("Q"), "recorded uniform error")
+            errors = s.get("Q")
+            name, args = f"glUniform{components}{kind}v", (count, C.create_string_buffer(data))
+            if errors:
+                self.rejected_uniform(errors, loc, name, "iip", args, data, count)
+                return
             program, location = c.uniform_target(loc)
-            c.fn(f"glUniform{components}{kind}v", "iip")(location, count, C.create_string_buffer(data))
+            c.fn(name, "iip")(location, *args)
             c.remember_uniform(program, location, kind, data, count)
         elif op in (0x7F, 0x80, 0x81, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED):
             dims = {
@@ -1110,9 +1118,14 @@ class Player:
             data = s.blob(4, 65536)
             require(len(data) == columns * rows * count * 4, "GL matrix array length")
             dim = str(rows) if columns == rows else f"{columns}x{rows}"
-            require(not s.get("Q"), "recorded uniform matrix error")
+            errors = s.get("Q")
+            name, args = f"glUniformMatrix{dim}fv", (count, transpose, C.create_string_buffer(data))
+            if errors:
+                require(not transpose, "unexpected rejected matrix transpose")
+                self.rejected_uniform(errors, loc, name, "iibp", args, data, count)
+                return
             program, location = c.uniform_target(loc)
-            c.fn(f"glUniformMatrix{dim}fv", "iibp")(location, count, transpose, C.create_string_buffer(data))
+            c.fn(name, "iibp")(location, *args)
             c.remember_uniform(program, location, "f", data, count, columns if transpose else 0)
         elif op in (0xAA, 0xF5, 0x9A, 0xA1):
             self.sync(op)
@@ -3782,6 +3795,40 @@ class Player:
         for table in (c.uniform_locations, c.uniform_names, c.array_bindings):
             for entry in [entry for entry in table if entry[0] == key]:
                 del table[entry]
+
+    def rejected_uniform(self, errors, loc, name, fmt, args, data, count=1):
+        """Check a negative glUniform call without advancing the successful write history."""
+        s, c = self.s, self.ctx
+        require(errors == 1 and s.get() == 0x502 and
+                s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
+                "inconsistent uniform error query")
+        require(count in (1, 2) and not any(data) and not c.bound_pipeline,
+                "unexpected rejected uniform payload")
+        program, location = c.uniform_target(loc)
+        require(c.binding(0x8B8D) == (program or 0), "unexpected current program")
+        if loc in (0xFFFFFFFF, 0xFFFFFFFE):
+            # -1 is ignored with a current program. Without one it is an error.
+            require(count == 1 and location == I(loc).value and
+                    (bool(program) == (loc == 0xFFFFFFFE)), "unexpected negative uniform location")
+        else:
+            key = (c.bound_program, loc)
+            uniform = c.uniform_names.get(key)
+            require(program and uniform and c.uniform_locations.get(key) == location and location >= 0,
+                    "unknown uniform error target")
+            index = U(0xFFFFFFFF)
+            c.fn("glGetUniformIndices", "uipp")(program, 1, (C.c_char_p * 1)(uniform), C.byref(index))
+            require(index.value != 0xFFFFFFFF, "unknown active uniform")
+            query = c.fn("glGetActiveUniformsiv", "uipup")
+            size, typ = I(), I()
+            query(program, 1, C.byref(index), 0x8A38, C.byref(size))
+            query(program, 1, C.byref(index), 0x8A37, C.byref(typ))
+            # Only non-array vec4, ivec4, uvec4, mat4 and sampler2D probes.
+            setters = {0x8B52: ("4f", "4fv"), 0x8B55: ("4i", "4iv"), 0x8DC8: ("4ui", "4uiv"),
+                       0x8B5C: ("Matrix4fv",), 0x8B5E: ("1i", "1iv")}
+            require(size.value == 1 and typ.value in setters and
+                    (count > 1 or name.removeprefix("glUniform") not in setters[typ.value]),
+                    "uniform call does not explain recorded error")
+        self.buffer_probe_error(name, fmt, (location, *args), 0x502)
 
     def program_uniform(self, op):
         """glProgramUniform targets its explicit program, independent of glUseProgram."""
