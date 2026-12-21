@@ -1824,6 +1824,20 @@ GL_EVENT(glBufferSubData, (GLenum t, GLintptr start, GLsizeiptr size, const void
                  record.append(noErrors);
              }
          })
+// The location probes use a single inactive name. A -1 result alone does
+// not indicate failure: the subsequent application glGetError distinguishes it.
+#define LOCATION_PROBE(fn, op)                                                                    \
+    extern "C" GLint GL_APIENTRY fn(GLuint program, const GLchar *name) {                          \
+        GLint result = gl<decltype(&fn)>(#fn)(program, name);                                      \
+        if (shaderProbe() && name && !std::strcmp(name, "test") && result == -1)                  \
+            rejectShaderCall(op, program, uint32_t(result));                                      \
+        else if (shaderProbe())                                                                   \
+            event(0x105u);                                                                        \
+        return result;                                                                            \
+    }
+LOCATION_PROBE(glGetAttribLocation, 0x39)
+LOCATION_PROBE(glGetUniformLocation, 0x4a)
+#undef LOCATION_PROBE
 GL_EVENT(
     glBindAttribLocation, (GLuint program, GLuint index, const GLchar *attribute),
     (program, index, attribute), if (commands()) {
@@ -3178,6 +3192,10 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDrawRangeElements);
     HOOK(glBufferSubData);
     HOOK(glCopyBufferSubData);
+    if (std::getenv("MTK_GLES_LOCATION_PROBE")) {
+        HOOK(glGetAttribLocation);
+        HOOK(glGetUniformLocation);
+    }
     HOOK(glBindAttribLocation);
     HOOK(glDrawArrays);
     HOOK(glDrawElements);

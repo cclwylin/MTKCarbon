@@ -611,6 +611,9 @@ def cross_environment(name):
                     r"|get_sampler_parameter(iv|fv|Iiv|Iuiv)|(sampler_parameter|srgb_decode_samplerparameter)"
                     r"(i|iv|f|fv|Iiv|Iuiv))", name):
         env["MTK_GLES_SHADER_PROBE"] = "1"
+    if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                    r"\.shader\.get_(attrib|uniform)_location", name):
+        env["MTK_GLES_SHADER_PROBE"] = env["MTK_GLES_LOCATION_PROBE"] = "1"
     if name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and ".texture." in name:
         # Keep the native ES 3.2 cube-array target. Dropping to 3.1 rejects
         # the target before the driver can validate the ETC2 image size.

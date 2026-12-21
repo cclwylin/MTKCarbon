@@ -57,7 +57,7 @@ def environment(proxy, rgba=None):
     for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
                   "MTK_GLES_TEXPARAM_PROBE",
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE",
-                  "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE"):
+                  "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE", "MTK_GLES_LOCATION_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if "MTK_GLES_BUFFER_READ" in env:
@@ -260,6 +260,8 @@ def shader_error_packet(op, a, b, c, error, binary=None):
         args = sampler_error_args(op, a, b, c, error)
     elif not a or (c and op not in (0xD1, 0xD2)):
         raise ValueError("invalid GLES shader probe arguments")
+    elif op in (0x39, 0x4A) and b == 0xFFFFFFFF and error in (0, 0x501, 0x502):
+        args = pack("IQQ", a, PTR, 4) + b"test"
     elif op == 0xBB and b <= 16 << 20 and error == 0x502:
         # Rejected exports have pointer tokens but no outputs.
         args = pack("IIQQQ", a, b, PTR, PTR, PTR)
@@ -285,6 +287,8 @@ def shader_error_packet(op, a, b, c, error, binary=None):
     else:
         raise ValueError("unverified GLES shader probe error")
     result = pack("I", 0) if op == 26 else b""
+    if op in (0x39, 0x4A):
+        result = pack("I", b)
     errors = pack("QI", 1, error) if error else pack("Q", 0)
     return (pack("I", 0x02000000 | op) + args + errors
             + result + pack("IQI", 0x0200003C, 0, error))

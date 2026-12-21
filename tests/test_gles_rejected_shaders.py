@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from gles_play import Player, Stream
 from gles_coverage import cross_environment
+from gles_record import shader_error_packet
 
 
 def words(*xs):
@@ -84,6 +85,24 @@ class RejectedShaderTests(unittest.TestCase):
             p, call = self.prepare(words(2, 1, 0, 0x502), 0x502, active=True)
             p.gl(op)
             call.assert_called_once_with(20)
+
+    def test_locations_separate_error_from_inactive_return(self):
+        for op in (0x39, 0x4A):
+            for error in (0x501, 0x502):
+                packet = shader_error_packet(op, 2, 0xFFFFFFFF, 0, error)
+                self.assertEqual(packet[-20:], words(0xFFFFFFFF, 0x0200003C, 0, 0, error))
+                for recorded, live, result in ((error, error, -1), (0, error, -1),
+                                               (error, 0, -1), (error, error, 0)):
+                    p, call = self.prepare(packet[4:-16], recorded, live=live)
+                    call.return_value = result
+                    if recorded == live == error and result == -1:
+                        p.gl(op)
+                        self.assertEqual(call.call_args.args[0], 20)
+                        self.assertEqual(call.call_args.args[1].value, b"test")
+                        self.assertEqual(p.s.get("IQI"), (0x0200003C, 0, error))
+                    else:
+                        with self.assertRaises(ValueError):
+                            p.gl(op)
 
     def test_probe_is_limited_to_specific_negative_cases(self):
         prefix = "dEQP-GLES31.functional.debug.negative_coverage."

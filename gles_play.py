@@ -1028,8 +1028,20 @@ class Player:
             require(
                 program in c.objects and token, "unknown program for uniform location"
             )
-            name = C.create_string_buffer(s.blob(limit=4096))
-            s.take(8)
+            raw = s.blob(limit=4096)
+            name = C.create_string_buffer(raw)
+            errors = s.get("Q")
+            if errors:
+                code, loc = s.get("II")
+                require(errors == 1 and code in (0x501, 0x502) and raw == b"test" and loc == 0xFFFFFFFF
+                        and s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, code),
+                        "invalid recorded location error")
+                fn = "glGetAttribLocation" if op == 0x39 else "glGetUniformLocation"
+                c.check()
+                actual = c.fn(fn, "up", I)(c.objects[program], name)
+                require(c.fn("glGetError", "", U)() == code and actual == -1,
+                        "shader location error mismatch")
+                return
             loc = s.get()
             if op == 0x39:
                 actual = c.fn("glGetAttribLocation", "up", I)(c.objects[program], name)
