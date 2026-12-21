@@ -2302,6 +2302,41 @@ GL_EVENT(glCompressedTexSubImage2D,
                  rec.append(noErrors);
              }
          })
+// Compressed uploads supply their byte count for all slices, independent
+// of the unpack alignment used by uncompressed texture data.
+static void compressedTexture3D(GLenum target, GLint level, GLint x, GLint y, GLint z,
+                                GLsizei w, GLsizei h, GLsizei d, GLint border, GLenum format,
+                                GLsizei size, const void *data, bool subImage) {
+    if (!commands())
+        return;
+    const bool pbo = state(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+    if ((target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY &&
+         target != GL_TEXTURE_CUBE_MAP_ARRAY) || level < 0 || border || x < 0 || y < 0 || z < 0 ||
+        w < 0 || h < 0 || d < 0 || w > 8192 || h > 8192 || d > 2048 ||
+        size < 0 || size_t(size) > maxBuffer || (!pbo && !data && subImage && size)) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(subImage ? 0x9c : 0x9b, target, level);
+    if (subImage)
+        packet.fields(x, y, z, w, h, d, format);
+    else
+        packet.fields(format, w, h, d, border);
+    packet.fields(size, pbo ? uint64_t(data) : data ? token : uint64_t(0));
+    if (data)
+        packet.blob(data, pbo ? 0 : size);
+    packet.append(noErrors);
+}
+GL_EVENT(glCompressedTexImage3D,
+         (GLenum t, GLint level, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLint border,
+          GLsizei size, const void *p),
+         (t, level, fmt, w, h, d, border, size, p),
+         compressedTexture3D(t, level, 0, 0, 0, w, h, d, border, fmt, size, p, false))
+GL_EVENT(glCompressedTexSubImage3D,
+         (GLenum t, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
+          GLenum fmt, GLsizei size, const void *p),
+         (t, level, x, y, z, w, h, d, fmt, size, p),
+         compressedTexture3D(t, level, x, y, z, w, h, d, 0, fmt, size, p, true))
 // The pointer in 3D texture packets is either an offset into the unpack
 // buffer or a presence flag followed by all slices of the client upload.
 static void texture3D(GLenum target, GLint level, GLint internal, GLint x, GLint y, GLint z,
@@ -2413,6 +2448,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glUniform3i);
     HOOK(glUniform4i);
     HOOK(glCompressedTexImage2D);
+    HOOK(glCompressedTexImage3D);
+    HOOK(glCompressedTexSubImage3D);
     HOOK(glLineWidth);
     HOOK(glGenSamplers);
     HOOK(glDeleteSamplers);

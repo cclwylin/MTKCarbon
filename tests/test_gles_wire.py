@@ -19,6 +19,45 @@ def stream(payload, external=None):
 
 
 class GLESWireTests(unittest.TestCase):
+    def test_compressed_3d_uploads_keep_all_slices_and_next_packet(self):
+        # Two 12x10 ASTC array layers, one 16-byte block apiece.
+        raw = bytes(range(32))
+        for op, name, fmt, args in (
+            (0x9B, "glCompressedTexImage3D", "uiuiiiiip", (0x8C1A, 0, 0x93BC, 12, 10, 2, 0, 32)),
+            (0x9C, "glCompressedTexSubImage3D", "uiiiiiiiuip", (0x8C1A, 0, 0, 0, 1, 12, 10, 2, 0x93BC, 32)),
+        ):
+            with self.subTest(op=op):
+                player = Player.__new__(Player)
+                player.ctx = SimpleNamespace(unpack_offsets=set(), bindings={}, fn=Mock())
+                end = words(0, 0, 0x0200003C)
+                player.s = stream(words(*args, PTR, 0, len(raw), 0) + raw + end)
+                player.image(op)
+                player.ctx.fn.assert_called_once_with(name, fmt)
+                player.ctx.fn.return_value.assert_called_once_with(*args, raw)
+                self.assertEqual(player.s.get(), 0x0200003C)
+                player.ctx.fn.reset_mock()
+                player.s = stream(words(*args, PTR, 0, 16, 0) + raw[:16] + end)
+                with self.assertRaisesRegex(ValueError, "compressed texture length"):
+                    player.image(op)
+                player.ctx.fn.assert_not_called()
+
+    def test_compressed_array_unpack_offsets_are_not_client_pointers(self):
+        player = Player.__new__(Player)
+        player.ctx = SimpleNamespace(unpack_offsets=set(), bindings={0x88EC: 3},
+                                     buffer_sizes={3: 48}, fn=Mock())
+        args = (0x8C1A, 0, 0x93BC, 12, 10, 2, 0, 32)
+        for offset in (0, 16):
+            player.s = stream(words(*args, offset, 0) + (bytes(8) if offset else b"")
+                              + words(0, 0, 0x0200003C))
+            player.image(0x9B)
+            player.ctx.fn.return_value.assert_called_once_with(*args, offset)
+            self.assertEqual(player.s.get(), 0x0200003C)
+            player.ctx.fn.reset_mock()
+        player.s = stream(words(*args, 17, 0, 0, 0, 0, 0))
+        with self.assertRaisesRegex(ValueError, "compressed PBO range"):
+            player.image(0x9B)
+        player.ctx.fn.assert_not_called()
+
     def indirect_player(self, indexed, instances=10000, reserved=0):
         player = Player.__new__(Player)
         command = words(6, instances, 2, 0, reserved) if indexed else words(6, instances, 0, reserved)

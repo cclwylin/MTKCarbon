@@ -933,6 +933,7 @@ class Player:
             105,
             0x15,
             0x16,
+            0x9B,
             0x9C,
             0xAC,
             0xD4,
@@ -2289,27 +2290,38 @@ class Player:
                 live = c.binding(0x8069)  # GL_TEXTURE_BINDING_2D
                 if live:
                     c.levels_2d.setdefault(live, {})[args[1]] = w, h
-        elif op in (0x15, 0x16, 0x9C):
+        elif op in (0x15, 0x16, 0x9B, 0x9C):
             require(not c.unpack_offsets, "nontrivial texture unpack layout")
             name, fmt = {
                 0x15: ("CompressedTexImage2D", "uiuiiii"),
                 0x16: ("CompressedTexSubImage2D", "uiiiiiui"),
+                0x9B: ("CompressedTexImage3D", "uiuiiiii"),
                 0x9C: ("CompressedTexSubImage3D", "uiiiiiiiui"),
             }[op]
             args = s.get(f"{len(fmt)}I")
             require(args[-1] <= 128 << 20, "oversized compressed texture")
+            if op in (0x9B, 0x9C):
+                w, h, d = args[3:6] if op == 0x9B else args[5:8]
+                require(args[0] in (0x806F, 0x8C1A, 0x9009) and w <= 8192
+                        and h <= 8192 and d <= 2048 and (op != 0x9B or args[6] == 0),
+                        "invalid compressed texture dimensions")
             token = s.get("Q")
             if c.bindings.get(0x88EC):
+                if op in (0x9B, 0x9C):
+                    require(token + args[-1] <= c.buffer_sizes.get(c.bindings[0x88EC], 0),
+                            "compressed PBO range")
                 if token:
                     require(not s.blob(), "unexpected compressed PBO payload")
                 data = token
             else:
                 data = s.blob(limit=128 << 20) if token else None
                 require(
-                    (data is None and op == 0x15) or data and len(data) == args[-1],
+                    (data is None and op in (0x15, 0x9B)) or len(data or b"") == args[-1],
                     "compressed texture length",
                 )
+            require(not s.get("Q"), "recorded compressed texture error")
             c.fn("gl" + name, fmt + "p")(*args, data)
+            return
         elif op == 0xAC:
             target, slot, tex, level, layer = s.get("5I")
             require(not tex or tex in c.textures, "unknown texture layer")
