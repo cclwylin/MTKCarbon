@@ -1,5 +1,6 @@
 """Exercise the real GLES decoder and trim writer with a one-pixel stand-in for EGL."""
 
+import json
 import unittest
 from hashlib import sha256
 from pathlib import Path
@@ -7,8 +8,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from bundle import read_parts
-from gles_record import DISPLAY, OK, PTR, SURFACE, egl, metadata, pack, setup
+from gles_record import CONTEXT, DISPLAY, OK, PTR, SURFACE, egl, metadata, pack, setup
 from gles_trim import trim
+from trim_regions import publish
 
 
 class Pbuffer:
@@ -43,6 +45,12 @@ class Pbuffer:
 
 SETUP = setup(1, 1, 2, b"".join(pack("II", k, 8) for k in range(0x3021, 0x3025)))
 SWAP = egl(20, "QQII", DISPLAY, SURFACE, OK, 1)
+TEARDOWN = (
+    egl(16, "QQQQII", DISPLAY, 0, 0, 0, OK, 1)
+    + egl(6, "QQII", DISPLAY, CONTEXT, OK, 1)
+    + egl(7, "QQII", DISPLAY, SURFACE, OK, 1)
+    + egl(21, "QII", DISPLAY, OK, 1)
+)
 READ = pack("7IQQ", 0x0200005C, 0, 0, 1, 1, 0x1908, 0x1401, PTR, 0)
 EMPTY = READ + pack("Q", 0)
 # A fake swap inside a host result must never be counted as an API call.
@@ -70,6 +78,7 @@ class GLESTrimTests(unittest.TestCase):
 
     def test_frame_range_preserves_prefix_and_strips_pixels(self):
         result = trim(self.src, self.dst, 1, 2)
+        self.assertNotIn("regions", result)
         self.assertEqual(result["source_frames"], 4)
         self.assertEqual(result["prefix_draws"], 3)
         self.assertEqual(result["draws"], 6)
@@ -85,6 +94,39 @@ class GLESTrimTests(unittest.TestCase):
         self.assertEqual(result["draws"], 2)
         want = SETUP + commands(0) + commands(1, (1, 2)) + EMPTY + SWAP
         self.assertEqual(next(read_parts(self.dst))[1], part(want))
+        regions = result["regions"]
+        self.assertIn("previous source eglSwapBuffers", regions["basis"])
+        # Eight setup packets, including config metadata, then four prefix commands.
+        self.assertEqual(regions["init"], {"first_uid": 0, "last_uid": 11, "record_count": 12})
+        self.assertEqual(regions["roi"], {"first_uid": 12, "last_uid": 16, "record_count": 5})
+        self.assertEqual(regions["shader_roi"], dict(
+            first_uid=13, last_uid=14, first_record="glDrawArrays", last_record="glDrawArrays",
+            record_count=2, recorded_draws=2, recorded_dispatches=0))
+        self.assertIsNone(regions["teardown"])
+
+    def test_sidecar_alias_includes_counts_and_skips_prefix_draws(self):
+        self.src.write_bytes(part(SETUP + commands(0) + SWAP + commands(1, ()) + SWAP))
+        result = trim(self.src, self.dst, 1, 1)
+        dest = self.dst.with_name("published.pvrcbn")
+        publish(self.dst, dest, dict(source=str(self.src), frame_range=[1, 1],
+                                     draw_range=None, result=result))
+        regions = json.loads(dest.with_suffix(".json").read_text())["regions"]
+        self.assertEqual(regions["init"]["recorded_draws"], 3)
+        self.assertEqual(regions["frame_roi"], regions["roi"])
+        self.assertEqual(regions["frame_roi"]["recorded_draws"], 0)
+        self.assertIsNone(regions["shader_roi"])
+
+    def test_first_frame_regions_include_setup_and_retained_teardown(self):
+        self.src.write_bytes(part(SETUP + commands(0) + SWAP + commands(1) + SWAP + TEARDOWN))
+        regions = trim(self.src, self.dst, 0, 0)["regions"]
+        self.assertIn("eglMakeCurrent", regions["basis"])
+        self.assertEqual(regions["init"], {"first_uid": 0, "last_uid": 7, "record_count": 8})
+        self.assertEqual(regions["roi"], {"first_uid": 8, "last_uid": 12, "record_count": 5})
+        self.assertEqual(regions["teardown"], {"first_uid": 13, "last_uid": 16, "record_count": 4})
+
+    def test_single_frame_input_omits_regions(self):
+        self.src.write_bytes(part(SETUP + commands(0) + SWAP))
+        self.assertNotIn("regions", trim(self.src, self.dst, 0, 0))
 
     def test_invalid_selections_do_not_publish(self):
         for args in [(-1, 1), (0, 4), (1, 0), (0, 2, (0, 0)), (1, 1, (1, 3))]:

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import full
 import full_stream
+import trim_regions
 
 ROOT = Path(__file__).resolve().parent
 RGBA = ROOT / "tests/rgba"
@@ -31,7 +32,7 @@ def interval(value):
 def register(subs):
     convert = subs.add_parser("convert", help="convert a complete Vulkan .gfxr or .rdc to .pvrcbn")
     trim = subs.add_parser(
-        "trim", help="select frames and draws from .gfxr, .rdc or .pvrcbn into .pvrcbn"
+        "trim", help="select frames and draws into .pvrcbn (plus .json for multi-frame to single-frame)"
     )
     for p in (convert, trim):
         p.add_argument("input", type=Path)
@@ -219,7 +220,12 @@ def export_vk(args, work, output, *, prepared=None, total=None):
             GFXRECON_CAPTURE_FRAMES=frames,
             GFXRECON_CAPTURE_COMPRESSION_TYPE="NONE",
         )
-        command(src, work, settings, args.timeout)
+        source_log = command(src, work, settings, args.timeout)
+        if prepared is not None and n == 1:
+            counts = re.findall(r"MTKCarbon: replayed [0-9]+ records, (\d+) presents\b", source_log)
+            if len(counts) != 1:
+                raise ValueError("unable to determine Vulkan source frame count")
+            total = int(counts[0])
         found = list(work.glob("range*.gfxr"))
         if len(found) != 1 or gfx_count(found[0], work, env, args.timeout) != n:
             raise ValueError("missing or incomplete state capture")
@@ -246,7 +252,8 @@ def export_vk(args, work, output, *, prepared=None, total=None):
             command(gfx_replay(stage), work, observe_frame(env, restored, n), args.timeout)
 
     check = work / "output.rgba"
-    command(
+    annotate = n == 1 and total is not None and total > 1
+    record_log = command(
         [
             ROOT / "MTKCarbon",
             "record",
@@ -260,7 +267,7 @@ def export_vk(args, work, output, *, prepared=None, total=None):
             *gfx_replay(stage),
         ],
         work,
-        env,
+        dict(env, MTK_TRIM_PACKETS="1") if annotate else env,
         args.timeout,
     )
     playback = command(
@@ -277,6 +284,9 @@ def export_vk(args, work, output, *, prepared=None, total=None):
         raise ValueError("output dimensions differ from source")
     result["width"], result["height"] = size
     result["frame_sha256"] = compare(restored, 0, check, n)
+    if annotate:
+        result["source_frames"] = total
+        result["regions"] = trim_regions.vulkan(record_log, playback, first)
     if direct:
         result["source_frame_sha256"] = result["frame_sha256"]
     return result
@@ -334,10 +344,18 @@ def execute(args):
             data = export_rdc(args, work, output)
         elif from_gfx:
             data = export_vk(args, work, output, total=count)
-        elif (prepared := full_stream.prepare(args.input, work, detect_gles=True)) is None:
+        elif (prepared := full_stream.prepare(
+            args.input, work, detect_gles=True, detect_snapshot=True
+        )) is None:
             import gles_trim
 
             data = gles_trim.trim(args.input, output, first, last, args.draws)
+        elif isinstance(prepared, full_stream.WindowSnapshot):
+            import snapshot_trim
+
+            if first != last or args.draws is not None:
+                raise ValueError("windowed Vulkan snapshots support one whole frame at a time")
+            data = snapshot_trim.trim(prepared, work, output, dest.name, first, args.timeout)
         else:
             data = export_vk(args, work, output, prepared=prepared)
         info = {
@@ -349,7 +367,5 @@ def execute(args):
             "bytes": output.stat().st_size,
             "result": data,
         }
-        text = json.dumps(info, ensure_ascii=False)
-        # Atomic no-clobber publication after all validation has finished.
-        os.link(output, dest)
-        print(text)
+        trim_regions.publish(output, dest, info)
+        print(json.dumps(info, ensure_ascii=False))

@@ -31,7 +31,8 @@ def packet_layout(fmt):
 
 class Stream:
     def __init__(self, path):
-        threads, external = _read(Path(path))
+        self.external_threads = {}
+        threads, external = _read(Path(path), external_threads=self.external_threads)
         require(threads, "missing GLES calls")
         self.data = threads[0]
         # A context can move between EGL threads. Queue the first run of
@@ -46,7 +47,8 @@ class Stream:
             heapq.heappush(self.pending, (uid, idx, 8, worker))
         # GLES stores large payloads in monotonically numbered external
         # records. Calls use a 64-bit all-ones length at those positions.
-        self.external = [external[k] for k in sorted(external, reverse=True)]
+        self.external_uids = sorted(external, reverse=True)
+        self.external = [external[k] for k in self.external_uids]
         self.pos = 0
 
     def ready(self):
@@ -295,6 +297,12 @@ class Context:
         )
         require(fn("eglBindAPI", "u", U)(0x30A0), "cannot bind EGL_OPENGL_ES_API")
         config = P()
+        # Optional cross-player comparison on an RGB565 pbuffer. EGL sorts
+        # by smallest buffer size when all color minima are zero. Check the
+        # actual format since the available configurations vary by driver.
+        rgb565 = os.getenv("MTK_GLES_RGB565") == "1"
+        if rgb565:
+            attrs = {**attrs, 0x3024: 0, 0x3023: 0, 0x3022: 0, 0x3021: 0}
         count = I()
         values = [0x3033, 1, 0x3040, 4 if version == 2 else 0x40]
         for tag in (0x3024, 0x3023, 0x3022, 0x3021, 0x3025, 0x3026, 0x3031):
@@ -312,6 +320,11 @@ class Context:
             and count.value == 1,
             "no compatible pbuffer configuration",
         )
+        if rgb565:
+            for tag, expected in zip((0x3024, 0x3023, 0x3022, 0x3021), (5, 6, 5, 0)):
+                bits = I()
+                require(fn("eglGetConfigAttrib", "ppip", U)(d, config, tag, C.byref(bits))
+                        and bits.value == expected, "no matching RGB565 pbuffer")
         self.surface = fn("eglCreatePbufferSurface", "ppp", P)(
             d, config, (I * 5)(0x3057, width, 0x3056, height, 0x3038)
         )
@@ -527,6 +540,18 @@ INDEXED_ALIASES = {
 }
 
 
+# Shared by the draw decoder and the output UID index in gles_trim.
+DRAW_APIS = {
+    40: "glDrawArrays",
+    41: "glDrawElements",
+    0xA4: "glDrawArraysInstanced",
+    0xA6: "glDrawElementsInstanced",
+    0xA7: "glDrawRangeElements",
+    0xFE: "glDrawArraysIndirect",
+    0xFF: "glDrawElementsIndirect",
+    0x309: "glDrawElementsBaseVertexOES",
+}
+
 # Scalar entries. GLboolean parameters occupy a packed, padded byte array.
 SCALAR = {
     0: ("ActiveTexture", "u"),
@@ -698,8 +723,9 @@ class Player:
             s.tag(1)
             require(self.current and surface == self.current, "invalid EGL swap target")
             require(
+                # Sixty full-HD RGBA8 frames occupy about 475 MiB.
                 sum(map(len, self.swaps)) + self.ctx.width * self.ctx.height * 4
-                <= 256 << 20,
+                <= 512 << 20,
                 "too many frames",
             )
             self.swaps.append(self.ctx.swap())
@@ -2973,7 +2999,7 @@ class Player:
                 object_id(allow_zero=True)
             )
             s.take(8)
-        elif op in (40, 41, 0x309, 0xFE, 0xFF, 0xA4, 0xA6, 0xA7):
+        elif op in DRAW_APIS:
             self.draw(op)
         else:
             raise ValueError(f"unhandled GLES opcode 0x{op:x}")

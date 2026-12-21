@@ -97,6 +97,7 @@ struct Recorder {
     FILE *data = nullptr;
     std::unordered_map<uintptr_t, uint64_t> pointerPages;
     uint32_t uid = 0;
+    bool tracePackets = std::getenv("MTK_TRIM_PACKETS") != nullptr;
     uint32_t padding = 0;
     std::string path;
     bool failed = false;
@@ -180,6 +181,12 @@ class Event {
 public:
     bool inManifest = false;
     Event() { ++state.uid; }
+    // During trim, share stdout with gfxrecon-replay's synchronous state
+    // markers. Count wire packets, including those nested in one Event.
+    void opcode(uint32_t op) {
+        if (state.tracePackets) std::printf("MTK_PACKET %08x\n", op);
+        put(op);
+    }
     void bytes(const void *ptr, size_t n) { state.write(ptr, n); }
     template<class T> void put(const T &value) {
         static_assert(std::is_trivially_copyable_v<T>);
@@ -210,7 +217,7 @@ inline void sample(Mapping &m, uint64_t start, uint64_t count, bool invalidate =
         const uint64_t length = last - first;
         const auto *bytes = m.snapshot.data() + first;
         Event event;
-        event.put(uint32_t(0x04020003));
+        event.opcode(0x04020003);
         event.put(reinterpret_cast<uint64_t>(m.address));
         event.put(first);
         if (recorder().external(bytes, length)) {

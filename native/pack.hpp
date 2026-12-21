@@ -171,7 +171,7 @@ static void chain(Event &e, const void *next) {
 
 // The per-instance manifest includes optional pNext data for *2 queries.
 static void device_manifest(Event &e, VkInstance instance, const DeviceManifest &m) {
-    e.put(uint32_t(0x04020000));
+    e.opcode(0x04020000);
     e.put(instance);
     e.put(uint64_t(1));
     e.put(m.gpu);
@@ -196,7 +196,7 @@ template <class T>
 static void requirements(Event &e, int index, VkDevice device, T resource,
                          const VkMemoryRequirements &req,
                          const std::vector<VkSparseImageMemoryRequirements> &sparse = {}) {
-    e.put(uint32_t(0x04020000 + index));
+    e.opcode(0x04020000 + index);
     e.put(device);
     e.put(resource);
     e.put(uint32_t(127));

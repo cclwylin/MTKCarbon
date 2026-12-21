@@ -6,6 +6,7 @@ holds external updates as <length:u32, bytes> in command order. No recorded
 handle is interpreted as a native pointer here.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import struct
@@ -170,7 +171,7 @@ def _runs(threads, device):
         yield runs[key]
 
 
-def _external(data, thread, records):
+def _external(data, thread, records, *, owners=None, thread_index=None):
     _require(data[:20] == _DATA_HEADER and data[20:28] == thread, "data part thread")
     pos = 28
     previous = -1
@@ -188,10 +189,12 @@ def _external(data, thread, records):
         )
         _require(size and end <= len(data), "truncated external write")
         records[uid] = memoryview(data)[pos + 4 : end]
+        if owners is not None:
+            owners[uid] = thread_index
         previous, pos = uid, end
 
 
-def _read(trace):
+def _read(trace, *, external_threads=None):
     with open(trace, "rb") as source:
         if source.read(8) == b"PVRT.SLE":
             source.seek(0)
@@ -222,17 +225,28 @@ def _read(trace):
                 _require(total <= _MAX_DATA and total + sum(len(t) for t in threads) <= _MAX_CALLS, "data size exceeds 3.5 GiB")
                 end = members[i + 1].header_offset if i + 1 < len(members) else archive.start_dir
                 data = bundle._member(source, archive, entry, end)
-                _external(data, ids[int(match[1])], records)
+                owner = int(match[1])
+                _external(data, ids[owner], records, owners=external_threads, thread_index=owner)
             return threads, records
 
 
-def prepare(trace: Path, work: Path, *, detect_gles=False) -> tuple[Path, Path] | None:
-    """Prepare native Vulkan files, or signal a GLES stream to the trim dispatcher."""
+@dataclass
+class WindowSnapshot:
+    calls: bytes
+    records: dict[int, memoryview]
+
+
+def prepare(trace: Path, work: Path, *, detect_gles=False, detect_snapshot=False
+            ) -> tuple[Path, Path] | WindowSnapshot | None:
+    """Prepare native files or return a specialized input to the trim dispatcher."""
     try:
         threads, records = _read(trace)
         _require(threads and len(threads[0]) >= 4, "no API calls")
         if detect_gles and threads[0][3] in (1, 2):
             return None
+        if detect_snapshot and threads[0].startswith(struct.pack("<III", 5, 1, 0x30006)):
+            _require(len(threads) == 1, "multi-threaded window snapshot")
+            return WindowSnapshot(threads[0], records)
         header, device = _initialization(threads[0])
         runs = list(_runs(threads, device))
         work = Path(work)
