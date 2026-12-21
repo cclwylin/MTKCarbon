@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from deqp_report import verify_vk
-from repair_status import current_family, current_verdict, embedded_outputs
+from repair_status import current_family, current_verdict, descriptor_layout_outputs, embedded_outputs
 from vk_all_cross import isolated
 from vk_groups import check_play_diagnostic
 
@@ -16,6 +16,8 @@ from vk_groups import check_play_diagnostic
 NAME = ("dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer."
         "embedded_imm_samplers.compute_comp_buffers1_samplers16_commands_2")
 REFERENCE = "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259"
+MAX_CASE = "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.max.compute_comp_sampler4_resource4"
+MAX_REFERENCE = "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e"
 ERROR = "PVRCarbon|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT (Frame 0 Call {}): 'Unimplemented'"
 
 
@@ -31,6 +33,34 @@ def checkpoint():
 
 
 class EmbeddedSamplerTests(unittest.TestCase):
+    def test_max_layout_checks_only_known_sampler_resource_pairs(self):
+        for kind in ("sparse_binding", "sparse_residency", "traditional"):
+            for stage in ("compute_comp", "graphics_ahit", "graphics_vert"):
+                base = MAX_CASE.replace("sparse_binding", kind).replace("compute_comp", stage)
+                for sampler, resource, expected in ((1, 1, 1), (1, 7, 7), (7, 1, 7), (2, 2, 2), (4, 4, 4)):
+                    name = base.replace("4_resource4", f"{sampler}_resource{resource}")
+                    self.assertEqual(descriptor_layout_outputs(name), expected)
+                    self.assertEqual(embedded_outputs(name), 0)
+                    self.assertTrue(isolated(name))
+        for name in (MAX_CASE + "_commands_2", MAX_CASE.replace(".max.", ".multiple."),
+                     MAX_CASE.replace("compute_comp", "compute_frag"), MAX_CASE.replace("4_resource4", "4_resource2"),
+                     MAX_CASE.replace("sparse_binding", "other"), MAX_CASE.replace("sampler4", "sampler04")):
+            self.assertFalse(isolated(name))
+            self.assertEqual(descriptor_layout_outputs(name), 0)
+
+    def test_max_requires_maximum_not_product_and_all_self_controls(self):
+        row = dict(checkpoint(), case=MAX_CASE, index=5170)
+        # The embedded sampler checkpoint contains 16, but max(4, 4) must yield 4.
+        self.assertEqual(current_verdict(row), "unresolved")
+        row = json.loads(json.dumps(row).replace(REFERENCE, MAX_REFERENCE))
+        self.assertEqual(current_verdict(row), "vendor_layout_play_unimplemented")
+        for side in ("vendor_self", "mtk_self", "mtk_to_pvr", "pvr_to_mtk"):
+            self.assertEqual(current_verdict(dict(row, **{side: {}})), "unresolved")
+        for side in ("vendor_self", "mtk_to_pvr"):
+            changed = dict(row[side], error=row[side]["error"].replace("vkGetDescriptorSetLayoutSizeEXT",
+                                                                      "vkGetMemoryFdKHR"))
+            self.assertEqual(current_verdict(dict(row, **{side: changed})), "unresolved")
+
     def test_selected_cases_are_isolated(self):
         for kind in ("sparse_binding", "sparse_residency", "traditional"):
             name = NAME.replace("sparse_binding", kind)

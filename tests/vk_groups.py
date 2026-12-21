@@ -29,7 +29,7 @@ import full
 import full_stream
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
-    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, embedded_outputs,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs,
 )
 
 LAYER = "VK_LAYER_MTK_compute_observer"
@@ -344,10 +344,10 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 except ValueError as exc:
                     # A missing vendor command must never turn into a pass.
                     # Compare with the vendor's own capture of this same case.
-                    embedded = embedded_outputs(selected[0])
+                    layout_case = descriptor_layout_outputs(selected[0])
                     if len(names) == 1 and (
                         (selected[0] in FD_CASES and FD_PLAY_ERROR.fullmatch(str(exc)))
-                        or (embedded and LAYOUT_PLAY_ERROR.fullmatch(str(exc)))
+                        or (layout_case and LAYOUT_PLAY_ERROR.fullmatch(str(exc)))
                     ):
                         row = rows[selected[0]]
                         row[direction] = dict(match=False, error=str(exc),
@@ -356,7 +356,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                             vendor_play("pvrself", work / "pvr.pvrcbn", False)
                         except ValueError as control:
                             row["vendor_self"] = dict(error=str(control), batch_size=1, match=False)
-                        if embedded:
+                        if layout_case:
                             # The vendor aborts before executing the shader. Verify
                             # the entire MTK recording independently, preserving
                             # the failed cross direction and both diagnostics.

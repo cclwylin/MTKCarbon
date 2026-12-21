@@ -33,16 +33,20 @@ _FD_DIAGNOSTIC = r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetMemoryFdKHR \(Fr
 FD_PLAY_ERROR = re.compile("pvrplay " + _FD_DIAGNOSTIC)
 FD_SELF_ERROR = re.compile("pvrself " + _FD_DIAGNOSTIC)
 
-# Only the embedded sampler tests have this particular uvec4 result. The
-# stored length is part of the hash. Do not apply this to other descriptor
-# tests or accept an arbitrary Unimplemented call.
-EMBEDDED_SAMPLERS = re.compile(
+# Verify the exact CTS variant and uvec4 result for each supported layout
+# diagnosis. Do not apply this to arbitrary descriptor or Unimplemented calls.
+_DESCRIPTOR_PREFIX = (
     r"dEQP-VK\.binding_model\.descriptor_buffer\."
-    r"(?:sparse_binding|sparse_residency|traditional)_buffer\.embedded_imm_samplers\."
-    r"(?:compute_comp|graphics_(?:ahit|call|chit|comp|frag|geom|miss|rgen|sect|tesc|tese|vert))"
+    r"(?:sparse_binding|sparse_residency|traditional)_buffer\."
+)
+_DESCRIPTOR_STAGE = r"(?:compute_comp|graphics_(?:ahit|call|chit|comp|frag|geom|miss|rgen|sect|tesc|tese|vert))"
+EMBEDDED_SAMPLERS = re.compile(
+    rf"{_DESCRIPTOR_PREFIX}embedded_imm_samplers\.{_DESCRIPTOR_STAGE}"
     r"_buffers([123])_samplers(1|2|3|4|8|16)(?:_commands_2)?"
 )
 SAMPLERS_PER_BUFFER = {1: (1, 2, 4, 8, 16), 2: (1, 2), 3: (1, 3)}
+MAX_BINDINGS = re.compile(rf"{_DESCRIPTOR_PREFIX}max\.{_DESCRIPTOR_STAGE}_sampler([1247])_resource([1247])")
+MAX_PAIRS = {(1, 1), (1, 7), (2, 2), (4, 4), (7, 1)}
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
     r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
@@ -57,6 +61,17 @@ def embedded_outputs(name):
     if not match or int(match[2]) not in SAMPLERS_PER_BUFFER[int(match[1])]:
         return 0
     return int(match[1]) * int(match[2])
+
+
+def descriptor_layout_outputs(name):
+    """Expected first SSBO word, or zero for an unverified case."""
+    match = MAX_BINDINGS.fullmatch(name)
+    if not match:
+        return embedded_outputs(name)
+    # vktBindingDescriptorBufferTests.cpp, TestVariant::MAX checks enough
+    # image/sampler pairs to cover each binding at least once.
+    pair = int(match[1]), int(match[2])
+    return max(pair) if pair in MAX_PAIRS else 0
 
 
 def exact(row, direction):
@@ -94,7 +109,7 @@ def current_verdict(row):
         return "driver_probe_vendor_record_error"
     reverse = row.get("mtk_to_pvr", {})
     control = row.get("vendor_self", {})
-    samples = embedded_outputs(row["case"])
+    samples = descriptor_layout_outputs(row["case"])
     if samples:
         # Never substitute the MTK self replay for the missing PVR readback.
         expected = sha256(struct.pack("<Q4I", 16, samples, 0, 0, 0)).hexdigest()
