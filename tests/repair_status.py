@@ -87,6 +87,8 @@ _INVALIDATION = {
     _TRADITIONAL + "invalidation_rules.switch_from_legacy_to_descriptor_buffer": 3,
     _TRADITIONAL + "invalidation_rules.use_legacy_and_bind_descriptor_buffer": 5,
 }
+_COMBINATION = ("dEQP-VK.binding_model.descriptor_combination.basic."
+                "descriptor_buffer_and_legacy_descriptor_in_command_buffer")
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
     r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
@@ -115,7 +117,12 @@ def descriptor_layout_outputs(name):
 
 
 def descriptor_layout_readback(name, *, shader_checks=0):
-    """Full expected observer range, including its byte length, for one CTS case."""
+    """Expected CTS output, including each observer range's length in order."""
+    if name == _COMBINATION:
+        # vktBindingDescriptorCombinationTests.cpp invalidates the legacy,
+        # push and descriptor-buffer SSBOs in that order after eight dispatches.
+        return b"".join(struct.pack("<Q16I", 64, *(mul * i + add for i in range(16)))
+                        for mul, add in ((5, 1), (3, 6), (6, 3)))
     if name in _EMPTY_SET:
         return struct.pack("<QI", 4, 1)
     if name in _INVALIDATION:
@@ -227,7 +234,8 @@ def current_verdict(row):
     if readback:
         # Never substitute the MTK self replay for the missing PVR readback.
         expected = sha256(readback).hexdigest()
-        if (type(row.get("readbacks")) is int and row["readbacks"] == 1 and row.get("native_sha256") == expected
+        ranges = 3 if row["case"] == _COMBINATION else 1
+        if (type(row.get("readbacks")) is int and row["readbacks"] == ranges and row.get("native_sha256") == expected
                 and row["status"] == "cross_error" and exact(row, "pvr_to_mtk")
                 and row.get("mtk_self") == dict(match=True, batch_size=1, replay_sha256=expected)
                 and reverse.get("match") is False and reverse.get("capture_sha256") == expected

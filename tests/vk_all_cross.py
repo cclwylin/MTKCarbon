@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Cross-play clean Pass rows from vk_all.py, using one low priority worker.
+"""Cross-play clean Pass rows from vk_all.py, using one checkpoint writer.
 
 The source directory is read-only. Run with --follow to pick up new atomic
 checkpoints while the native job continues. Restart the same command to
 resume. Use --retry-errors after fixing a recorder or player. Each output
 batches/<family>/<start>.json.gz contains rows keyed by catalogue index
 and full name, with SHA-256s of the length-prefixed ranges from vk_groups.probe.
+Use --jobs 2 to run independent probes concurrently within a checkpoint.
+The parent publishes in catalogue order. Retries and large copies run alone.
 Temporary recordings are deleted after each probe. Binary shader cases
 with a verified vendor diagnostic carry an additional vendor_self control.
 Progress displays this subset separately in vendor_binary_diagnostic_cases.
@@ -15,6 +17,7 @@ import argparse
 import fcntl
 import gzip
 import json
+import multiprocessing
 import os
 import re
 import resource
@@ -24,6 +27,8 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, wait
+from contextlib import nullcontext
 from pathlib import Path
 
 import vk_groups as vk
@@ -77,6 +82,10 @@ def isolated(name):
     # Attribute external-memory playback diagnostics to a single capture.
     if (large_copy(name) or name in FD_CASES or descriptor_layout_readback(name) or descriptor_shader_stage(name)
             or name.startswith("dEQP-VK.api.command_buffers.")):
+        return True
+    # The compute shader writes one word of a mapped 256-byte allocation.
+    # Reuse within a process can change untouched bytes. Compare them all.
+    if name.startswith("dEQP-VK.binding_model.descriptor_copy.compute."):
         return True
     if "x8_d24_unorm_pack32" in name:
         return any(
@@ -231,7 +240,75 @@ def retry_indices(done, statuses, prefix=""):
             if row["status"] in statuses and row["case"].startswith(prefix)}
 
 
-def run(args, manifest):
+def select_batch(pending, retry, size, retry_batch):
+    # Do not attribute a binary-shader driver diagnostic
+    # to neighboring SPIR-V cases. Retry in isolation by
+    # default, optionally grouping known related errors.
+    again = pending[0][0] in retry
+    binary = ".shader_object_binary." in pending[0][1]
+    tracking = vk.memory_tracking(pending[0][1])
+    limit = min(size, retry_batch) if again else size
+    if isolated(pending[0][1]):
+        limit = 1
+    limit = batch_length(pending[:limit], cross=True)
+    selection = []
+    for item in pending[:limit]:
+        if (
+            (item[0] in retry) != again
+            or (".shader_object_binary." in item[1]) != binary
+            or vk.memory_tracking(item[1]) != tracking
+            or (selection and isolated(item[1]))
+        ):
+            break
+        selection.append(item)
+    return selection
+
+
+def plan_window(pending, retry, size, retry_batch, parallel, reserved, free):
+    """Split only at the same boundaries as the serial runner."""
+    first = select_batch(pending, retry, size, retry_batch)
+    rest = pending[len(first):]
+    if (not parallel or not rest or retry or reserved > 192 * MIB
+            or free < 768 * MIB + 384 * MIB or large_copy(first[0][1]) or large_copy(rest[0][1])):
+        return [first]
+    return [first, select_batch(rest, retry, size, retry_batch)]
+
+
+def timed_probe(args, selection, amber, allowance):
+    start = time.monotonic()
+    try:
+        rows = probe(args, [name for _, name in selection], amber, allowance)
+    except StorageLimit:
+        rows = None
+    return rows, time.monotonic() - start
+
+
+def execute_window(args, pool, window, amber, reserved):
+    """Workers own only private trace directories and their process-local SIGALRM.
+
+    Drain a bounded pair before publishing either result. A pause leaves the
+    speculative suffix pending. Recheck a capped probe at full serial budget
+    before bisecting or recording a storage failure.
+    """
+    futures = []
+    if len(window) == 2:
+        allowance = (384 * MIB - reserved) // 2
+        futures = [pool.submit(timed_probe, args, selection, amber, allowance) for selection in window]
+        wait(futures)
+    for i, selection in enumerate(window):
+        if i and paused():
+            return
+        if futures:
+            rows, elapsed = futures[i].result()
+        if not futures or rows is None:
+            names = [name for _, name in selection]
+            rows, elapsed = timed_probe(args, selection, amber, probe_allowance(names, reserved))
+        yield selection, rows, elapsed
+        if rows is None:
+            return
+
+
+def run(args, manifest, pool=None):
     families = manifest["families"]
     statuses = {g: Counter() for g in families}
     cs = Counter()
@@ -332,64 +409,45 @@ def run(args, manifest):
                         if shutil.disk_usage(args.out).free < 768 * MIB or reserved > 320 * MIB:
                             save(group)
                             raise OSError("cross-play disk budget low, stopping before next batch")
-                        # Do not attribute a binary-shader driver diagnostic
-                        # to neighboring SPIR-V cases. Retry in isolation by
-                        # default, optionally grouping known related errors.
-                        again = pending[0][0] in retry
-                        binary = ".shader_object_binary." in pending[0][1]
-                        tracking = vk.memory_tracking(pending[0][1])
-                        limit = min(size, args.retry_batch) if again else size
-                        if isolated(pending[0][1]):
-                            limit = 1
-                        limit = batch_length(pending[:limit], cross=True)
-                        selection = []
-                        for item in pending[:limit]:
-                            if (
-                                (item[0] in retry) != again
-                                or (".shader_object_binary." in item[1]) != binary
-                                or vk.memory_tracking(item[1]) != tracking
-                                or (selection and isolated(item[1]))
-                            ):
-                                break
-                            selection.append(item)
-                        names = [name for _, name in selection]
-                        start = time.monotonic()
-                        try:
-                            result = probe(args, names, amber, probe_allowance(names, reserved))
-                        except StorageLimit:
-                            if shutil.disk_usage(args.out).free < 768 * MIB:
-                                save(group)
-                                raise OSError("disk space low, resume when available") from None
-                            if len(names) > 1:
-                                size = len(names) // 2
-                                continue
-                            result = [{"case": names[0], "status": "storage_limit"}]
-                        for (i, name), row in zip(selection, result, strict=True):
-                            if row["case"] != name:
-                                raise ValueError("unexpected probe row")
-                            row["index"] = i
-                            classify(row)
-                            if i in retry:
-                                update([done[i]], group, -1)
-                                saved.setdefault("previous", []).append(done[i])
-                            done[i] = row
-                        update(result, group)
-                        saved["rows"] = [done[i] for i in sorted(done)]
-                        saved["group"] = group
-                        saved["seconds"] = round(saved.get("seconds", 0) + time.monotonic() - start, 3)
-                        dest.parent.mkdir(exist_ok=True, parents=True)
-                        previous = dest.stat().st_blocks if dest.exists() else 0
-                        atomic(dest, saved)
-                        reserved += (dest.stat().st_blocks - previous) * 512
-                        pending = pending[len(selection) :]
-                        save(group)
-                        if not args.retry_only:
-                            for row in result:
-                                if (row["status"] not in ("pass", "no_readback")
-                                        and current_verdict(row) not in (
-                                            "vendor_fd_play_unimplemented", "vendor_layout_play_unimplemented"
-                                        )):
-                                    request_pause(row["case"], row["status"])
+                        window = plan_window(pending, retry, size, args.retry_batch,
+                                             pool is not None, reserved, shutil.disk_usage(args.out).free)
+                        for selection, result, elapsed in execute_window(args, pool, window, amber, reserved):
+                            if result is None:
+                                if shutil.disk_usage(args.out).free < 768 * MIB:
+                                    save(group)
+                                    raise OSError("disk space low, resume when available")
+                                if len(selection) > 1:
+                                    size = len(selection) // 2
+                                    break
+                                result = [{"case": selection[0][1], "status": "storage_limit"}]
+                            for (i, name), row in zip(selection, result, strict=True):
+                                if row["case"] != name:
+                                    raise ValueError("unexpected probe row")
+                                row["index"] = i
+                                classify(row)
+                                if i in retry:
+                                    update([done[i]], group, -1)
+                                    saved.setdefault("previous", []).append(done[i])
+                                done[i] = row
+                            update(result, group)
+                            saved["rows"] = [done[i] for i in sorted(done)]
+                            saved["group"] = group
+                            saved["seconds"] = round(saved.get("seconds", 0) + elapsed, 3)
+                            dest.parent.mkdir(exist_ok=True, parents=True)
+                            previous = dest.stat().st_blocks if dest.exists() else 0
+                            atomic(dest, saved)
+                            reserved += (dest.stat().st_blocks - previous) * 512
+                            pending = pending[len(selection) :]
+                            save(group)
+                            if not args.retry_only:
+                                for row in result:
+                                    if (row["status"] not in ("pass", "no_readback")
+                                            and current_verdict(row) not in (
+                                                "vendor_fd_play_unimplemented", "vendor_layout_play_unimplemented"
+                                            )):
+                                        request_pause(row["case"], row["status"])
+                            if not args.retry_only and paused():
+                                return
                 if time.monotonic() - last_update > 30:
                     save(group)
         if errors_only:
@@ -408,6 +466,8 @@ def main():
     parser.add_argument("--deqp", type=Path, required=True)
     parser.add_argument("--pvr", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1,
+                        help="concurrent Vulkan cross-play probes per checkpoint (default: 1)")
     parser.add_argument("--batch", type=int, default=48)
     parser.add_argument("--timeout", type=int, default=360)
     parser.add_argument("--follow", action="store_true")
@@ -456,7 +516,11 @@ def main():
         if shutil.disk_usage(args.out).free < 768 * MIB:
             raise OSError("less than 768 MiB available")
         manifest = setup(args)
-        run(args, manifest)
+        parallel = args.jobs == 2 and not (args.retry_only or args.retry_errors or args.retry_mismatches)
+        # Spawn after setup so no worker inherits the checkpoint lock.
+        with (ProcessPoolExecutor(max_workers=args.jobs, mp_context=multiprocessing.get_context("spawn"))
+              if parallel else nullcontext()) as pool:
+            run(args, manifest, pool)
 
 
 if __name__ == "__main__":

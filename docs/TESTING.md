@@ -136,6 +136,10 @@ nice -n 15 python3 tests/gles_all_cross.py "$GLES_SUITE" "$PVR" "$WORK/fullgles"
 python3 tests/progress.py --scratch "$WORK" --write
 ```
 
+若要加快 Vulkan 交叉錄放，在同一個 `tests/vk_all_cross.py` 命令加上 `--jobs 2`（預設為 1）。每個子程序在獨立的暫存目錄執行原生觀測、兩種錄製及兩向播放。父程序持有唯一的輸出鎖，依序寫入同一個檢查點。設定 `MTK_DEQP_PAUSE` 後，若第一批觸發暫停，第二批的結果不會提前寫入。修復後以同一命令續跑，未寫入的測項會重新驗證。重試、大型影像複製及空間不足以容納兩個暫存目錄時，維持序列執行。每批記錄的 `seconds` 是個別錄放作業時間的總和，測量平行加速請比較實際經過時間。
+
+`binding_model.descriptor_copy.compute.*` 的結果緩衝區有 256 位元組，著色器只寫入第一個 32 位元整數。合批時會重用未寫入的尾端。這組案例每例獨立啟動 dEQP，保留完整讀回比對。另將 `descriptor_combination.basic.descriptor_buffer_and_legacy_descriptor_in_command_buffer` 獨立錄放，核對三段各 64 位元組的結果與原廠自播，避免原廠中止播放時影響相鄰案例。
+
 上述命令可續跑。每批保留壓縮後的結果，最後一行產生本機進度報告 `reports/progress.md`。驅動、壓力等排除類別與數量見該報告。原生非 Pass 或沒有可比較輸出的項目不能列為 bit-exact。修正 Vulkan 錄放後可用 `--retry-errors` 重跑錯誤。Mesa 原生 shader binary 可能使原廠播放器回報無法解析 SPIR-V，只有在原廠自錄自播出現相同訊息、讀回正確且無其他錯誤時才另外標記為已確認的原廠診斷。
 
 GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整個 framebuffer，腳本依原生 `glReadPixels` 的座標擷取相同區域，保留整幀及該區域的雜湊。間接派送則比較完整的 SSBO。原廠錄製預設會把儲存緩衝區對齊調整成 256 bytes，本輪以 `PVRCARBON_align_recommended=false` 保留 llvmpipe 回報的 16 bytes。較早的[獨立 SSBO 測試](../reports/gles-ssbo.md)直接指定 16 bytes。兩輪採用不同的分批與觀測方式，逐例測試沒有讀回時，即使同名案例在專項批次有輸出，也不會補計為通過。
