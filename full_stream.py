@@ -132,7 +132,7 @@ def _initialization(code):
 
 
 def _calls(part, primary, *, gles=False):
-    spans = blocks(part)[1] if primary else worker_spans(part, gles=gles)
+    spans = blocks(part, gles=gles)[1] if primary else worker_spans(part, gles=gles)
     header = fields(part[16 : spans[0][0] - 4])
     if primary:
         header = fields(header.get(6, b""))
@@ -141,7 +141,7 @@ def _calls(part, primary, *, gles=False):
     chunks = []
     for a, b in spans:
         chunks.append(memoryview(part)[a:b])
-        if (b - a) % 4:  # Validated split GLES scalar, see worker_spans.
+        if (b - a) % 4:  # Validated split GLES scalar, see reader._split_gles_boolean.
             chunks.append(bytes(3))
     return tid, b"".join(chunks)
 
@@ -208,7 +208,7 @@ def _read(trace, *, external_threads=None, gles=False):
             source.seek(0)
             part = source.read(size + 1)
             _require(len(part) == size, "raw part size changed")
-            return [_calls(part, True)[1]], {}
+            return [_calls(part, True, gles=gles)[1]], {}
         bundle._check_directory(source, max_archive=4 << 30)
         with ZipFile(source) as archive:
             # Validate all names, boundaries, flags and aggregate calls size.

@@ -1,0 +1,125 @@
+{
+  "batch": "mesh_shader/00001792",
+  "device": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "native": [
+    [
+      1969,
+      "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow",
+      "Pass",
+      ""
+    ],
+    [
+      1970,
+      "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow_bad_emit_last",
+      "Fail",
+      "Unexpected results in color buffer; check log for details -- at vktMeshShaderMiscTestsEXT.cpp:6290"
+    ]
+  ],
+  "independent": {
+    "original-native": {
+      "results": {
+        "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow_bad_emit_last": [
+          "Fail",
+          "Unexpected results in color buffer; check log for details -- at vktMeshShaderMiscTestsEXT.cpp:6290"
+        ]
+      },
+      "cause": "exit 1",
+      "expired": null,
+      "seconds": 0.5161022760003107
+    },
+    "original-timed": {
+      "results": {
+        "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow_bad_emit_last": [
+          "Fail",
+          "Unexpected results in color buffer; check log for details -- at vktMeshShaderMiscTestsEXT.cpp:6290"
+        ]
+      },
+      "cause": "exit 1",
+      "expired": null,
+      "seconds": 0.18936566699994728
+    },
+    "original-images": {
+      "results": {
+        "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow_bad_emit_last": [
+          "Fail",
+          "Unexpected results in color buffer; check log for details -- at vktMeshShaderMiscTestsEXT.cpp:6290"
+        ]
+      },
+      "cause": "exit 1",
+      "expired": null,
+      "seconds": 0.21486072699917713
+    },
+    "control-native": {
+      "results": {
+        "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow": [
+          "Pass",
+          ""
+        ]
+      },
+      "cause": "",
+      "expired": null,
+      "seconds": 0.2149353830027394
+    },
+    "control-timed": {
+      "results": {
+        "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow": [
+          "Pass",
+          ""
+        ]
+      },
+      "cause": "",
+      "expired": null,
+      "seconds": 0.19158896500448463
+    },
+    "control-images": {
+      "results": {
+        "dEQP-VK.mesh_shader.ext.misc.emit_in_control_flow": [
+          "Pass",
+          ""
+        ]
+      },
+      "cause": "",
+      "expired": null,
+      "seconds": 0.164720351996948
+    }
+  },
+  "rgba8": {
+    "Result": [
+      [
+        0,
+        0,
+        255,
+        255
+      ],
+      [
+        0,
+        0,
+        255,
+        255
+      ]
+    ],
+    "Reference": [
+      [
+        0,
+        0,
+        255,
+        255
+      ],
+      [
+        0,
+        0,
+        0,
+        255
+      ]
+    ]
+  },
+  "qpa_sha256": {
+    "original-native": "778906ed4b6f3118616f25099149c2dad8f619e9803a497056bd291562f33d59",
+    "original-timed": "ff16c64134d90d13d1aecb286501434f048208cf78fe2a1cbc4982734ae941f3",
+    "original-images": "df2c7b43d8be3770bf1a4daa0486c6b42a360b0be50561c9917c23b6049330aa",
+    "control-native": "b95ad5570d4e24a0571f3e972c8a4b51830598c0cc528b48d8b09fc9790b9e27",
+    "control-timed": "a0b9239a521dd743bbef09c6995e9e0e83fff55d05e0a9a5423299d1e5393a45",
+    "control-images": "8a9122ef7e9dc64ad03de4f1abe1edf6e49216afcbfe2a6f6cac3561fcd305b4"
+  },
+  "scope": "Independent llvmpipe mesh shader runs, excluded from full-run counters. The timed runs use the same 5-second direct draw limit as the full run."
+}

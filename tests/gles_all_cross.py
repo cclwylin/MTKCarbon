@@ -54,6 +54,7 @@ BUILD_FILES = (
     "MTKCarbon",
     "gles_play.py",
     "full_stream.py",
+    "reader.py",
     "gles_record.py",
     "native/libgles.so",
     "tests/gles_coverage.py",

@@ -65,7 +65,7 @@ def block(data):
     return pack("I", len(data)) + data
 
 
-class GLESWorkerBlockTests(unittest.TestCase):
+class GLESBlockTests(unittest.TestCase):
     header = metadata()[:12] + field(2, field(1, pack("Q", 42)))
     prefix = bytes((2 << 20) - 20) + pack("4I", 0x0200008C, 13, 4, 0x1406)
     suffix = pack("IQQ", 128, 32, 0)
@@ -88,6 +88,36 @@ class GLESWorkerBlockTests(unittest.TestCase):
                         block(bytes(len(first))) + block(self.suffix)):
             with self.assertRaisesRegex(ValueError, "invalid worker thread block"):
                 full_stream._calls(self.header + payload, False, gles=True)
+
+    def test_unmap_result_at_primary_block_end(self):
+        first = bytes((2 << 20) - 28) + pack("IIQQB", 0x02000311, 0x8C8E, 0, 0, 1)
+        bind = pack("IIIQ", 0x02000093, 0x8E22, 1, 0)
+        part = metadata() + block(first) + block(bind) + block(SWAP)
+        expected = first + bytes(3) + bind + SWAP
+        with TemporaryDirectory() as root:
+            raw = Path(root) / "0.calls.pvrcbn.part"
+            raw.write_bytes(part)
+            trace = Path(root) / "feedback.pvrcbn"
+            with ZipFile(trace, "w") as archive:
+                archive.writestr(raw.name, part)
+            for path in (raw, trace):
+                with self.subTest(path=path.name):
+                    self.assertEqual(full_stream._read(path, gles=True), ([expected], {}))
+                    with self.assertRaisesRegex(ValueError, "invalid or truncated calls block"):
+                        full_stream._read(path)
+
+    def test_reject_invalid_unmap_splits(self):
+        prefix = bytes((2 << 20) - 28)
+        unmap = pack("IIQQB", 0x02000311, 0x8C8E, 0, 0, 1)
+        bind = pack("IIIQ", 0x02000093, 0x8E22, 1, 0)
+        first = block(prefix + unmap)
+        for payload in (first, first + block(bind)[:-1], first + block(bind[:16]),
+                        first + block(bytes(20)), block(prefix[4:] + unmap) + block(bind),
+                        block(prefix + unmap[:-1] + b"\0") + block(bind),
+                        block(prefix + pack("IIQQB", 0x02000311, 0x8C8E, 0, 1, 1)) + block(bind),
+                        block(prefix + pack("IIQQB", 0x02000311, 0x8892, 0, 0, 1)) + block(bind)):
+            with self.assertRaisesRegex(ValueError, "invalid or truncated calls block"):
+                full_stream._calls(metadata() + payload, True, gles=True)
 
 
 COPY_READ = 0x8F36

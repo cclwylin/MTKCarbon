@@ -120,7 +120,7 @@ class FrameIndex(Player):
     def __init__(self, source, checkpoint_frames=()):
         super().__init__(source)
         _, part = next(read_parts(source))
-        _, spans = blocks(part)
+        _, spans = blocks(part, gles=True)
         self.header = part[:spans[0][0] - 4]
         self.thread_id = fields(fields(self.header[16:])[6])[1]
         self.attachments = dict(zip(self.s.external_uids, self.s.external))
