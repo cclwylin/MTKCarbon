@@ -9,9 +9,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <vector>
+#include <sys/mman.h>
+#include <unistd.h>
 #ifdef MTK_CS_AMBER
 #include <algorithm>
-#include <vector>
 #endif
 
 namespace {
@@ -29,9 +31,12 @@ VkFence pending;
 #define AMBER(F)
 #endif
 #define HOOKS(F) AMBER(F) F(AllocateMemory) F(FreeMemory) F(MapMemory) F(UnmapMemory) F(InvalidateMappedMemoryRanges)
+#define BDA(F) F(CreateBuffer) F(DestroyBuffer) F(BindBufferMemory) F(GetBufferDeviceAddress) F(DestroyDevice)
 #define NEXT(name) PFN_vk##name next##name;
 HOOKS(NEXT)
+BDA(NEXT)
 #undef NEXT
+#include "bda_observer.hpp"
 struct Mapping { char *bytes; VkDeviceSize offset, size; };
 std::unordered_map<VkDeviceMemory, Mapping> mapped;
 std::unordered_map<VkDeviceMemory, VkDeviceSize> allocations;
@@ -61,18 +66,26 @@ VkResult createDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info, cons
     gd = layer->pfnNextGetDeviceProcAddr;
     auto create = reinterpret_cast<PFN_vkCreateDevice>(layer->pfnNextGetInstanceProcAddr(instance,"vkCreateDevice"));
     link->u.pLayerInfo = layer->pNext;
-    auto result = create(gpu,info,alloc,out);
+    VkDeviceCreateInfo cfg = *info;
+    std::vector<const char *> extensions;
+    if (bdaPlacement()) enableBdaHost(gpu, cfg, extensions);
+    auto result = create(gpu, &cfg, alloc, out);
     if (result == VK_SUCCESS) {
         device = *out;
 #define RESOLVE(name) next##name = reinterpret_cast<PFN_vk##name>(gd(device,"vk" #name));
         HOOKS(RESOLVE)
+        if (bdaPlacement()) {
+            BDA(RESOLVE)
+            resolveBdaHost(device);
+        }
 #undef RESOLVE
     }
     return result;
 }
 
 VkResult AllocateMemory(VkDevice dev, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a, VkDeviceMemory *out) {
-    auto result = nextAllocateMemory(dev, info, a, out);
+    auto result = bdaPlacement() ? allocateBdaHost(dev, info, a, out)
+                                 : nextAllocateMemory(dev, info, a, out);
     if (result == VK_SUCCESS) allocations[*out] = info->allocationSize;
     return result;
 }
@@ -80,6 +93,7 @@ void FreeMemory(VkDevice dev, VkDeviceMemory mem, const VkAllocationCallbacks *a
     mapped.erase(mem);
     allocations.erase(mem);
     nextFreeMemory(dev, mem, a);
+    if (bdaPlacement()) freeBdaHost(mem);
 }
 VkResult MapMemory(VkDevice dev,VkDeviceMemory m,VkDeviceSize offset,VkDeviceSize n,VkMemoryMapFlags flags,void **out) {
     auto result = nextMapMemory(dev,m,offset,n,flags,out);
@@ -188,6 +202,9 @@ VkResult WaitForFences(VkDevice dev, uint32_t count, const VkFence *fences, VkBo
 PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction next) {
 #define HOOK(fn) if (!std::strcmp(name, "vk" #fn)) return reinterpret_cast<PFN_vkVoidFunction>(fn);
     HOOKS(HOOK)
+    if (bdaPlacement() && next) {
+        BDA(HOOK)
+    }
 #undef HOOK
     return next;
 }

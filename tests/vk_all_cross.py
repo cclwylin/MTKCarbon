@@ -211,6 +211,7 @@ def probe(args, names, amber, allowance):
             initialize = len(names) == 1 and needs_initialization(names[0])
             return vk.probe(
                 args, work, names, force_amber=amber, check_vendor_binary=True,
+                bda_placement=names[0].startswith(vk.BDA_PREFIX),
                 initialize_host=initialize,
                 disable_tcache=initialize and ".image_to_image" in names[0],
             )

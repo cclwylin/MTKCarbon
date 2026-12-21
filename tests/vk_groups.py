@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import full
 import full_stream
-from repair_status import FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR
+from repair_status import BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR
 
 LAYER = "VK_LAYER_MTK_compute_observer"
 OB = ROOT / "tests/deqp_cs"
@@ -128,6 +128,9 @@ def readbacks(work, tag, names, counts=None):
 
 
 def memory_tracking(name):
+    # Compare can omit equal stores to reused child buffers in a BDA tree.
+    if name.startswith(BDA_PREFIX):
+        return "page_guard"
     # Compare mode snapshots GPU-written image memory between submits here.
     # PVR's page guard tracks host writes separately from the device contents.
     if name.startswith("dEQP-VK.api.copy_and_blit.core.use_after_copy."):
@@ -135,8 +138,30 @@ def memory_tracking(name):
     return "compare"
 
 
+def bda_layout(log):
+    """Require a complete, ordered trace of imports and actual BDA queries."""
+    sizes = []
+    queries = 0
+    events = re.findall(r"MTK BDA (allocation|query) (\d+) (\d+)\n", log)
+    for kind, slot, value in events:
+        slot, value = int(slot), int(value)
+        if kind == "allocation":
+            if slot != len(sizes) or not 0 < value <= 64 << 20:
+                raise ValueError("bad BDA allocation sequence")
+            sizes.append(value)
+        else:
+            if slot >= len(sizes) or value >= sizes[slot]:
+                raise ValueError("invalid BDA query")
+            queries += 1
+    verified = re.findall(r"MTK BDA placement verified (\d+) allocations, (\d+) queries", log)
+    if not queries or verified != [(str(len(sizes)), str(queries))]:
+        raise ValueError("incomplete BDA placement verification")
+    return dict(allocations=len(sizes), queries=queries,
+                layout_sha256=sha256(json.dumps(events).encode()).hexdigest())
+
+
 def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
-          initialize_host=False, disable_tcache=False):
+          initialize_host=False, disable_tcache=False, bda_placement=False):
     use_amber = force_amber or all(n.startswith("dEQP-VK.graphicsfuzz.") for n in names)
     kind = "amber" if use_amber else "observer"
     rows = {name: dict(case=name, status="not_run", observer=kind) for name in names}
@@ -151,6 +176,11 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
         VK_LAYER_PATH=str(args.out / kind),
         VK_INSTANCE_LAYERS=LAYER,
     )
+    layout = None
+    if bda_placement:
+        if use_amber or not names or not all(n.startswith(BDA_PREFIX) for n in names):
+            raise ValueError("BDA placement requires a dedicated BDA batch")
+        env["MTK_CS_BDA_PLACEMENT"] = "1"
     if initialize_host:
         # Use one nonzero glibc allocation pattern for every subprocess,
         # including native dEQP. Hash the entire unmodified readback.
@@ -169,6 +199,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
     (work / "vulkan").symlink_to(args.data, target_is_directory=True)
 
     def invoke(tag, cmd, *, check_binary=False, **extra):
+        nonlocal layout
         log = work / (tag + ".log")
         with log.open("wb") as f:
             proc = subprocess.run(
@@ -198,6 +229,14 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
             failure = f"{tag} exit {proc.returncode} {detail[:240]}"
             check_fd_diagnostic(tag, failure, errors, msg)
             raise ValueError(failure)
+        if bda_placement:
+            actual = bda_layout(msg)
+            if tag == "native":
+                layout = actual
+                for row in rows.values():
+                    row["bda_placement"] = actual
+            elif actual != layout:
+                raise ValueError(f"{tag} BDA layout differs from native")
         return msg
 
     def vendor_play(tag, path, check_binary):
@@ -272,6 +311,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                     MTK_FULL_LOG=work / "events",
                 )
             )
+            if tag == "pvr" and bda_placement:
+                extra["PVRCARBON_page_guard_sync"] = "read_write"
             # use_after_copy uploads through staging buffers. A mapped
             # linear destination can still be changing at the next submit.
             if tag == "mtk" and all(name.startswith("dEQP-VK.api.copy_and_blit.core.use_after_copy.")

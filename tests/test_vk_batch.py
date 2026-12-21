@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import vk_all
-from vk_groups import check_fd_diagnostic, family, memory_tracking
+from vk_groups import bda_layout, check_fd_diagnostic, family, memory_tracking, probe
 from vk_all_cross import MIB, RETRYABLE, isolated, needs_initialization, probe_allowance, retry_indices
 
 
@@ -32,6 +32,29 @@ class BatchTests(unittest.TestCase):
         env = patch.dict(os.environ, MTK_DEQP_PAUSE=str(self.work / "pause"))
         env.start()
         self.addCleanup(env.stop)
+
+    def test_bda_placement_is_scoped_and_splits_cross_batches(self):
+        other = (0, "dEQP-VK.binding_model.other.case")
+        bda = (1, "dEQP-VK.binding_model.buffer_device_address.misc.copy_struct")
+        self.assertEqual(memory_tracking(bda[1]), "page_guard")
+        self.assertEqual(memory_tracking(other[1]), "compare")
+        for pair in ([other, bda], [bda, other]):
+            self.assertEqual(vk_all.batch_length(pair, cross=True), 1)
+            self.assertEqual(vk_all.batch_length(pair), 2)
+        for cases, amber in (([other[1], bda[1]], False), ([bda[1]], True)):
+            with self.assertRaisesRegex(ValueError, "dedicated BDA batch"):
+                probe(self.args, self.work, cases, bda_placement=True, force_amber=amber)
+
+    def test_bda_layout_requires_ordered_allocations_and_bound_queries(self):
+        text = ("PVRCarbon|MTK BDA allocation 0 128\nMTK BDA query 0 64\n"
+                "MTK BDA placement verified 1 allocations, 1 queries\n")
+        layout = bda_layout(text)
+        self.assertEqual(layout["allocations"], 1)
+        self.assertNotEqual(layout, bda_layout(text.replace("64", "32")))
+        for invalid in ("", text * 2, text.replace("0 128", "1 128"), text.replace("64", "128"),
+                        text.replace("0 64", "1 0"), text.replace("1 queries", "0 queries")):
+            with self.assertRaises(ValueError):
+                bda_layout(invalid)
 
     def test_sparse_descriptor_trace_boundaries_are_native_only(self):
         prefix = "dEQP-VK.binding_model.descriptor_buffer."

@@ -94,6 +94,28 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(updated.count(report.END), 1)
         self.assertTrue(updated.endswith(self.history))
 
+    def test_bda_placement_requires_verified_layout_and_exact_readbacks(self):
+        state = self.state["workers"]["vk_cross"]
+        state["families"]["binding_model"] = state["families"].pop("api")
+        data = report.batch(self.vk)
+        for row in data["rows"]:
+            row["case"] = row["case"].replace(".api.", ".binding_model.")
+        row = data["rows"][1]
+        row.update(case=report.BDA_PREFIX + "misc.copy_struct", pvr_memory_tracking="page_guard")
+        path = self.vk.parents[1] / "binding_model/00000000.json.gz"
+        self.save(path, data)
+        with self.assertRaisesRegex(ValueError, "unverified BDA"):
+            report.checked_report(self.root)
+        row["bda_placement"] = dict(allocations=1, queries=1, layout_sha256="b" * 64)
+        self.save(path, data)
+        r = report.checked_report(self.root)
+        self.assertEqual(r["verified_outputs"]["Vulkan_bda_placement_cases"], 1)
+        self.assertIn("裝置位址配置", report.render(r))
+        row["mtk_to_pvr"]["replay_sha256"] = "c" * 64
+        self.save(path, data)
+        with self.assertRaisesRegex(ValueError, "unverified Vulkan pass"):
+            report.checked_report(self.root)
+
     def test_bad_match_cannot_be_published(self):
         self.typed["mtk_play_sha256"] = "b" * 64
         self.save(self.gl, self.gl_rows)

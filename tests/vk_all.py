@@ -26,6 +26,7 @@ from pathlib import Path
 from vk_screen import FLAGS, REV, parse
 from case_time import QpaBounds, run_timed, apply_case_limit
 from regression_pause import paused, request_pause
+from repair_status import BDA_PREFIX
 
 # Name filters in priority order. Retain API copy/blit, image-clearing and buffer tests.
 EXCLUDE = {
@@ -119,7 +120,9 @@ def batch_length(roster, *, cross=False):
         if (name.startswith("dEQP-VK.binding_model.descriptor_buffer.")
                 and ".multiple." in name):
             return max(1, i)
-        if not name.startswith("dEQP-VK.binding_model.buffer_device_address."):
+        if cross and name.startswith(BDA_PREFIX) != roster[0][1].startswith(BDA_PREFIX):
+            return i
+        if not name.startswith(BDA_PREFIX):
             continue
         if ".depth3." in name:
             cap = 2 if cross else 4

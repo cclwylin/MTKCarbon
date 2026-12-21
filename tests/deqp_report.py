@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from gles_all_cross import BATCH, DRIVER_TIMING
 from progress import ROOT, replace, snapshot, table
 from regression_pause import gles_issue
-from repair_status import DIRECTIONS, current_verdict
+from repair_status import BDA_PREFIX, DIRECTIONS, current_verdict
 
 
 END = "<!-- deqp-report-end -->"
@@ -54,6 +54,15 @@ def verify_vk(folder, expected, outputs, issues):
                     continue
                 verdict = current_verdict(row)
                 if verdict == "both":
+                    if name.startswith(BDA_PREFIX) or "bda_placement" in row:
+                        layout = row.get("bda_placement", {})
+                        if (not name.startswith(BDA_PREFIX) or row.get("pvr_memory_tracking") != "page_guard"
+                                or not isinstance(layout, dict)
+                                or not all(type(layout.get(k)) is int and layout[k] > 0
+                                           for k in ("allocations", "queries"))
+                                or not re.fullmatch("[a-f0-9]{64}", layout.get("layout_sha256", ""))):
+                            raise ValueError(f"unverified BDA placement {name}")
+                        outputs["Vulkan_bda_placement_cases"] += 1
                     outputs["Vulkan"] += row["readbacks"]
                 elif verdict == "driver_probe_vendor_record_error":
                     # Keep the diagnostic class without process addresses or paths.
@@ -211,11 +220,15 @@ def render(report):
     vendor = len(report["vendor_recording_failures"])
     playback = len(report["vendor_playback_failures"])
     slow = report["totals"]["native"]["slow_skipped"]
+    placed = report["verified_outputs"].get("Vulkan_bda_placement_cases", 0)
+    bda = (f"Vulkan 雙向相同的案例中，{placed:,} 例使用固定裝置位址配置，"
+           "未驗證原廠播放器在任意位址下的相容性。" if placed else "")
     return (
         f"**dEQP 雙向回歸**　台灣時間 {taipei}（{report['updated_utc']}）的[檢查點]({REPORT})。"
         f"核對程序時有 {active}/4 個工作在執行。{pause}\n\n"
         f"## 全量進度\n\n{counts}\n\n{change}"
         f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。"
+        f"{bda}"
         f"原生單次繪製逾 5 秒共 {slow} 例，未列入 Pass 或交叉檢查。"
         f"GLES 有 {timing} 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。"
         f"其他待查交叉問題共 {errors} 例。\n\n"

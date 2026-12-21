@@ -12,6 +12,7 @@ from pathlib import Path
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
 BASELINE = REPORTS / "vk-repair-baseline.json.gz"
 DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
+BDA_PREFIX = "dEQP-VK.binding_model.buffer_device_address."
 # These CTS driver tests deliberately pass garbage pointers in ignored fields.
 # Keep the vendor error AND every independent result in the audit trail.
 DRIVER_CASES = {
