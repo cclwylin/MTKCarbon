@@ -64,6 +64,16 @@ PUSH_BINDINGS = re.compile(
     rf"{_DESCRIPTOR_PREFIX}push_(?:descriptor|template)\.{_SSBO_STAGE}"
     r"_(?:sets2_push_set[01]|sets3_push_set[012]|sets4_push_set[03])(?:_commands_2)?"
 )
+_RESOURCE = (r"(?:acceleration_structure|combined_image_sampler|sampled_image|storage_buffer|"
+             r"storage_image|storage_texel_buffer|uniform_buffer|uniform_texel_buffer)")
+_FIXED_PROGRAMS = (
+    re.compile(rf"{_DESCRIPTOR_PREFIX}robust\.buffer_access\.{_SSBO_STAGE}"),
+    re.compile(rf"{_DESCRIPTOR_PREFIX}robust\.null_descriptor\.{_SSBO_STAGE}_{_RESOURCE}"),
+    re.compile(rf"{_DESCRIPTOR_PREFIX}robust\.null_descriptor_size\.{_SSBO_STAGE}_uniform_texel_buffer"),
+    re.compile(rf"{_DESCRIPTOR_PREFIX}single\.{_SSBO_STAGE}_(?:{_RESOURCE}|inline_uniform_block)(?:_commands_2)?"),
+    re.compile(rf"{_DESCRIPTOR_PREFIX}ycbcr_sampler\.{_SSBO_STAGE}(?:_array)?(?:_3planes)?"),
+)
+_SINGLE_COMPUTE = re.compile(rf"{_DESCRIPTOR_PREFIX}single\.(?:compute_maintenance5|non_buffer_aligned)")
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
     r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
@@ -96,8 +106,23 @@ def multiple_stage(name):
     return match[1].split("_")[1] if match else None
 
 
+def fixed_descriptor_program(name):
+    """CTS variants with a known active program, including the acceleration-structure form."""
+    if _SINGLE_COMPUTE.fullmatch(name):
+        return "comp"
+    for pattern in _FIXED_PROGRAMS:
+        match = pattern.fullmatch(name)
+        if match:
+            stage = match[1].split("_")[1]
+            return stage + "_as" if name.removesuffix("_commands_2").endswith("_acceleration_structure") else stage
+    return None
+
+
 def descriptor_shader_stage(name):
     """Variants whose expected SSBO count comes from the active CTS shader."""
+    program = fixed_descriptor_program(name)
+    if program:
+        return program.removesuffix("_as")
     match = MUTABLE_BINDINGS.fullmatch(name) or PUSH_BINDINGS.fullmatch(name)
     return match[1].split("_")[1] if match else multiple_stage(name)
 
@@ -129,7 +154,9 @@ def descriptor_shader_outputs(row):
     if not stage or not isinstance(checks, dict) or set(checks) != {"native", "pvr", "mtk"}:
         return 0
     item = checks["native"]
+    program = fixed_descriptor_program(row["case"])
     if (not isinstance(item, dict) or item != checks["pvr"] or item != checks["mtk"]
+            or (program and item.get("stage") != program)
             or item.get("stage") not in (stage, stage + "_as")
             or not re.fullmatch("[a-f0-9]{64}", item.get("source_sha256", ""))):
         return 0

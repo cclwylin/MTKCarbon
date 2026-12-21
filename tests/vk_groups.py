@@ -29,7 +29,8 @@ import full
 import full_stream
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
-    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, descriptor_shader_stage, template2_case,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, descriptor_shader_stage,
+    fixed_descriptor_program, template2_case,
 )
 
 LAYER = "VK_LAYER_MTK_compute_observer"
@@ -82,15 +83,24 @@ def template_loader_evidence(detail, errors, log, packet, export_log, calls):
     return dict(reason="duplicate_template_data_token", last_exported_call=int(last[1]))
 
 
-def multiple_shader_checks(text, stage):
+def multiple_shader_checks(text, stage, *, program=None):
     """Count successful checks in the active CTS descriptor shader, before reading any output."""
     unused = re.findall(r"<Text>Unused shaders: (\w+)</Text>", text)
-    if len(unused) != 1 or unused[0] not in (stage, stage + "_as"):
-        raise ValueError("ambiguous descriptor shader selection")
-    active = stage + "_as" if unused[0] == stage else stage
     sections = re.findall(r'<Section Name="(\w+)" Description="Program: \1">(.*?)</Section>', text, re.S)
-    sources = [shader for key, program in sections if key == active
-               for shader in re.findall(r"<ShaderSource>(.*?)</ShaderSource>", program, re.S)]
+    if program == stage:
+        # Robust and single-resource shaders without an acceleration
+        # structure do not compile an alternate program at this stage.
+        if unused or "Unused shaders:" in text or any(key == stage + "_as" for key, _ in sections):
+            raise ValueError("unexpected alternate descriptor shader")
+        active = stage
+    else:
+        if len(unused) != 1 or unused[0] not in (stage, stage + "_as"):
+            raise ValueError("ambiguous descriptor shader selection")
+        active = stage + "_as" if unused[0] == stage else stage
+        if program and (active != program or sum(k == stage for k, _ in sections) != 1):
+            raise ValueError("unexpected active descriptor shader")
+    sources = [shader for key, section in sections if key == active
+               for shader in re.findall(r"<ShaderSource>(.*?)</ShaderSource>", section, re.S)]
     if len(sources) != 1:
         raise ValueError("missing or duplicate active descriptor shader")
     source = sources[0]
@@ -103,7 +113,7 @@ def multiple_shader_checks(text, stage):
     for line in body[0].splitlines():
         line = line.strip()
         if line.startswith("for"):
-            loop = re.fullmatch(r"for \(uint i = 0; i &lt; (\d+)u; i \+= (\d+)u\) \{", line)
+            loop = re.fullmatch(r"for \(uint i = 0; i &lt; (\d+)u; {1,2}i \+= (\d+)u\) \{", line)
             if not loop or depth or int(loop[1]) not in (16, 512, 1024, 4096) or not int(loop[2]):
                 raise ValueError("unrecognized descriptor check loop")
             iterations = len(range(0, int(loop[1]), int(loop[2])))
@@ -448,7 +458,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                         if layout_case:
                             if stage:
                                 row["descriptor_checks"] = {
-                                    key: multiple_shader_checks((work / (key + ".qpa")).read_text(), stage)
+                                    key: multiple_shader_checks((work / (key + ".qpa")).read_text(), stage,
+                                                                program=fixed_descriptor_program(selected[0]))
                                     for key in ("native", "pvr", "mtk")
                                 }
                             # The vendor aborts before executing the shader. Verify
