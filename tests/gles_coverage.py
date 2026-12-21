@@ -492,7 +492,11 @@ def cross(args, name):
         ))
         if state_maps:
             env["MTK_GLES_STATE_MAPS"] = "1"
-        direct_read = name.startswith((
+        format_probe = (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and
+                        name.endswith(".buffer.read_pixels_format_mismatch"))
+        if format_probe:
+            env["MTK_GLES_FORMAT_PROBE"] = "1"
+        direct_read = format_probe or name.startswith((
             "dEQP-GLES3.functional.multisample.",
             "dEQP-GLES3.functional.read_pixels.",
         ))
@@ -574,7 +578,9 @@ def cross(args, name):
             if any(v.endswith(" texture2d") for v in layouts):
                 row["texture_2d"] = True
                 layouts = [v.removesuffix(" texture2d") for v in layouts]
-            if layouts == ["80e1"] * frame_count:
+            if format_probe and layouts == ["1908", "80e1"] and regions == [(0, 0, 1, 1)] * 2:
+                row["read_format"] = "RGBA8+BGRA8"
+            elif layouts == ["80e1"] * frame_count:
                 row["read_format"] = "BGRA8"
             elif layouts != ["1908"] * frame_count:
                 row.update(cross="UnsupportedReadFormat", pvr_record="NotRun", mtk_record="NotRun")

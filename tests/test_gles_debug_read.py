@@ -9,11 +9,11 @@ from gles_play import Player, Stream
 
 
 class DebugReadTests(unittest.TestCase):
-    def probe(self, w, h, error, fmt=0x1908, typ=0x1401, *, live=None, status=0x8CD7, following=None):
+    def probe(self, w, h, error, fmt=0x1908, typ=0x1401, *, live=None, status=0x8CD7, following=None, size=None):
         player = Player.__new__(Player)
         player.current = 1
         driver = {
-            "glReadPixels": Mock(),
+            "glReadPixels": Mock(), "glReadnPixels": Mock(),
             "glGetError": Mock(return_value=error if live is None else live),
             "glCheckFramebufferStatus": Mock(return_value=status),
         }
@@ -23,16 +23,32 @@ class DebugReadTests(unittest.TestCase):
             fn=lambda name, *_: driver[name],
         )
         player.readbacks, player.read_rects = [], []
-        packet = struct.pack("<4i2IQQI", 0, 0, w, h, fmt, typ, 123, 1, error)
+        packet = struct.pack("<4i2I", 0, 0, w, h, fmt, typ)
+        if size is not None:
+            packet += struct.pack("<I", size)
+        packet += struct.pack("<QQI", 123, 1, error)
         player.s = Stream.__new__(Stream)
         player.s.pos = 0
         player.s.data = packet + struct.pack("<IQI", 0x0200003C, 0, error if following is None else following)
-        player.gl(92)
+        player.gl(92 if size is None else 0x24D)
         self.assertEqual(player.s.get(), 0x0200003C)
         self.assertFalse(player.readbacks or player.read_rects)
-        args = driver["glReadPixels"].call_args.args
+        args = driver["glReadPixels" if size is None else "glReadnPixels"].call_args.args
         self.assertEqual(args[:6], (0, 0, w, h, fmt, typ))
-        self.assertEqual(len(args[6]), 4)
+        if size is not None:
+            self.assertEqual(args[6], size)
+        self.assertEqual(len(args[-1]), 4 if size or typ != 0x1406 else 16)
+
+    def test_bounded_probes_keep_the_actual_destination_size(self):
+        self.probe(4660, 4660, 0x502, size=4)
+        self.probe(1, 1, 0x502, typ=0x1406, size=4)
+        self.probe(1, 1, 0x502, typ=0x1406)
+        self.probe(-1, 1, 0x501, size=4)
+        self.probe(1, 1, 0x506, size=4)
+        with self.assertRaisesRegex(ValueError, "robust read size"):
+            self.probe(4660, 4660, 0x502, size=5)
+        with self.assertRaisesRegex(ValueError, "parameters"):
+            self.probe(4660, 4660, 0x502)
 
     def test_error_probes_preserve_signed_sizes_and_emit_no_pixels(self):
         for w, h in ((1, -1), (-1, 1), (-1, -1)):

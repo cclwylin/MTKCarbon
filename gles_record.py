@@ -116,7 +116,8 @@ def setup(width, height, version, config):
     return data
 
 
-def encode(log, frames, *, state_maps=False):
+def encode(log, frames, *, state_maps=False, format_probe=False):
+    probe_formats = []
     sizes = {
         15: 4,
         16: 16,
@@ -252,7 +253,7 @@ def encode(log, frames, *, state_maps=False):
                 or not 0 < h <= 4096
                 or version not in (2, 3)
                 or surface not in (None, (w, h, version))
-                or not (cleared or drawn)
+                or not (cleared or drawn or (format_probe and read and (x, y, rw, rh) == (0, 0, 1, 1)))
             ):
                 raise ValueError("expected one GLES2/3 surface with clear or draw")
             surface = (w, h, version)
@@ -260,6 +261,8 @@ def encode(log, frames, *, state_maps=False):
             size += rw * rh * 4
             if read:
                 fmt = 0x80E1 if code == 0x108 else 0x1908
+                if format_probe:
+                    probe_formats.append(fmt)
                 commands += pack("7IQQQ", 0x0200005C, x, y, rw, rh, fmt, 0x1401, PTR, 0, 0)
             else:
                 presented = True
@@ -284,11 +287,14 @@ def encode(log, frames, *, state_maps=False):
         )
     if not config or not surface or seen != frames:
         raise ValueError(f"expected {frames} full GLES frames, observed {seen}")
+    if format_probe and (probe_formats != [0x1908, 0x80E1] or presented or size != 8
+                         or drawn or cleared or typed or dispatched):
+        raise ValueError("expected a pair of one-pixel format probes")
     if typed and (presented or size > 256 << 20):
         raise ValueError("unsupported present or oversized typed readback")
     # A typed framebuffer may also have normalized color attachments.
     # In that case keep raw read calls in order and avoid synthetic swaps.
-    if swaps and typed:
+    if swaps and (typed or format_probe):
         view = memoryview(commands)
         starts = [0] + [offset + len(swap) for offset in swaps]
         commands = bytearray().join(
@@ -310,7 +316,8 @@ def record(command, out, rgba=None, frames=1):
         if not events.is_file() or events.stat().st_size > 512 << 20:
             raise ValueError("missing or oversized GLES event stream")
         calls, size, compute = encode(
-            events.read_bytes(), frames, state_maps=env.get("MTK_GLES_STATE_MAPS") == "1"
+            events.read_bytes(), frames, state_maps=env.get("MTK_GLES_STATE_MAPS") == "1",
+            format_probe=os.getenv("MTK_GLES_FORMAT_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
             raise ValueError("incomplete GLES live output")

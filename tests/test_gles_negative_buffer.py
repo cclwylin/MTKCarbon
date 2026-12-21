@@ -11,11 +11,15 @@ from gles_play import Player, Stream
 class NegativeBuffers(unittest.TestCase):
     def setUp(self):
         self.calls = {name: Mock() for name in (
-            "glGetError", "glBufferData", "glBufferSubData", "glMapBufferRange", "glUnmapBuffer"
+            "glGetError", "glBufferData", "glBufferSubData", "glMapBufferRange", "glUnmapBuffer",
+            "glBindBufferBase", "glBindBufferRange",
         )}
         self.player = Player.__new__(Player)
         self.ctx = self.player.ctx = SimpleNamespace(
             bindings={0x8892: 1}, buffer_sizes={1: 10}, mapped=None, check=Mock(),
+            buffers={1: 41}, feedback_slots={}, binding={
+                0x8A2F: 90, 0x8C8B: 4, 0x92DC: 16, 0x90DD: 80, 0x8A34: 16, 0x90DF: 16,
+            }.__getitem__,
             fn=lambda name, *_: self.calls[name],
         )
 
@@ -61,3 +65,39 @@ class NegativeBuffers(unittest.TestCase):
             self.run_command(13, payload, 0x502, actual=0)
         self.calls["glMapBufferRange"].assert_called_once_with(*self.ctx.mapped)
         self.calls["glUnmapBuffer"].assert_called_once_with(0x8892)
+
+    def test_indexed_bind_failures_keep_bindings(self):
+        for target, slot, error in ((0xFFFFFFFF, 0, 0x500), (0x8892, 0, 0x500),
+                                    (0x8A11, 90, 0x501), (0x8C8E, 4, 0x501)):
+            payload = struct.pack("<III", target, slot, 1)
+            self.run_command(0x90, payload, error)
+            self.calls["glBindBufferBase"].assert_called_with(target, slot, 41)
+            self.run_command(0x91, payload + struct.pack("<qq", 0, 4), error)
+            self.calls["glBindBufferRange"].assert_called_with(target, slot, 41, 0, 4)
+        for target, offset, size in ((0x8A11, 0, -1), (0x8A11, 0, 0), (0x8A11, 17, 4),
+                                     (0x8C8E, 4, 5), (0x92C0, 5, 4), (0x90D2, 17, 4)):
+            payload = struct.pack("<IIIqq", target, 0, 1, offset, size)
+            self.run_command(0x91, payload, 0x501)
+            self.calls["glBindBufferRange"].assert_called_with(target, 0, 41, offset, size)
+        self.assertEqual(self.ctx.bindings, {0x8892: 1})
+        self.assertEqual(self.ctx.feedback_slots, {})
+
+    def test_indexed_bind_rejects_bad_error_records(self):
+        for slot, key, error in ((0, 1, 0x501), (4, 1, 0x500), (4, 2, 0x501)):
+            with self.assertRaisesRegex(ValueError, "indexed buffer probe"):
+                self.run_command(0x91, struct.pack("<IIIqq", 0x8C8E, slot, key, 0, 4), error)
+        bad = struct.pack("<IIIqq", 0x8C8E, 0, 1, 4, 5)
+        with self.assertRaisesRegex(ValueError, "inconsistent buffer probe error"):
+            self.run_command(0x91, bad, 0x501, query=0x500)
+        self.calls["glBindBufferRange"].assert_not_called()
+        with self.assertRaisesRegex(ValueError, "glBindBufferRange error mismatch"):
+            self.run_command(0x91, bad, 0x501, actual=0)
+
+    def test_valid_range_updates_binding_and_preserves_next_packet(self):
+        stream = self.player.s = Stream.__new__(Stream)
+        stream.pos = 0
+        stream.data = struct.pack("<IIIqqQI", 0x8A11, 0, 1, 0, 8, 0, 0x0200003C)
+        self.player.buffers(0x91)
+        self.calls["glBindBufferRange"].assert_called_once_with(0x8A11, 0, 41, 0, 8)
+        self.assertEqual(self.ctx.bindings[0x8A11], 1)
+        self.assertEqual(stream.get(), 0x0200003C)

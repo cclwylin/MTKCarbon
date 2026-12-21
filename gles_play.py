@@ -1303,9 +1303,12 @@ class Player:
                 s.blob()
         elif op in (60, 82):
             s.take(12 if op == 60 else 16)
-        elif op == 92:
+        elif op in (92, 0x24D):
             layout = s.get("6I")
             x, y, w, h, fmt, typ = layout
+            bounded = op == 0x24D  # glReadnPixelsKHR
+            if bounded:
+                require(s.get() == 4, "unexpected robust read size")
             token = s.get("Q")
             errors = s.get("Q")
             if errors:
@@ -1318,7 +1321,11 @@ class Player:
                 if expected == 0x501:
                     valid = (w, h) in ((-1, 1), (1, -1), (-1, -1)) and (fmt, typ) == (0x1908, 0x1401)
                 elif expected == 0x502:
-                    valid = (w, h, fmt, typ) == (1, 1, 0x190A, 0x8033)
+                    valid = (w == h == 1 and (fmt, typ) in {
+                        (0x190A, 0x8033), (0x1906, 0x8363), (0x1906, 0x8033), (0x1906, 0x8034),
+                        (0x1908, 0x8363), (0x1907, 0x8033), (0x1907, 0x8034),
+                        (0x1908, 0x1406), (0x1908, 0x1404), (0x1908, 0x1401),
+                    }) or (bounded and (w, h, fmt, typ) == (0x1234, 0x1234, 0x1908, 0x1401))
                 else:
                     valid = (expected == 0x506 and (w, h, fmt, typ) == (1, 1, 0x1908, 0x1401)
                              and c.fn("glCheckFramebufferStatus", "u", U)(0x8CA8 if c.es3 else 0x8D40) == 0x8CD7)
@@ -1326,12 +1333,17 @@ class Player:
                 if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
                     require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
                             "inconsistent readback error")
-                dst = C.create_string_buffer(pixel_pack(c, 1, 1, 4).extent)
+                bpp = 16 if typ in (0x1404, 0x1406) else 4
+                dst = C.create_string_buffer(4 if bounded else pixel_pack(c, 1, 1, bpp).extent)
                 c.check()
-                c.fn("glReadPixels", "iiiiuup")(x, y, w, h, fmt, typ, dst)
+                if bounded:
+                    c.fn("glReadnPixels", "iiiiuuip")(x, y, w, h, fmt, typ, 4, dst)
+                else:
+                    c.fn("glReadPixels", "iiiiuup")(x, y, w, h, fmt, typ, dst)
                 require(c.fn("glGetError", "", U)() == expected, "readback error mismatch")
                 c.check()
                 return
+            require(not bounded, "expected a robust read error")
             if token:
                 s.blob()
             if not c.bindings.get(0x88EB) and c.pack_read is not None:
@@ -1340,8 +1352,13 @@ class Player:
                 require(not token, "pixel pack buffer offset")
                 self.pack_pixels(layout)
             elif fmt in (0x1908, 0x80E1) and typ == 0x1401:
-                require(self.read_format in (None, fmt), "mixed RGBA8 and BGRA8 reads")
-                self.read_format = fmt
+                if self.read_format not in (None, fmt):
+                    require(self.read_format == 0x1908 and fmt == 0x80E1
+                            and self.read_rects == [(0, 0, 1, 1)] and (x, y, w, h) == (0, 0, 1, 1),
+                            "mixed RGBA8 and BGRA8 reads")
+                    self.read_format = "mixed"
+                else:
+                    self.read_format = fmt
                 require(
                     sum(map(len, self.readbacks)) + w * h * 4 <= 256 << 20,
                     "too many GLES readbacks",
@@ -2316,16 +2333,48 @@ class Player:
                         c.buffer_data.pop(key, None)
                         c.buffer_sizes.pop(key, None)
                         c.index_bounds.pop(key, None)
-        elif op in (3, 0x90):
+        elif op in (3, 0x90, 0x91):
             target = s.get()
-            slot = s.get() if op == 0x90 else None
+            slot = s.get() if op != 3 else None
             ident = s.get()
+            if op == 0x91:
+                offset, size = s.get("qq")
             errors = s.get("Q")
+            if errors and op in (0x90, 0x91):
+                require(errors == 1 and ident and ident in c.buffers, "invalid indexed buffer probe")
+                expected = s.get()
+                args = (target, slot, c.buffers[ident])
+                # Validate against live limits and alignments before dispatch.
+                # A failed bind must leave generic and indexed bindings intact.
+                limits = {0x8A11: 0x8A2F, 0x8C8E: 0x8C8B, 0x92C0: 0x92DC, 0x90D2: 0x90DD}
+                invalid_target = target in (0x8892, 0xFFFFFFFF)
+                invalid_value = target in limits and slot >= c.binding(limits[target])
+                if op == 0x91:
+                    require(-1 <= offset <= 128 << 20 and -1 <= size <= 128 << 20,
+                            "invalid buffer range probe")
+                    if target in limits:
+                        alignment = {0x8A11: 0x8A34, 0x90D2: 0x90DF}.get(target)
+                        multiple = c.binding(alignment) if alignment else 4
+                        require(multiple, "invalid buffer alignment")
+                        invalid_value |= (size <= 0 or offset < 0 or offset % multiple != 0
+                                          or (target == 0x8C8E and size % 4 != 0))
+                    args += (offset, size)
+                require((invalid_target and expected == 0x500) or (invalid_value and expected == 0x501),
+                        "unexpected indexed buffer probe error")
+                if op == 0x91:
+                    self.buffer_probe_error("glBindBufferRange", "uuuqq", args, expected)
+                else:
+                    self.buffer_probe_error("glBindBufferBase", "uuu", args, expected)
+                return
             if errors:
                 require(errors == 1 and op == 3 and target == 0xFFFFFFFF and not ident and
                         s.get() == 0x500, "recorded GLES buffer binding error")
                 self.buffer_probe_error("glBindBuffer", "uu", (target, 0), 0x500)
                 return
+            if op == 0x91:
+                require(target in (0x90D2, 0x92C0, 0x8A11, 0x8C8E)
+                        and (not ident or ident in c.buffers) and offset >= 0 and 0 <= size <= 128 << 20,
+                        "unknown buffer range")
             if ident and ident not in c.buffers:
                 # ES 2 and ES 3 allow creating array buffers on first bind.
                 # Keep the captured name out of the driver's live namespace.
@@ -2359,7 +2408,10 @@ class Player:
             if slot is None:
                 c.fn("glBindBuffer", "uu")(target, obj)
             else:
-                c.fn("glBindBufferBase", "uuu")(target, slot, obj)
+                if op == 0x91:
+                    c.fn("glBindBufferRange", "uuuqq")(target, slot, obj, offset, size)
+                else:
+                    c.fn("glBindBufferBase", "uuu")(target, slot, obj)
                 if target == 0x8C8E:
                     c.feedback_slots[c.binding(0x8E25), slot] = (ident, obj)
         elif op in (12, 13):
@@ -2585,21 +2637,6 @@ class Player:
                 c.fn("glBufferSubData", "uqqp")(target, offset, length, upload)
                 self.patch_buffer(target, offset, upload)
             c.mapped = None
-        elif op == 0x91:
-            target, slot, ident, offset, size = s.get("IIIQQ")
-            require(
-                target in (0x90D2, 0x92C0, 0x8A11, 0x8C8E)
-                and (not ident or ident in c.buffers)
-                and size <= 128 << 20,
-                "unknown buffer range",
-            )
-            c.fn("glBindBufferRange", "uuuqq")(
-                target, slot, c.buffers.get(ident, 0), offset, size
-            )
-            c.bindings[target] = ident
-            if target == 0x8C8E:
-                c.feedback_slots[c.binding(0x8E25), slot] = (ident, c.buffers.get(ident, 0))
-            s.take(8)
         elif op == 0xFD:
             offset = s.get("Q")
             require(
@@ -3170,7 +3207,10 @@ class Player:
                     "image readbacks too large",
                 )
                 return self.image_reads
-            if self.read_format == 0x80E1:
+            if os.getenv("MTK_GLES_FORMAT_PROBE") == "1":
+                require(self.read_format == "mixed" and len(self.readbacks) == 2,
+                        "expected paired RGBA and BGRA format reads")
+            if self.read_format in (0x80E1, "mixed"):
                 return self.readbacks
             return self.swaps or self.readbacks or self.ssbo
         finally:
@@ -3193,8 +3233,8 @@ def play_with_format(path, frames=1):
     kind = (
         "SSBO" if player.ssbo and not player.swaps and not player.readbacks else "RGBA8"
     )
-    if outputs is player.readbacks and player.read_format == 0x80E1:
-        kind = "BGRA8"
+    if outputs is player.readbacks and player.read_format in (0x80E1, "mixed"):
+        kind = "mixed" if player.read_format == "mixed" else "BGRA8"
     if player.typed_rects and len(player.read_rects) == len(outputs):
         if not player.readbacks and len(player.typed_formats) == 1:
             return b"".join(outputs), next(iter(player.typed_formats))

@@ -1058,6 +1058,19 @@ class GLESWireTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "state map|buffer state"):
                 encode(partial + suffix, 4, state_maps=True)
 
+    def test_read_format_pair_needs_both_one_pixel_probes(self):
+        config = words(0x101) + words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
+        red = words(0x106, 160, 90, 3, 0, 0, 1, 1)
+        blue = words(0x108, 160, 90, 3, 0, 0, 1, 1, 160, 90)
+        payload, size, compute = encode(config + red + blue, 2, format_probe=True)
+        self.assertEqual((size, compute), (8, False))
+        self.assertNotIn(egl(20, "QQII", DISPLAY, SURFACE, OK, 1), payload)
+        with self.assertRaisesRegex(ValueError, "clear or draw"):
+            encode(config + red + blue, 2)
+        for log in (blue + red, red + red, red + words(0x106, 160, 90, 3, 0, 0, 1, 2)):
+            with self.assertRaises(ValueError):
+                encode(config + log, 2, format_probe=True)
+
     def test_mixed_framebuffer_keeps_read_order_without_swaps(self):
         config = words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
         draw = words(0x102, 24, 0x02000028, 4, 0, 3, 0, 0)

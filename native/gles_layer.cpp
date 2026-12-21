@@ -493,19 +493,49 @@ void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type,
     // application's error flag, and never send the old bytes to the observer.
     if (dst && !pboBound && !x && !y && (w == 1 || w == -1) && (h == 1 || h == -1)) {
         GLenum error = GL_NO_ERROR;
-        if (fmt == GL_RGBA && type == GL_UNSIGNED_BYTE) {
-            if (w < 0 || h < 0) {
-                error = GL_INVALID_VALUE;
-            } else {
-                auto version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
-                const bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
-                auto status = gl<decltype(&glCheckFramebufferStatus)>("glCheckFramebufferStatus");
-                if (status(es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER) ==
-                    GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT)
-                    error = GL_INVALID_FRAMEBUFFER_OPERATION;
-            }
-        } else if (w == 1 && h == 1 && fmt == GL_LUMINANCE_ALPHA && type == GL_UNSIGNED_SHORT_4_4_4_4) {
+        const bool packedRGBA = type == GL_UNSIGNED_SHORT_4_4_4_4 ||
+                                type == GL_UNSIGNED_SHORT_5_5_5_1;
+        if ((w < 0 || h < 0) && fmt == GL_RGBA && type == GL_UNSIGNED_BYTE) {
+            error = GL_INVALID_VALUE;
+        } else if (w == 1 && h == 1 &&
+                   ((fmt == GL_LUMINANCE_ALPHA && type == GL_UNSIGNED_SHORT_4_4_4_4) ||
+                    ((fmt == GL_ALPHA || fmt == GL_RGB) && packedRGBA) ||
+                    ((fmt == GL_ALPHA || fmt == GL_RGBA) && type == GL_UNSIGNED_SHORT_5_6_5))) {
             error = GL_INVALID_OPERATION;
+        } else if (w == 1 && h == 1 && fmt == GL_RGBA &&
+                   (type == GL_UNSIGNED_BYTE || type == GL_FLOAT || type == GL_INT)) {
+            auto version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+            const bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
+            const GLenum target = es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
+            auto get = gl<decltype(&glGetIntegerv)>("glGetIntegerv");
+            GLint read = 0;
+            get(es3 ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &read);
+            if (read) {
+                const GLenum status = gl<decltype(&glCheckFramebufferStatus)>("glCheckFramebufferStatus")(target);
+                if (status == GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT) {
+                    error = GL_INVALID_FRAMEBUFFER_OPERATION;
+                } else if (es3 && status == GL_FRAMEBUFFER_COMPLETE) {
+                    // SAMPLE_BUFFERS reflects the draw FBO. Only use it for
+                    // a read if both bindings select the same object.
+                    GLint draw = 0, samples = 0, slot = 0;
+                    get(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+                    if (draw == read)
+                        get(GL_SAMPLE_BUFFERS, &samples);
+                    get(GL_READ_BUFFER, &slot);
+                    if (samples > 0) {
+                        error = GL_INVALID_OPERATION;
+                    } else if (slot >= GL_COLOR_ATTACHMENT0 && (type == GL_FLOAT || type == GL_INT)) {
+                        GLint component = 0;
+                        auto query = gl<decltype(&glGetFramebufferAttachmentParameteriv)>(
+                            "glGetFramebufferAttachmentParameteriv");
+                        query(target, slot, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &component);
+                        if ((type == GL_FLOAT && (component == GL_INT || component == GL_UNSIGNED_INT ||
+                                                  component == GL_UNSIGNED_NORMALIZED)) ||
+                            (type == GL_INT && component == GL_FLOAT))
+                            error = GL_INVALID_OPERATION;
+                    }
+                }
+            }
         }
         if (error) {
             if (commands())
