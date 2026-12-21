@@ -1,20 +1,32 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸**　台灣時間 2026-12-21 08:15:57（2026-12-21T00:15:57Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 09:26:21（2026-12-21T01:26:21Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
 
 ## 全量進度
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 330,529 / 3,163,559 | 91,985 | 204 | 54,593 | 50,997 | 4 | 3,592 | 0 | 37,392 |
-| GLES | 51,634 / 100,708 | 47,855 | 132 | 3,431 | 2,375 | 0 | 1,047 | 9 | 44,424 |
-| 合計 | 382,163 / 3,264,267 | 139,840 | 336 | 58,024 | 53,372 | 4 | 4,639 | 9 | 81,816 |
+| Vulkan | 331,842 / 3,163,559 | 92,998 | 217 | 54,898 | 51,302 | 4 | 3,592 | 0 | 38,100 |
+| GLES | 56,042 / 100,708 | 52,012 | 132 | 3,817 | 2,608 | 0 | 1,200 | 9 | 48,195 |
+| 合計 | 387,884 / 3,264,267 | 145,010 | 349 | 58,715 | 53,910 | 4 | 4,792 | 9 | 86,295 |
 
-相較台灣時間 2026-12-21 07:57:44 的快照，原生已處理 +3,277 例，交叉已查 +323 例，雙向相同 +196 例。
+相較台灣時間 2026-12-21 08:15:57 的快照，原生已處理 +5,721 例，交叉已查 +691 例，雙向相同 +538 例。
 
 Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。原生單次繪製逾 5 秒共 3 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
 
 <!-- deqp-report-end -->
+
+### 2026-12-21 台灣時間 09:09 起，第 57 至 59 批修復與續跑
+
+以下獨立重測均未加到全量。每次只用 `--retry-only` 重試原批的異常列，核對原有前綴完全相同後才歸檔暫停記號。五份原批與對應記號保存在 `$WORK/resumed` 下的 `gles-debug-flush-map`、`gles-fbo-cubearray`、`gles-fbo-noattach`、`gles31-resource-name`、`gles31-layout-binding` 目錄。上方機器快照的增量以上一份正式報告 08:15:57 為準。相較 08:49:58 的對話回報，原生已查 +2,625、交叉已查 +286、雙向相同 +193。
+
+- **第 57 批第 54 列，09:09 恢復。** [32404b8](https://github.com/cclwylin/MTKCarbon/commit/32404b8f014cab326bcd7f5aee72c96cbef50746) 處理失敗的映射、解除映射、讀取與物件操作。PVRCarbon 2026 R2 遇到故意傳入的 flush 長度 `-1`，寫出宣告長度不符的資料段。完整 bundle 仍會被拒絕。僅在三種明確的負向 flush 測試以 `PVRCARBON_bundle_parts=false` 錄製，驗證原始呼叫段的 19 筆緩衝區指令和 9 次預期錯誤。沒有開啟無效的資料段。Mesa 日誌證明原廠額外查詢兩次緩衝區，已核對 log 模式的訊息數量及內容。原例列無讀回，MTK 未產生可供原廠播放的影格。[33 例獨立核對](reports/gles31-debug-flush.json)均無讀回。
+- **第 57 批第 59 列，09:13 恢復。** [a18c874](https://github.com/cclwylin/MTKCarbon/commit/a18c874c3642e7d6cfa2fbe3a4f0470ddcc5f887) 保留立方體陣列測試要求的 GLSL ES 3.20。原例 `texcubearray.rgba32i` 的 128×90 讀回共 46,080 bytes，交叉兩向及即時錄製均符合原生。另補上 RGBA16 每像素 8 bytes 的錄製、播放與獨立觀測。[36 個立方體陣列格式和 3 個 16 位元紋理格式](reports/gles31-fbo-color.json.gz)合計 1,935,360 bytes，含 MTK 自播均相同。
+- **第 58 批第 34 列，09:16 恢復。** [8c3edb2](https://github.com/cclwylin/MTKCarbon/commit/8c3edb2763cf206e8b38d57c50eb73875aca9bbd) 允許無附件 framebuffer 設定預設寬、高與取樣數。[73 例無附件測試](reports/gles31-no-attachments.json.gz)核對 288 筆遮蔽查詢及 212 筆 framebuffer 狀態，均無讀回。另以記憶體副本更動一個查詢值和一個狀態值，播放器都能拒絕。
+- [277167c](https://github.com/cclwylin/MTKCarbon/commit/277167cda8c27fe150c9ed6eaa2a7ea982cbec54) 驗證附件設定、配置及 blit 失敗時的驅動錯誤，保留應用程式的除錯過濾設定。18 例負向測試無讀回。2 例 GLES2 正常繪圖雙向與自播均相同。[8f42f45](https://github.com/cclwylin/MTKCarbon/commit/8f42f4580b03ee526df169af0543524d68f1771f) 補記首次繪製前已上傳紋理的讀回以及 sRGB 開關。獨立測試 `framebuffer_srgb_enabled_blend` 原本第 4、8、12、16、20 張各差 34,560 bytes。修正後 [4 例共 290 張](reports/gles31-srgb-control.json.gz)的 19,005,440 bytes 逐一符合原生、兩向和 MTK 自播。
+- **第 58 批第 59 列，09:22 恢復。** [7a9156d](https://github.com/cclwylin/MTKCarbon/commit/7a9156d01044d661261a00d3cabee82ad3b2b5d1) 修正 `program_interface_query` 的 GLSL ES 3.20 環境並核對資源名稱、索引、位置、查詢長度與實際寫回的參數。原例 `buffer_limited_query.resource_name_query` 和獨立 72 例均無影像。
+- [5faa25e](https://github.com/cclwylin/MTKCarbon/commit/5faa25e0dd25c4f0d7c3321987c4f8b6790ebe3f) 與 [97a8957](https://github.com/cclwylin/MTKCarbon/commit/97a8957105760d45c9017fdfa87f38e37619ad06) 修正失敗的 RGBA16 單像素讀回與繪製前的讀取附件選擇。首次自播發現漏記 `GL_NONE` 和未掛載的讀取槽位，補錄後 [11 個控制測試](reports/gles31-resource-controls.json.gz)的 8 個預期錯誤未產生像素，3 個有效讀回合計 24 bytes 與 Mesa 事件自播一致。
+- **第 59 批第 62 列，09:25 恢復。** [42306f6](https://github.com/cclwylin/MTKCarbon/commit/42306f6727f6ab501c03952fe43a36bafd557ceb) 修正 `sampler2d.vertex_binding_array`。原廠只保存陣列第一個元素的查詢值，後六個長度為零。已核對第一個綁定值 125、作用中陣列型別與長度，並在 Mesa 逐項驗證 125 至 131。原始錄檔及重試七張影像皆符合原生，原批前 61 列不變。[獨立 60 例](reports/gles31-layout-binding.json.gz)共 272 張影像、15,667,200 bytes，逐一核對原生、兩向、即時錄製與 MTK 自播。最終 `make test` 通過 307 項 Python 測試與兩個 C++ 程式。
 
 ### 2026-12-21 08:49:58 台灣時間，GLES 第 57 批仍暫停
 
