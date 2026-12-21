@@ -52,7 +52,7 @@ def window(load=2, width=16):
     ]
 
 
-def replay(rows):
+def decode(rows):
     planner, batches, ref = SetupOrder(), UploadBatches(), []
     for i, (setup, name, args) in enumerate(rows):
         p = pack('IQ', OPCODES[name], i)
@@ -61,11 +61,46 @@ def replay(rows):
         planner.observe(setup, name, args, p)
         batches.observe(i, setup, name, args, 1, 2)
         ref.append((p, b'payload' if name == 'vkCreateBuffer' else None))
+    return planner, batches, ref
+
+
+def replay(rows):
+    planner, batches, ref = decode(rows)
     out, split = planner.schedule(ref, batches, 2, _sync)
     return ref, out, split, planner.report(out, split, [call(20, 'QI', 1, 0)])
 
 
 class HoistSetup(unittest.TestCase):
+    def test_trim_acquires_before_swap_upload_and_emits_no_bridge_in_roi(self):
+        planner, batches, ref = decode(window())
+        init, app, setup = planner.schedule_trim(ref[:2], ref[2:], 2, {}, batches, 2, _sync)
+        self.assertEqual(setup, dict(hoisted=True, moved_records=14, acquire_in_init=True))
+        self.assertEqual(init[:4], [ref[0], ref[1], ref[3], (_sync(2, wait=13), None)])
+        self.assertEqual(init[4:-1], ref[4:-3])  # includes the paired data attachment
+        self.assertEqual(init[-1], (_sync(2, signal=13), None))
+        self.assertEqual(app, [ref[2], *ref[-3:]])
+
+    def test_trim_later_frame_keeps_selected_acquire_and_restores_history_first(self):
+        rows = window()
+        split = len(rows)
+        rows += [rows[2], (True, 'vkCreateDescriptorPool', dict(pDescriptorPool=58)),
+                 (False, 'vkAcquireNextImageKHR', dict(pImageIndex=2, semaphore=71)), *rows[-3:]]
+        planner, batches, ref = decode(rows)
+        history = (call(0x20003, 'QQQ', 3, 0, (1 << 64) - 1), b'checkpoint')
+        init, app, setup = planner.schedule_trim([history], ref[split:], split, {}, batches, 2, _sync)
+        self.assertEqual(setup, dict(hoisted=True, moved_records=1, acquire_in_init=False))
+        self.assertEqual(init, [history, ref[split + 1]])
+        self.assertEqual(app, [ref[split], *ref[split + 2:]])
+
+    def test_trim_cannot_use_an_earlier_frames_acquire_or_move_a_load(self):
+        planner, batches, ref = decode(window())
+        with self.assertRaisesRegex(ValueError, 'missing selected acquire'):
+            planner.schedule_trim([], ref[4:], 4, {}, batches, 2, _sync)
+        planner, batches, ref = decode(window(load=0))
+        init, app, setup = planner.schedule_trim(ref[:2], ref[2:], 2, {}, batches, 2, _sync)
+        self.assertFalse(setup['hoisted'])
+        self.assertEqual(init + app, ref)
+
     def test_acquire_wait_before_upload_preserve_original_signal_and_app_order(self):
         ref, out, split, report = replay(window())
         self.assertTrue(report['hoisted'])

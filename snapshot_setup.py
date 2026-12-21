@@ -47,6 +47,8 @@ class SetupOrder:
         self.swap_frames = {}
         self.current = None
         self.first_acquire = None
+        self.last_acquire = None
+        self.upload_acquire = None
         self.uploaded = set()
         self.transitioned = set()
         self.rendered = set()
@@ -132,6 +134,7 @@ class SetupOrder:
                 _check(image == self.current and image in self.uploading and image not in self.uploaded
                        and image not in self.rendered, 'late swap image upload')
                 self.uploaded.add(image)
+                self.upload_acquire = self.last_acquire
             else:
                 _check(image in self.fresh, 'late image initialization')
         elif name == 'vkCmdPipelineBarrier':
@@ -160,8 +163,9 @@ class SetupOrder:
         elif name == 'vkAcquireNextImageKHR':
             self.current = self.images[a['pImageIndex']]
             self.discarded = False
+            self.last_acquire = len(self.flags) - 1, a['semaphore']
             if self.first_acquire is None:
-                self.first_acquire = len(self.flags) - 1, a['semaphore']
+                self.first_acquire = self.last_acquire
         elif name == 'vkCreateImageView' and a['pCreateInfo']['image'] in self.swap:
             self.swap_views[a['pView']] = a['pCreateInfo']['image']
         elif name == 'vkCreateRenderPass':
@@ -208,6 +212,34 @@ class SetupOrder:
                 frames.append(pair)
         init = batches.apply(init, positions=positions)
         return init + frames, len(init)
+
+    def schedule_trim(self, init, roi, split, positions, batches, queue, sync):
+        """Partition the selected frame after history restoration, before UID assignment.
+
+        Prior frames have already lost their acquires and presentation work.
+        Only the selected frame's own swap upload can need an early acquire.
+        """
+        if self.reason or self.pending or not self.waits or not self.last_acquire:
+            return init, roi, dict(hoisted=False, reason=self.reason or 'no complete upload sequence')
+        _check(len(self.flags) == split + len(roi), 'incomplete selected frame')
+        acquire, semaphore = self.last_acquire
+        early = self.last_acquire == self.upload_acquire
+        _check(split <= acquire < len(self.flags), 'missing selected acquire')
+        app = []
+        for i, pair in enumerate(roi, split):
+            if self.flags[i]:
+                positions[i] = len(init)
+                init.append(pair)
+            elif early and i == acquire:
+                init.extend((pair, (sync(queue, wait=semaphore), None)))
+            else:
+                app.append(pair)
+        if early:
+            # Recreate the recorded acquire signal before entering the frame.
+            init.append((sync(queue, signal=semaphore), None))
+        init = batches.apply(init, positions=positions)
+        return init, app, dict(hoisted=True, moved_records=sum(self.flags[split:]),
+                               acquire_in_init=early)
 
     def report(self, reference, split, close):
         """Index the actual native records, excluding the file header."""

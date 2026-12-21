@@ -59,8 +59,18 @@ class Stream(Decoder):
         # The output acquires only in the selected frame.
         self.reference = []
         self.init = []
+        self.init_positions = None
         self.roi = []
         self.source_start = None
+
+    def plan_setup(self, *, trim=False):
+        from snapshot_batch import UploadBatches
+        from snapshot_setup import SetupOrder
+
+        self.batches = UploadBatches()
+        self.order = SetupOrder()
+        if trim:
+            self.init_positions = {}
 
     def header(self):
         # Replace only the extension entry in the parsed instance create info.
@@ -242,7 +252,12 @@ class Stream(Decoder):
                     if roi and self.source_start is None and (target or not self.wire_opcode & _SETUP):
                         self.source_start = uid
                         self.split = len(self.reference) - 1
-                    (self.roi if self.source_start is not None else self.init).append((out, attachment))
+                    if self.source_start is None:
+                        if self.init_positions is not None and self.wire_opcode & _SETUP:
+                            self.init_positions[uid - _SOURCE_DEVICE] = len(self.init)
+                        self.init.append((out, attachment))
+                    else:
+                        self.roi.append((out, attachment))
             if name == 'vkQueuePresentKHR':
                 self.total += 1
             self.swap_barrier = None
@@ -272,14 +287,11 @@ def _write_reference(stream, work, transfer=()):
 
 def prepare_last_only(snapshot, work, frames, *, report=None):
     """Normalize a complete window snapshot without a trim-time history readback."""
-    from snapshot_batch import UploadBatches
     from snapshot_cleanup import device_cleanup
-    from snapshot_setup import SetupOrder
 
     require(1 <= frames <= 1000, 'expected 1 to 1000 frames')
     stream = Stream(snapshot.calls)
-    stream.batches = UploadBatches()
-    stream.order = SetupOrder()
+    stream.plan_setup()
     stream.decode(snapshot.records, frames - 1)
     require(stream.total == frames, f'expected {frames} frames, found {stream.total}')
     stream.reference, split = stream.order.schedule(stream.reference, stream.batches, stream.queue, _sync)
@@ -311,6 +323,15 @@ def _reference(stream, work, timeout):
 def _write(stream, work, output, filename, history):
     raw, updates = work / 'trim.calls', work / 'trim.data'
     names = ['instance_manifest']  # full.write inserts this at UID zero.
+    init, roi = list(stream.init), stream.roi
+    for packet in stream.history.packets(stream.device, stream.queue, upload=True):
+        attachment = None
+        if opcode(packet) == OPCODES['MappedWrite']:
+            attachment = pack('I', stream.history.size) + history.read_bytes()
+        init.append((packet, attachment))
+    if stream.order is not None:
+        init, roi, stream.setup = stream.order.schedule_trim(
+            init, roi, stream.split, stream.init_positions, stream.batches, stream.queue, _sync)
     with raw.open('wb') as f, updates.open('wb') as g:
         def emit(packet, attachment=None):
             if attachment is not None:
@@ -322,15 +343,10 @@ def _write(stream, work, output, filename, history):
 
         for packet in stream.header():
             emit(packet)
-        for packet, attachment in stream.init:
+        for packet, attachment in init:
             emit(packet, attachment)
-        for packet in stream.history.packets(stream.device, stream.queue, upload=True):
-            if opcode(packet) == OPCODES['MappedWrite']:
-                emit(packet, pack('I', stream.history.size) + history.read_bytes())
-            else:
-                emit(packet)
         start = len(names)
-        for packet, attachment in stream.roi:
+        for packet, attachment in roi:
             emit(packet, attachment)
         for packet in stream.close:
             emit(packet)
@@ -342,6 +358,7 @@ def trim(source, work, output, filename, frame, timeout):
     from trim import ROOT, command, compare, env_for
 
     stream = Stream(source.calls)
+    stream.plan_setup(trim=True)
     stream.decode(source.records, frame)
     reference, history = _reference(stream, work, timeout)
     names, start = _write(stream, work, output, filename, history)
@@ -357,7 +374,19 @@ def trim(source, work, output, filename, frame, timeout):
                   checkpoint_bytes=stream.history.size)
     if stream.total > 1:
         basis = ('after MTKCarbon state restoration' if frame else 'first non-setup API packet')
+        if stream.setup['hoisted']:
+            basis = 'after state restoration and independent snapshot setup'
         regions = trim_regions.vulkan_index(names, start, basis, playback)
+        regions['setup'] = stream.setup
+        for key in ('init', 'frame_roi', 'teardown'):
+            region = regions[key]
+            calls = names[region['first_uid']:region['last_uid'] + 1]
+            region['queue_wait_idle_count'] = calls.count('vkQueueWaitIdle')
+            region['device_wait_idle_count'] = calls.count('vkDeviceWaitIdle')
+        if stream.setup['hoisted']:
+            frame_roi = regions['frame_roi']
+            require(not frame_roi['queue_wait_idle_count'] and not frame_roi['device_wait_idle_count'],
+                    'idle wait left in reordered Frame ROI')
         regions['source_roi'] = dict(first_uid=stream.source_start,
                                      last_uid=_SOURCE_DEVICE + len(stream.reference) - 1)
         regions['checkpoint_bytes'] = stream.history.size

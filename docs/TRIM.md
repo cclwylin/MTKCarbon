@@ -27,6 +27,10 @@ MTKCarbon 按封包辨識 Carbon 0.17 的單執行緒、單視窗 XCB 快照，�
 
 裁切先重播原始工作，在目標幀開始前讀回 storage buffer 和跨幀使用的取樣影像。輸出的 Init 保留資源上傳、描述符更新、布局轉換和同步，移除前幀的 draw、dispatch 及呈現，再透過 Vulkan 傳輸還原資料。MTKCarbon 比對參考重播和輸出的尺寸與全部 RGBA8 位元組，吻合才發布。錄檔保留資源與快照，壓縮後可能比原檔大。
 
+通過資源與同步檢查時，MTKCarbon 將目標幀中穿插的 Setup 按原順序移到跨幀資料還原之後、Frame ROI 之前。先前幀留下的上傳及本幀的 Setup 都沿用暫存上傳分批處理。只有目標幀本身要初始化交換鏈影像時，才提前取得該影像，並在 Init 內完成 semaphore 等待與重新發訊。應用程式的逐幀記憶體寫入、描述集更新、fence 等待與繪製順序都保留。無法證明移動安全時，維持原先的 Setup 位置並在 JSON 註明原因。
+
+`regions.setup.hoisted` 表示已套用重排。`moved_records` 統計原始目標幀中移到 Init 的 Setup 封包數，`acquire_in_init` 另記取得交換鏈影像的位置。每個 Init、Frame ROI 及 Teardown 都列出 `queue_wait_idle_count` 與 `device_wait_idle_count`。重排成功時兩種 idle 在 Frame ROI 中都須為 0。原廠 CSV 會隱藏原始 Setup，驗證程式會核對原始可見呼叫的順序、提前取得影像的位置、移動的封包數與重新編排的輸出 UID。
+
 如要用原廠工具獨立核對，設定 `PVR` 指向 PVRCarbon 2026 R2 的安裝目錄，在新的目錄產出 PNG、CSV、重播紀錄與 `comparison.json`。
 
 ```bash
@@ -152,12 +156,12 @@ jq '.regions | {init, frame_roi, shader_roi, teardown, roi_submit_uids}' frame30
 
 | 單幀輸出範例 | Frame ROI UID | Shader ROI UID | 第一筆與最後一筆 |
 |---|---|---|---|
-| Aztec Normal 第 30 幀 | 76826–81224 | 76839–81217 | 皆為 `vkCmdDrawIndexed` |
+| Aztec Normal 第 30 幀 | 75309–79707 | 75322–79700 | 皆為 `vkCmdDrawIndexed` |
 | Solar Bay Helios V4 RT 第 0 幀 | 373–387 | 379 | `vkCmdTraceRaysKHR` |
 | Solar Bay Helios V4 RT 第 10 幀 | 374–396 | 389 | `vkCmdTraceRaysKHR` |
 | Manhattan 3.1 第 30 幀 | 213489–221610 | 213661–221587 | `glDrawElements` 至 `glDrawArrays` |
 
-Vulkan 的 `regions.basis` 說明分界依據。Aztec 直接裁切另以 `regions.source_roi` 標記**原始檔**的 UID 範圍，`regions.checkpoint_bytes` 是跨幀資料的位元組數。第 30 幀原始 UID 為 181016–185414，輸出 ROI 為 76826–81224，含 788 次 draw、5 次 dispatch 與 4 次提交。第 0 幀使用第一個未標記為 setup 的 API 作為 ROI 起點，錄製器後續穿插的 setup 封包也占用 UID。
+Vulkan 的 `regions.basis` 說明分界依據。Aztec 直接裁切另以 `regions.source_roi` 標記**原始檔**的 UID 範圍，`regions.checkpoint_bytes` 是跨幀資料的位元組數。第 30 幀原始 UID 為 181016–185414，這版輸出 ROI 為 75309–79707，含 788 次 draw、5 次 dispatch 與 4 次提交。第 0 幀的原始範圍從第一個未標記為 Setup 的 API 起算，輸出範圍則從完成 Setup 後起算。不同版本的錄檔請以各自的同名 JSON 為準。
 
 其他使用 GFXReconstruct 的 Vulkan 路徑中，錄製層在同一 stdout 串流記錄各封包及狀態標記。缺少必要標記、標記次序有誤或封包數與回放不符時，裁切失敗並保留既有檔案。選取第 0 幀且沒有狀態快照時，以首次 `vkCreateDevice` 完成作為啟動區結尾。GLES 第 0 幀以首次綁定 context 的 `eglMakeCurrent` 完成為界，沒有綁定記錄時從檔頭開始。
 

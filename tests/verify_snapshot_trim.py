@@ -103,6 +103,15 @@ def verify_shader_roi(regions, calls):
                 f"shader_roi {key} differs from vendor calls ({value})")
 
 
+def _hoisted(regions):
+    if "setup" not in regions:
+        return False
+    setup = regions["setup"]
+    require(isinstance(setup, dict) and type(setup.get("hoisted")) is bool
+            and "source_roi" in regions, "invalid snapshot setup metadata")
+    return setup["hoisted"]
+
+
 def verify_regions(regions, path, *, offscreen_rt=False):
     # CSV omits internal packets but their UIDs still occupy slots in each range.
     rows = list(csv_calls(path))
@@ -118,6 +127,9 @@ def verify_regions(regions, path, *, offscreen_rt=False):
                 [shader.get("first_uid")], "expected exactly one trace in the shader ROI")
     require(rows[0][0] == regions["init"]["first_uid"]
             and rows[-1][0] == regions["teardown"]["last_uid"], "incomplete output UID coverage")
+    idle_calls = {"queue_wait_idle_count": "vkQueueWaitIdle",
+                  "device_wait_idle_count": "vkDeviceWaitIdle"}
+    hoisted = _hoisted(regions)
     previous = rows[0][0] - 1
     for label in ("init", "roi", "teardown"):
         region = regions[label]
@@ -142,14 +154,60 @@ def verify_regions(regions, path, *, offscreen_rt=False):
         }
         if offscreen_rt:
             counts["recorded_trace_rays"] = sum(n.startswith("vkCmdTraceRays") for n in calls.values())
+        for key, name in idle_calls.items():
+            if "setup" in regions or key in region:
+                actual = sum(n == name for n in calls.values())
+                require(type(region.get(key)) is int and region[key] == actual,
+                        f"{label} {key} differs from CSV ({actual})")
+                if label == "roi" and hoisted:
+                    require(not actual, f"unexpected {name} in hoisted ROI")
         for key, value in counts.items():
             require(region[key] == value, f"{label} {key} differs from CSV ({value})")
         if label == "roi":
             require(regions["roi_submit_uids"] == submits, "ROI submit UIDs differ from CSV")
             # Older v1 sidecars predate both explicit ROI fields.
-            if "frame_roi" in regions or "shader_roi" in regions:
+            if "setup" in regions or "frame_roi" in regions or "shader_roi" in regions:
                 verify_shader_roi(regions, calls)
     return len(rows)
+
+
+def verify_source_roi(regions, frame, source_csv, output_csv):
+    """Count matched source APIs, including a verified acquire moved to Init."""
+    source, roi = regions["source_roi"], regions["roi"]
+    first, last = source["first_uid"], source["last_uid"]
+    start, end = roi["first_uid"], roi["last_uid"]
+    original = {uid: name for uid, f, name in csv_calls(source_csv) if f == frame}
+    require(original and first <= min(original) and max(original) == last
+            and original[last] == "vkQueuePresentKHR", "source ROI bounds differ from CSV")
+    rows = list(csv_calls(output_csv))
+    output = {uid: name for uid, _, name in rows if start <= uid <= end}
+    span = last - first + 1
+    require(roi["record_count"] == end - start + 1 and output.get(end) == "vkQueuePresentKHR",
+            "invalid output ROI bounds")
+    if not _hoisted(regions):
+        # Legacy and fallback trims keep the setup packets hidden in the source CSV.
+        # Each visible call must retain its original relative UID.
+        require(span == roi["record_count"], "ROI packet span changed")
+        require(all(output.get(start + uid - first) == name for uid, name in original.items()),
+                "source ROI calls differ from output")
+        return len(original)
+
+    setup = regions["setup"]
+    moved, relocated = setup.get("moved_records"), setup.get("acquire_in_init")
+    require(type(moved) is int and 0 <= moved <= span - len(original)
+            and type(relocated) is bool, "invalid moved_records or acquire_in_init")
+    require(span - moved - int(relocated) == roi["record_count"], "hoisted ROI packet span changed")
+    acquire = "vkAcquireNextImageKHR"
+    visible = list(original.values())
+    acquires = [uid for uid, _, name in rows if name == acquire]
+    expected = regions["init"] if relocated else roi
+    require(visible.count(acquire) == 1 and len(acquires) == 1
+            and expected["first_uid"] <= acquires[0] <= expected["last_uid"],
+            "unexpected acquire count or placement")
+    if relocated:
+        visible.remove(acquire)
+    require(visible == list(output.values()), "hoisted source ROI API order differs from output")
+    return len(original)
 
 
 def replay(args, label, trace, frame):
@@ -223,19 +281,8 @@ def main():
     frame = info["source"]["frame_index"]
     checked = {"matched": True, "api_calls": count, "regions": info["regions"]}
     if "source_roi" in info["regions"]:
-        source_roi = info["regions"]["source_roi"]
-        roi = info["regions"]["roi"]
-        start, end = source_roi["first_uid"], source_roi["last_uid"]
-        require(end - start + 1 == roi["record_count"], "ROI packet span changed")
-        # ToTxt hides setup packets in the original. Every visible API must be
-        # preserved at its original relative UID, even with setup interleaving.
-        original_calls = {u - start: n for u, f, n in csv_calls(source_csv) if f == frame}
-        output_calls = {u - roi["first_uid"]: n for u, _, n in csv_calls(args.out / "calls.csv")
-                        if roi["first_uid"] <= u <= roi["last_uid"]}
-        require(original_calls.get(end - start) == "vkQueuePresentKHR"
-                and all(output_calls.get(u) == n for u, n in original_calls.items()),
-                "source ROI calls differ from output")
-        checked["source_roi_api_calls_matched"] = len(original_calls)
+        checked["source_roi_api_calls_matched"] = verify_source_roi(
+            info["regions"], frame, source_csv, args.out / "calls.csv")
     with ThreadPoolExecutor(max_workers=2) as pool:
         source = pool.submit(replay, args, "source", args.source, frame)
         trim = pool.submit(replay, args, "trim", args.trim, 0)

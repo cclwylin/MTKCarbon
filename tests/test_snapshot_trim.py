@@ -100,7 +100,7 @@ class Checkpoint(unittest.TestCase):
         stream = SimpleNamespace(
             header=lambda: [call(0, ''), call(0x20000, ''), call(2, '')],
             init=[(call(11, ''), None), (record, pack('I', 3) + b'123')],
-            history=state.History(), device=8, queue=9,
+            history=state.History(), device=8, queue=9, order=None,
             roi=[(record, pack('I', 1) + b'4'), (call(157, ''), None)], close=[call(1, '')],
         )
         with tempfile.TemporaryDirectory() as tmp, patch('full.write'):

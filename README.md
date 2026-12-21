@@ -54,7 +54,7 @@ sha256sum blend.raw
 | 回放路徑 | 減少的工作 | 保留的同步與限制 |
 | --- | --- | --- |
 | Vulkan `full` | 省去中間呈現時由讀回層加入的複製、提交與 fence 等待 | 一般錄檔仍逐幀呈現，照原樣傳遞 semaphore。 |
-| Aztec Normal 原廠 XCB 快照 | 把獨立的 Setup 移至第 0 幀前的 Init，符合條件的暫存上傳每批最多 64 筆、32 MiB。用 semaphore 提交銜接中間幀，最後呈現一次。 | 保留應用程式的 fence、逐幀記憶體寫入及描述集更新，補足深度附件同步。單幀裁切檔沒有原始 Setup 標記，不套用重排。 |
+| Aztec Normal 原廠 XCB 快照 | 把獨立的 Setup 移至第 0 幀前的 Init，符合條件的暫存上傳每批最多 64 筆、32 MiB。用 semaphore 提交銜接中間幀，最後呈現一次。 | 保留應用程式的 fence、逐幀記憶體寫入及描述集更新，補足深度附件同步。單幀檔在[裁切時](docs/TRIM.md#直接裁切-aztec-normal)完成重排，回放時直接使用輸出順序。 |
 | Manhattan 3.1 `gles` | 只在最後一次 EGL swap 前額外執行 `glReadPixels`。 | 保留所有 swap、錄檔的讀取及間接繪製參數檢查。比對原廠 RGB565 時見[裁切說明](docs/TRIM.md)。 |
 | Solar Bay Helios V4 RT `offscreen` | 合併為一個 command buffer 和一次提交。只在最後複製兩個 RGBA32F 平面並等一次 queue idle。 | 保留所有 AS build、update 和 trace rays。以 `vkCmdUpdateBuffer` 和 barrier 排序逐幀變更的 TLAS 資料。限已驗證的單佇列 HD 封包結構、ordinal 1，不能搭配等待取樣。 |
 
