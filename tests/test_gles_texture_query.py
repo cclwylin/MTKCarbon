@@ -52,6 +52,45 @@ class TextureQueryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.play(op, pname, 0)
 
+    def test_es3_texture_targets_and_typed_queries(self):
+        for op, query, scalar in (
+            (0x48, "glGetTexParameterfv", ctypes.c_float),
+            (0x49, "glGetTexParameteriv", ctypes.c_int),
+            (0x215, "glGetTexParameterIiv", ctypes.c_int),
+            (0x216, "glGetTexParameterIuiv", ctypes.c_uint),
+        ):
+            def live(t, p, out):
+                self.assertEqual((t, p), (target, pname))
+                self.assertIsInstance(out._obj, scalar)
+                out._obj.value = value
+
+            getattr(self.driver, query).side_effect = live
+            for target in (0x806F, 0x8C1A, 0x9009, 0x9100, 0x9102):
+                for pname, value in ((0x90EA, 0x1902), (0x90EA, 0x1901), (0x90EA, 0x1902),
+                                     (0x8E42, 0x1906), (0x8E45, 1), (0x912F, 1),
+                                     (0x82DF, 1), (0x813C, 0), (0x813D, 62411)):
+                    self.play(op, pname, value, target=target)
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    self.play(op, 0x813D, value - 1, target=target)
+            for target in (0x806F, 0x8C1A, 0x9009):
+                for pname, value in ((0x8072, 0x812D), (0x884C, 0x884E), (0x884D, 0x207),
+                                     (0x813A, -1.25 if op == 0x48 else 1), (0x813B, 1000)):
+                    self.play(op, pname, value, target=target)
+
+    def test_invalid_es3_state_is_rejected_before_gl(self):
+        for target, pname, value in (
+            (0x9100, 0x813C, 1), (0x9102, 0x82DF, 2), (0x9100, 0x2802, 0x2901),
+            (0x9102, 0x813A, 0), (0x806F, 0x8072, 0x2600), (0x9009, 0x884D, 0x208),
+            (0x8C1A, 0x884C, 1), (0x9009, 0x8E44, 2), (0x806F, 0x813C, -1),
+            (0x806F, 0x82DF, 1.5), (0x806F, 0x813D, 1.5), (0x8C1A, 0x912F, 2),
+            (0x9009, 0x813A, float("nan")), (0x9009, 0x813B, float("inf")),
+        ):
+            with self.subTest(target=target, pname=pname, value=value), self.assertRaises(ValueError):
+                self.play(0x48, pname, value, target=target)
+        with self.assertRaises(ValueError):
+            self.play(0x49, 0x912F, 1, target=0x8515)
+        self.assertFalse(self.driver.mock_calls)
+
     def test_border_color_checks_every_channel_and_signedness(self):
         for op, query, scalar, rgba in (
             (0x48, "glGetTexParameterfv", ctypes.c_float, (0.25, 1, 0, 0.75)),

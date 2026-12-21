@@ -8,6 +8,7 @@ sequence of raw SSBO, atomic-counter, RGBA16 and RGBA32F/I/UI readbacks.
 
 import ctypes as C
 import heapq
+import math
 import os
 import struct
 from dataclasses import dataclass
@@ -676,6 +677,34 @@ TEXTURE_QUERY_VALUES = {
     0x2802: (0x2901, 0x812F, 0x8370, 0x812D),  # WRAP_S
     0x2803: (0x2901, 0x812F, 0x8370, 0x812D),  # WRAP_T
 }
+# Replay also sees ES 3 state outside the recorder's GLES2 query probes.
+TEXTURE_SWIZZLES = range(0x8E42, 0x8E46)  # SWIZZLE_R through SWIZZLE_A
+MULTISAMPLE_TEXTURE_QUERIES = (0x90EA, 0x813C, 0x813D, 0x82DF, 0x912F, *TEXTURE_SWIZZLES)
+TEXTURE_STATE_VALUES = {
+    **TEXTURE_QUERY_VALUES,
+    0x8072: TEXTURE_QUERY_VALUES[0x2802],  # WRAP_R
+    0x884C: (0, 0x884E),  # COMPARE_MODE
+    0x884D: tuple(range(0x200, 0x208)),  # COMPARE_FUNC
+    0x912F: (0, 1),  # IMMUTABLE_FORMAT
+    **dict.fromkeys(TEXTURE_SWIZZLES, (0, 1, 0x1903, 0x1904, 0x1905, 0x1906)),
+}
+
+
+def valid_texture_state(target, pname, value):
+    if pname in (0x813A, 0x813B):  # MIN_LOD, MAX_LOD can be fractional or negative.
+        return math.isfinite(value)
+    if pname in (0x813C, 0x813D, 0x82DF):  # BASE_LEVEL, MAX_LEVEL, IMMUTABLE_LEVELS
+        if not (0 <= value <= 0x7FFFFFFF and value == int(value)):
+            return False
+        if target in (0x9100, 0x9102):
+            if pname == 0x813C:
+                return value == 0
+            if pname == 0x82DF:
+                return value <= 1
+        return True
+    return value in TEXTURE_STATE_VALUES.get(pname, ())
+
+
 # Samples, width, height, internal format and the six component sizes.
 RENDERBUFFER_QUERIES = frozenset((0x8CAB, 0x8D42, 0x8D43, 0x8D44, *range(0x8D50, 0x8D56)))
 
@@ -2229,16 +2258,15 @@ class Player:
         target, pname, out, errors, count = s.get("IIQQQ")
         border = pname == 0x1004  # TEXTURE_BORDER_COLOR always returns RGBA.
         require(out and not errors and count == (4 if border else 1), "invalid texture query output")
-        if op == 0x49 and pname == 0x912F:
-            value = s.get()
-            require(value <= 1, "invalid texture immutability query")
-            require(self.texture_immutable(target) == value, "texture immutability mismatch")
-            return
-        require(target in (0x0DE1, 0x8513), "invalid texture query target")
+        if target in (0x9100, 0x9102):  # Multisample textures have no sampler state.
+            require(pname in MULTISAMPLE_TEXTURE_QUERIES,
+                    "invalid multisample texture query")
+        else:
+            require(target in (0x0DE1, 0x8513, 0x806F, 0x8C1A, 0x9009), "invalid texture query target")
         result = scalar * 4 if border else scalar
         expected = s.take(C.sizeof(result))
         if not border:
-            require(scalar.from_buffer_copy(expected).value in TEXTURE_QUERY_VALUES.get(pname, ()),
+            require(valid_texture_state(target, pname, scalar.from_buffer_copy(expected).value),
                     "invalid texture parameter query")
         # Check all bytes, including zero channels the driver might leave unwritten.
         actual = result.from_buffer_copy(bytes(b ^ 0xFF for b in expected))
