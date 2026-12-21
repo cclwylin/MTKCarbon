@@ -6,6 +6,15 @@ from gles_coverage import cross_environment, direct_regions_match, replay_region
 
 
 class ShaderEnvironmentTests(unittest.TestCase):
+    def test_android_pack_preserves_native_capabilities(self):
+        prefix = "dEQP-GLES31.functional.android_extension_pack."
+        for case in ("extensions.ext_draw_buffers_indexed", "extensions.ext_primitive_bounding_box",
+                     "shaders.es32.extension_directive.ext_primitive_bounding_box"):
+            with self.subTest(case=case):
+                env = cross_environment(prefix + case)
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+
     def test_glsl_320_keeps_native_extensions(self):
         prefix = "dEQP-GLES31.functional."
         for stage in ("geometry", "tess_control", "tess_eval", "compute"):

@@ -447,7 +447,8 @@ def check_feedback(path, row):
 def cross_environment(name):
     env = environment()
     # Hiding either extension family lowers Mesa to GLSL ES 3.10.
-    # These GLES31 groups also compile #version 320 es shaders.
+    # These groups compile #version 320 es shaders or check the actual
+    # Android Extension Pack, including both of the hidden EXT names.
     if not name.startswith((
         "dEQP-GLES31.functional.shaders.", "dEQP-GLES31.functional.tessellation.",
         "dEQP-GLES31.functional.image_load_store.",
@@ -457,6 +458,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.sample_shading.",
         "dEQP-GLES31.functional.fbo.color.texcubearray.",
         "dEQP-GLES31.functional.program_interface_query.",
+        "dEQP-GLES31.functional.android_extension_pack.",
         "dEQP-GLES31.functional.blend_equation_advanced.",
     )) and not any(
         x in name for x in (".primitive_bounding_box.", ".draw_buffers_indexed.")
