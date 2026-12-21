@@ -655,12 +655,18 @@ TEXTURE_BUFFER_FORMATS = frozenset({
 })
 TEXTURE_BUFFER_QUERIES = (0x8C2D, 0x919D, 0x919E)  # data store binding, offset, size
 
-# ES 2 filter and wrap state is returned as one enum, even for the float API.
+TEXTURE_QUERIES = {
+    0x48: ("glGetTexParameterfv", F), 0x49: ("glGetTexParameteriv", I),
+    0x215: ("glGetTexParameterIiv", I), 0x216: ("glGetTexParameterIuiv", U),
+}
+# These parameters return one enum, even for the float API.
 TEXTURE_QUERY_VALUES = {
+    0x90EA: (0x1902, 0x1901),  # DEPTH_STENCIL_TEXTURE_MODE
+    0x8A48: (0x8A49, 0x8A4A),  # TEXTURE_SRGB_DECODE_EXT
     0x2800: (0x2600, 0x2601),  # MAG_FILTER
     0x2801: (0x2600, 0x2601, 0x2700, 0x2701, 0x2702, 0x2703),  # MIN_FILTER
-    0x2802: (0x2901, 0x812F, 0x8370),  # WRAP_S
-    0x2803: (0x2901, 0x812F, 0x8370),  # WRAP_T
+    0x2802: (0x2901, 0x812F, 0x8370, 0x812D),  # WRAP_S
+    0x2803: (0x2901, 0x812F, 0x8370, 0x812D),  # WRAP_T
 }
 # Samples, width, height, internal format and the six component sizes.
 RENDERBUFFER_QUERIES = frozenset((0x8CAB, 0x8D42, 0x8D43, 0x8D44, *range(0x8D50, 0x8D56)))
@@ -1978,21 +1984,8 @@ class Player:
                 raise ValueError("unsupported GLES readback extent or pixel format")
         elif op in TEXTURE_PARAMETERS:
             self.texture_parameter(op)
-        elif op in (0x48, 0x49):
-            target, pname, out, errors, count = s.get("IIQQQ")
-            require(out and not errors and count == 1, "invalid texture query output")
-            if op == 0x49 and pname == 0x912F:
-                value = s.get()
-                require(value <= 1, "invalid texture immutability query")
-                require(self.texture_immutable(target) == value, "texture immutability mismatch")
-            else:
-                expected = s.get("f" if op == 0x48 else "i")
-                require(target in (0x0DE1, 0x8513) and expected in TEXTURE_QUERY_VALUES.get(pname, ()),
-                        "invalid texture parameter query")
-                query = "glGetTexParameterfv" if op == 0x48 else "glGetTexParameteriv"
-                actual = F(float("nan")) if op == 0x48 else I(-1)
-                c.fn(query, "uup")(target, pname, C.byref(actual))
-                require(actual.value == expected, f"{query} result differs from capture")
+        elif op in TEXTURE_QUERIES:
+            self.texture_query(op)
         elif op == 0x13F:
             mask = s.get("I4B")
             require(not s.get("Q"), "recorded glColorMaski error")
@@ -2202,6 +2195,28 @@ class Player:
         finally:
             require(c.fn("glUnmapBuffer", "u", B)(target), "texture buffer unmap failed")
         self.patch_buffer(target, offset, upload)
+
+    def texture_query(self, op):
+        s, c = self.s, self.ctx
+        query, scalar = TEXTURE_QUERIES[op]
+        target, pname, out, errors, count = s.get("IIQQQ")
+        border = pname == 0x1004  # TEXTURE_BORDER_COLOR always returns RGBA.
+        require(out and not errors and count == (4 if border else 1), "invalid texture query output")
+        if op == 0x49 and pname == 0x912F:
+            value = s.get()
+            require(value <= 1, "invalid texture immutability query")
+            require(self.texture_immutable(target) == value, "texture immutability mismatch")
+            return
+        require(target in (0x0DE1, 0x8513), "invalid texture query target")
+        result = scalar * 4 if border else scalar
+        expected = s.take(C.sizeof(result))
+        if not border:
+            require(scalar.from_buffer_copy(expected).value in TEXTURE_QUERY_VALUES.get(pname, ()),
+                    "invalid texture parameter query")
+        # Check all bytes, including zero channels the driver might leave unwritten.
+        actual = result.from_buffer_copy(bytes(b ^ 0xFF for b in expected))
+        c.fn(query, "uup")(target, pname, C.byref(actual))
+        require(bytes(actual) == expected, f"{query} result differs from capture")
 
     def texture_parameter(self, op):
         s, c = self.s, self.ctx

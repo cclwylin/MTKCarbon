@@ -1,4 +1,4 @@
-"""Texture state queries must execute and reproduce one typed scalar."""
+"""Texture state queries must execute and reproduce the full typed result."""
 
 import ctypes
 import struct
@@ -39,6 +39,42 @@ class TextureQueryTests(unittest.TestCase):
                                      (0x2802, 0x2901), (0x2803, 0x8370)):
                     self.play(op, pname, value, target=target)
         self.assertEqual(self.player.ctx.check.call_count, 16)
+
+    def test_depth_stencil_srgb_and_clamp_to_border(self):
+        for op, query in ((0x48, "glGetTexParameterfv"), (0x49, "glGetTexParameteriv"),
+                          (0x215, "glGetTexParameterIiv"), (0x216, "glGetTexParameterIuiv")):
+            for pname, value in ((0x90EA, 0x1901), (0x90EA, 0x1902), (0x8A48, 0x8A49),
+                                 (0x8A48, 0x8A4A), (0x2802, 0x812D), (0x2803, 0x812D)):
+                driver = getattr(self.driver, query)
+                driver.side_effect = lambda t, p, out: setattr(out._obj, "value", value)
+                self.play(op, pname, value)
+                self.assertEqual(driver.call_args.args[:2], (0xDE1, pname))
+                with self.assertRaises(ValueError):
+                    self.play(op, pname, 0)
+
+    def test_border_color_checks_every_channel_and_signedness(self):
+        for op, query, scalar, rgba in (
+            (0x48, "glGetTexParameterfv", ctypes.c_float, (0.25, 1, 0, 0.75)),
+            (0x49, "glGetTexParameteriv", ctypes.c_int, (0, 2147483647, 0, 0)),
+            (0x215, "glGetTexParameterIiv", ctypes.c_int, (0, -2, 3, -128)),
+            (0x216, "glGetTexParameterIuiv", ctypes.c_uint, (2**32 - 1, 2, 3, 128)),
+        ):
+            def live(t, p, out):
+                self.assertEqual((t, p), (0xDE1, 0x1004))
+                self.assertIsInstance(out._obj, scalar * 4)
+                out._obj[:written] = rgba[:written]
+
+            getattr(self.driver, query).side_effect = live
+            s = self.player.s = Stream.__new__(Stream)
+            s.data = struct.pack("<IIQQQ", 0xDE1, 0x1004, 123, 0, 4) + bytes((scalar * 4)(*rgba))
+            s.pos, written = 0, 4
+            self.player.gl(op)
+            self.assertEqual(s.pos, len(s.data))
+            s.pos, written = 0, 3
+            with self.assertRaisesRegex(ValueError, "differs"):
+                self.player.gl(op)
+            with self.assertRaisesRegex(ValueError, "invalid texture query output"):
+                self.play(op, 0x1004, 0, count=1)
 
     def test_invalid_queries_are_rejected_before_gl(self):
         for op in (0x48, 0x49):
