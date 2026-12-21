@@ -51,6 +51,13 @@ MULTIPLE_BINDINGS = re.compile(
     rf"{_DESCRIPTOR_PREFIX}multiple\.({_DESCRIPTOR_STAGE})"
     r"_buffers(?:1_sets1|(?:1_sets3|2_sets4)(?:_imm_samplers)?|3_sets1|8_sets1)"
 )
+# These mutable descriptor variants expose a single uvec4 SSBO. The other
+# graphics stages (including input-attachment masks) yield no observer range.
+MUTABLE_BINDINGS = re.compile(
+    rf"{_DESCRIPTOR_PREFIX}mutable_descriptor\."
+    r"(compute_comp|graphics_(?:ahit|call|chit|comp|miss|rgen|sect))"
+    r"_type_mask(?:1|2|3|4|6|8|12|15|16|32|48|64|128|192|240|255)"
+)
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
     r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
@@ -83,10 +90,16 @@ def multiple_stage(name):
     return match[1].split("_")[1] if match else None
 
 
-def multiple_outputs(row):
+def descriptor_shader_stage(name):
+    """Variants whose expected SSBO count comes from the active CTS shader."""
+    match = MUTABLE_BINDINGS.fullmatch(name)
+    return match[1].split("_")[1] if match else multiple_stage(name)
+
+
+def descriptor_shader_outputs(row):
     # The CTS varies the descriptors by stage and seed. The three independent
     # runs must have used the same shader and counted the same checks.
-    stage = multiple_stage(row["case"])
+    stage = descriptor_shader_stage(row["case"])
     checks = row.get("descriptor_checks", {})
     if not stage or not isinstance(checks, dict) or set(checks) != {"native", "pvr", "mtk"}:
         return 0
@@ -134,7 +147,7 @@ def current_verdict(row):
         return "driver_probe_vendor_record_error"
     reverse = row.get("mtk_to_pvr", {})
     control = row.get("vendor_self", {})
-    samples = descriptor_layout_outputs(row["case"]) or multiple_outputs(row)
+    samples = descriptor_layout_outputs(row["case"]) or descriptor_shader_outputs(row)
     if samples:
         # Never substitute the MTK self replay for the missing PVR readback.
         expected = sha256(struct.pack("<Q4I", 16, samples, 0, 0, 0)).hexdigest()

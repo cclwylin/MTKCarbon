@@ -42,6 +42,7 @@ VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR VkPhysicalDeviceAccelerationS
 VkPipelineLibraryCreateInfoKHR VkGraphicsPipelineLibraryCreateInfoEXT
 VkCommandBufferInheritanceRenderingInfo VkPipelineRenderingCreateInfo
 VkDescriptorPoolInlineUniformBlockCreateInfo VkDescriptorSetLayoutBindingFlagsCreateInfo
+VkMutableDescriptorTypeCreateInfoEXT
 VkDescriptorSetVariableDescriptorCountAllocateInfo VkWriteDescriptorSetInlineUniformBlock
 VkWriteDescriptorSetAccelerationStructureKHR VkRenderPassMultiviewCreateInfo
 VkSemaphoreTypeCreateInfo VkTimelineSemaphoreSubmitInfo VkMemoryAllocateFlagsInfo
@@ -408,6 +409,7 @@ queries = {
     "vkGetPhysicalDeviceExternalBufferProperties",
     "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceFeatures2KHR",
     "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceProperties2KHR",
+    "vkGetDescriptorSetLayoutSupport",
     "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
     "vkGetImageSparseMemoryRequirements", "vkGetImageSubresourceLayout",
     "vkGetPhysicalDeviceSparseImageFormatProperties",
@@ -459,6 +461,9 @@ def forwards(names):
   pBuildInfo = &query.info;""")
             if n == "vkEnumerateDeviceExtensionProperties":
                 print("  if (pLayerName) return result;")
+            if n == "vkGetDescriptorSetLayoutSupport":
+                # Variable descriptor count output chains need a separate codec.
+                print("  if (!pCreateInfo || !pSupport || pSupport->pNext) return;")
             if array is not None:
                 print(f"  if (!{count} || ({pointer} && (*{count} > capacity || *{count} > 4096))) {leave}")
             if n.startswith(("vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceProperties2",

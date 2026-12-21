@@ -103,11 +103,59 @@ static void VKAPI_CALL getDescriptor(VkDevice, const VkDescriptorGetInfoEXT *inf
     std::memset(out, int(info->type), size);
 }
 
+static void VKAPI_CALL layoutSupport(VkDevice, const VkDescriptorSetLayoutCreateInfo *info,
+                                    VkDescriptorSetLayoutSupport *support) {
+    assert(info->bindingCount == 2 && info->pBindings[1].descriptorType == VK_DESCRIPTOR_TYPE_MUTABLE_EXT);
+    support->supported = VK_TRUE;
+}
+
+// Carbon 0.17 includes the empty list for the fixed binding, then the
+// count, pointer token, wire length and type values for the mutable binding.
+static void mutableDescriptors(VkDevice device, const void *table, FILE *file) {
+    auto query = reinterpret_cast<PFN_vkGetDescriptorSetLayoutSupport>(
+        generated("vkGetDescriptorSetLayoutSupport"));
+    assert(query);
+    full_layer::dispatch().devices[table].commands["vkGetDescriptorSetLayoutSupport"] =
+        reinterpret_cast<PFN_vkVoidFunction>(layoutSupport);
+    const VkDescriptorType types[] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+    const VkMutableDescriptorTypeListEXT lists[] = {{0, nullptr}, {2, types}};
+    const VkMutableDescriptorTypeCreateInfoEXT mutableInfo{
+        VK_STRUCTURE_TYPE_MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT, nullptr, 2, lists};
+    const VkDescriptorSetLayoutBinding bindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_MUTABLE_EXT, 3, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    const VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        &mutableInfo, VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT, 2, bindings};
+    VkDescriptorSetVariableDescriptorCountLayoutSupport variable{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_LAYOUT_SUPPORT, nullptr, 0};
+    VkDescriptorSetLayoutSupport out{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT, &variable, VK_FALSE};
+    auto start = std::ftell(file);
+    query(device, &info, &out);
+    assert(out.supported && std::ftell(file) == start); // Forward unsupported output chains only.
+    out.pNext = nullptr;
+    out.supported = VK_FALSE;
+    query(device, &info, &out);
+    uint32_t words[50];
+    assert(out.supported && std::ftell(file) == start + long(sizeof words));
+    assert(std::fseek(file, start, SEEK_SET) == 0);
+    assert(std::fread(words, 1, sizeof words, file) == sizeof words);
+    assert(words[0] == 0x04000110 && words[5] == info.sType && words[8] == mutableInfo.sType);
+    assert(words[11] == 2 && words[14] == 2 && !words[15]);
+    assert(!words[16] && !words[17] && !words[18]);
+    assert(words[19] == 2 && (words[20] || words[21]) && words[22] == 2 && !words[23]);
+    assert(words[24] == types[0] && words[25] == types[1] && words[26] == info.flags);
+    assert(words[27] == 2 && words[30] == 2 && words[39] == VK_DESCRIPTOR_TYPE_MUTABLE_EXT);
+    assert(words[40] == 3 && words[46] == out.sType && !words[47] && !words[48] && words[49] == VK_TRUE);
+    assert(std::fseek(file, 0, SEEK_END) == 0);
+}
+
 // Descriptor payloads are written into the application's existing map. Check
 // the selected union member and map token independently of the replay codec.
 static void descriptorWrites(VkDevice device, const void *table, FILE *file) {
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mutableFeatures{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT, nullptr, VK_TRUE};
     VkPhysicalDeviceMaintenance6Features maintenance6{
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES, nullptr, VK_TRUE};
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES, &mutableFeatures, VK_TRUE};
     VkPhysicalDeviceMaintenance4Features maintenance4{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES, &maintenance6, VK_TRUE};
     assert(query_chain(&maintenance4));
@@ -290,6 +338,7 @@ int main() {
     assert(std::memcmp(packet + 14, regions, sizeof regions) == 0);
     stencilLayouts(device, table, s.file);
     descriptorWrites(device, table, s.file);
+    mutableDescriptors(device, table, s.file);
     std::fclose(s.file);
     s.file = nullptr;
 

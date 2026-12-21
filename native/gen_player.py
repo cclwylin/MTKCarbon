@@ -66,6 +66,7 @@ structures = shapes(
         "vkCreateInstance",
         "vkGetPhysicalDeviceImageFormatProperties2",
         "vkGetBufferMemoryRequirements2",
+        "vkGetDescriptorSetLayoutSupport",
     ]
 )
 
@@ -339,6 +340,10 @@ for t in structures:
     print(f"static void unpack(Stream& s, {t}& a) {{")
     for m in fields(types[t]):
         print("  " + read_member(m, "a."))
+    if t == "VkMutableDescriptorTypeCreateInfoEXT":
+        print('  s.require(!a.mutableDescriptorTypeListCount || a.pMutableDescriptorTypeLists, "missing mutable descriptor lists");')
+    if t == "VkMutableDescriptorTypeListEXT":
+        print('  s.require(!a.descriptorTypeCount || a.pDescriptorTypes, "missing mutable descriptor types");')
     print("}")
 print("static void* read_chain(Stream& s) { if(!s.get<uint64_t>()) return nullptr;")
 print('  s.require(++s.depth<128,"extension chain too deep"); void* result=nullptr;')
@@ -382,6 +387,19 @@ case 0x0400010f:
     s.require(read_pointer<VkBufferMemoryRequirementsInfo2>(s), "missing buffer info");
     s.require(read_pointer<VkMemoryRequirements2>(s), "missing memory requirements");
     break;
+case 0x04000110: {
+    // The query result describes the recording device. Consume both structures
+    // without issuing a new query or changing the following layout creation.
+    s.name="vkGetDescriptorSetLayoutSupport";
+    s.require(s.lookup(s.get<uint64_t>()), "missing descriptor layout device");
+    auto ci=read_pointer<VkDescriptorSetLayoutCreateInfo>(s);
+    s.require(ci && ci->sType==VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO &&
+              (!ci->bindingCount || ci->pBindings), "invalid descriptor layout info");
+    auto result=read_pointer<VkDescriptorSetLayoutSupport>(s);
+    s.require(result && result->sType==VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT &&
+              !result->pNext && result->supported<=VK_TRUE, "invalid descriptor layout support");
+    break;
+}
 case 0x04000115:
     s.name="vkGetPhysicalDeviceExternalBufferProperties";
     s.skip(8);

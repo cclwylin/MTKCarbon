@@ -29,7 +29,7 @@ import full
 import full_stream
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
-    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, multiple_stage,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, descriptor_shader_stage,
 )
 
 LAYER = "VK_LAYER_MTK_compute_observer"
@@ -57,7 +57,7 @@ def check_play_diagnostic(tag, detail, errors, log):
 
 
 def multiple_shader_checks(text, stage):
-    """Count successful checks in the active CTS multiple-set shader, before reading any output."""
+    """Count successful checks in the active CTS descriptor shader, before reading any output."""
     unused = re.findall(r"<Text>Unused shaders: (\w+)</Text>", text)
     if len(unused) != 1 or unused[0] not in (stage, stage + "_as"):
         raise ValueError("ambiguous descriptor shader selection")
@@ -383,7 +383,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 except ValueError as exc:
                     # A missing vendor command must never turn into a pass.
                     # Compare with the vendor's own capture of this same case.
-                    stage = multiple_stage(selected[0])
+                    stage = descriptor_shader_stage(selected[0])
                     layout_case = descriptor_layout_outputs(selected[0]) or stage
                     if len(names) == 1 and (
                         (selected[0] in FD_CASES and FD_PLAY_ERROR.fullmatch(str(exc)))
