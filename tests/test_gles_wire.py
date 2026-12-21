@@ -334,6 +334,23 @@ class GLESWireTests(unittest.TestCase):
                     player.image(opcode)
                 storage.assert_called_once()
 
+    def test_array_read_layer_tracks_mip_and_detach(self):
+        player = Player.__new__(Player)
+        ctx = player.ctx = Context.__new__(Context)
+        ctx.textures, ctx.levels_2d, ctx.attachments_2d = {1: 7}, {}, {}
+        ctx.fn = Mock(return_value=Mock())
+        ctx.binding = {0x8CAA: 12, 0x8C1D: 7}.__getitem__
+        player.s = stream(words(0x8C1A, 2, 0x8058, 256, 256, 8, 0, 0))
+        player.image(0x21F)
+        for layer in range(8):
+            player.s = stream(words(0x8CA8, 0x8CE0, 1, 1, layer, 0, 0))
+            player.image(0xAC)
+            self.assertIs(ctx.attachments_2d[12][0x8CE0], ctx.levels_2d[7])
+            self.assertEqual(ctx.attachments_2d[12][0x8CE0], {0: (256, 256), 1: (128, 128)})
+        player.s = stream(words(0x8CA8, 0x8CE0, 0, 0, 0, 0, 0))
+        player.image(0xAC)
+        self.assertFalse(ctx.attachments_2d[12])
+
     def test_storage_3d_core_and_ext_keep_array_depth(self):
         for opcode in (0xDC, 0x21F):
             with self.subTest(opcode=opcode):
@@ -341,10 +358,14 @@ class GLESWireTests(unittest.TestCase):
                 player.current = 1
                 storage = Mock()
                 player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=storage), check=Mock())
+                player.ctx.binding = Mock(return_value=9)
+                player.ctx.levels_2d = {}
                 args = (0x8C1A, 1, 0x8CAD, 41, 13, 7)
                 player.s = stream(words(*args, 0, 0, 0x0200005A))
                 player.gl(opcode)
                 player.ctx.fn.assert_called_once_with("glTexStorage3D", "uiuiii")
+                player.ctx.binding.assert_called_once_with(0x8C1D)
+                self.assertEqual(player.ctx.levels_2d[9], {0: (41, 13)})
                 storage.assert_called_once_with(*args)
                 self.assertEqual(player.s.get(), 0x0200005A)
                 for depth in (0, 2049):

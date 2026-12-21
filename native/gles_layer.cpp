@@ -82,6 +82,7 @@ bool configured = false;
 
 // An unbound FBO retains its texture even after glDeleteTextures, and a
 // later bind can reuse that name. Retain the image levels by object lifetime.
+// A single layer of a 2D array has the same 2D mip extents as a 2D texture.
 using Levels2D = std::map<GLint, std::pair<GLsizei, GLsizei>>;
 using Texture2D = std::shared_ptr<Levels2D>;
 std::map<GLuint, Texture2D> textures2D;
@@ -1006,8 +1007,9 @@ GLint state(GLenum key) {
 // Immutable textures define the whole mip chain in one call, without any
 // glTexImage2D calls. Keep the shared object so pre-existing FBO attachments
 // observe its storage as well. Query the bound object without rebinding it.
-bool trackStorage2D(GLsizei levels, GLsizei w, GLsizei h) {
-    const GLuint id = state(GL_TEXTURE_BINDING_2D);
+bool trackStorage2D(GLenum target, GLsizei levels, GLsizei w, GLsizei h) {
+    const GLuint id = state(target == GL_TEXTURE_2D_ARRAY ? GL_TEXTURE_BINDING_2D_ARRAY
+                                                          : GL_TEXTURE_BINDING_2D);
     if (!id || levels < 1 || levels > 15 || w < 1 || h < 1 || w > 8192 || h > 8192 ||
         (w >> (levels - 1) == 0 && h >> (levels - 1) == 0))
         return false;
@@ -1016,7 +1018,7 @@ bool trackStorage2D(GLsizei levels, GLsizei w, GLsizei h) {
     if (version && std::strstr(version, "OpenGL ES 3.")) {
         GLint allocated = 0;
         gl<decltype(&glGetTexParameteriv)>("glGetTexParameteriv")(
-            GL_TEXTURE_2D, GL_TEXTURE_IMMUTABLE_LEVELS, &allocated);
+            target, GL_TEXTURE_IMMUTABLE_LEVELS, &allocated);
         if (allocated != levels)
             return false;
     }
@@ -1028,8 +1030,8 @@ bool trackStorage2D(GLsizei levels, GLsizei w, GLsizei h) {
                         std::strstr(version, "OpenGL ES 3.2"))) {
             auto query = gl<decltype(&glGetTexLevelParameteriv)>("glGetTexLevelParameteriv");
             GLint width = 0, height = 0;
-            query(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &width);
-            query(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &height);
+            query(target, level, GL_TEXTURE_WIDTH, &width);
+            query(target, level, GL_TEXTURE_HEIGHT, &height);
             if (width != w || height != h)
                 return false;
         }
@@ -1642,7 +1644,7 @@ GL_EVENT(
     textureBound = id != 0)
 GL_EVENT(glTexStorage2D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h),
          (t, levels, fmt, w, h),
-         if (t == GL_TEXTURE_2D && !trackStorage2D(levels, w, h)) event(0xffffffffu);
+         if (t == GL_TEXTURE_2D && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
          else recordGL(0x21e, t, levels, fmt, w, h))
 GL_EVENT(glTexStorage2DMultisample,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLboolean fixed),
@@ -1754,12 +1756,22 @@ GL_EVENT(glSamplerParameteri, (GLuint id, GLenum key, GLint value), (id,key,valu
          recordGL(216,id,key,value))
 GL_EVENT(glSamplerParameterf, (GLuint id, GLenum key, GLfloat value), (id,key,value),
          recordGL(214,id,key,value))
+GL_EVENT(glFramebufferTexture, (GLenum t, GLenum a, GLuint tex, GLint level),
+         (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
+GL_EVENT(glFramebufferTextureEXT, (GLenum t, GLenum a, GLuint tex, GLint level),
+         (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
+GL_EVENT(glFramebufferTextureOES, (GLenum t, GLenum a, GLuint tex, GLint level),
+         (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
 GL_EVENT(glFramebufferTextureLayer, (GLenum t, GLenum a, GLuint tex, GLint level, GLint layer),
-         (t,a,tex,level,layer), attach2D(t, a, 0); recordGL(172,t,a,tex,level,layer))
+         (t,a,tex,level,layer), attach2D(t, a, tex); recordGL(172,t,a,tex,level,layer))
 GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
-         (t,levels,fmt,w,h,d),recordGL(220,t,levels,fmt,w,h,d))
+         (t, levels, fmt, w, h, d),
+         if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
+         else recordGL(220, t, levels, fmt, w, h, d))
 GL_EVENT(glTexStorage3DEXT, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
-         (t,levels,fmt,w,h,d),recordGL(0x21f,t,levels,fmt,w,h,d))
+         (t, levels, fmt, w, h, d),
+         if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
+         else recordGL(0x21f, t, levels, fmt, w, h, d))
 GL_EVENT(glTexStorage3DMultisample,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLboolean fixed),
          (t, samples, fmt, w, h, d, fixed), recordGL(0x325, t, samples, fmt, w, h, d, uint32_t(fixed)))
@@ -1935,6 +1947,9 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBindSampler);
     HOOK(glSamplerParameteri);
     HOOK(glSamplerParameterf);
+    HOOK(glFramebufferTexture);
+    HOOK(glFramebufferTextureEXT);
+    HOOK(glFramebufferTextureOES);
     HOOK(glFramebufferTextureLayer);
     HOOK(glTexStorage3D);
     HOOK(glTexStorage3DEXT);

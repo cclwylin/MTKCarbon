@@ -1946,15 +1946,16 @@ class Player:
             else:
                 require(levels <= max(w, h).bit_length(), "invalid 2D texture mip count")
                 c.fn("glTexStorage2D", "uiuii")(target, levels, internal, w, h)
-                if target == 0x0DE1:
-                    live = c.binding(0x8069)  # GL_TEXTURE_BINDING_2D
-                    if live:
-                        # Immutable storage defines every allocated mip at once.
-                        # Keep existing FBO references to this texture alive.
-                        images = c.levels_2d.setdefault(live, {})
-                        images.clear()
-                        for level in range(levels):
-                            images[level] = max(1, w >> level), max(1, h >> level)
+            # A layer attached to the read FBO has the mip's XY extent,
+            # independently of both the layer index and the EGL surface.
+            if target == (0x8C1A if storage_3d else 0x0DE1):
+                live = c.binding(0x8C1D if storage_3d else 0x8069)
+                if live:
+                    # Preserve references held by existing FBO attachments.
+                    images = c.levels_2d.setdefault(live, {})
+                    images.clear()
+                    for level in range(levels):
+                        images[level] = max(1, w >> level), max(1, h >> level)
         elif op in (105, 0xDA, 0x6E, 0xDD):
             name, argspec = {
                 105: ("TexImage2D", "uiiiiiuu"),
@@ -2067,7 +2068,7 @@ class Player:
             c.fn("glFramebufferTextureLayer", "uuuii")(
                 target, slot, c.textures.get(tex, 0), level, layer
             )
-            c.attach_2d(target, slot, 0)
+            c.attach_2d(target, slot, c.textures.get(tex, 0))
         elif op in (0x5E, 0xD4):
             if op == 0x5E:
                 args = s.get("4I")
