@@ -17,7 +17,8 @@ class ShaderEnvironmentTests(unittest.TestCase):
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
         for case in ("image_load_store.2d.store.rgba32f",
                      "synchronization.in_invocation.image_write_read",
-                     "geometry_shading.query.max_geometry_input_components"):
+                     "geometry_shading.query.max_geometry_input_components",
+                     "sample_shading.min_sample_shading.multisample_texture_samples_2_color"):
             env = cross_environment(prefix + case)
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
             self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)

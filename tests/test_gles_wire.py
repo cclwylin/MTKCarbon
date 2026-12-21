@@ -811,6 +811,47 @@ class GLESWireTests(unittest.TestCase):
                 player.draw(40)
         self.assertEqual(draw.call_count, 1)
 
+    def test_geometry_program_query_values_and_inline_errors(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        values = {0x8916: 1, 0x8917: 4, 0x8918: 0, 0x887F: 2}
+
+        def query(program, pname, output):
+            self.assertEqual(program, 31)
+            ctypes.memmove(output, words(values[pname]), 4)
+
+        error = Mock(return_value=0)
+        info = Mock(side_effect=query)
+        calls = {("glGetProgramiv", "uup"): info, ("glGetError", "", ctypes.c_uint): error}
+        player.ctx = SimpleNamespace(context=1, objects={1: 31}, check=Mock(),
+                                     fn=lambda *signature: calls[signature])
+        for pname, value in values.items():
+            with self.subTest(pname=hex(pname)):
+                header = struct.pack("<IIQ", 1, pname, PTR)
+                error.return_value = 0
+                player.s = stream(header + words(0, 0, 1, 0, value, 0x0200003C, 0, 0, 0))
+                player.gl(0x41)
+                self.assertEqual(player.s.get(), 0x0200003C)
+                # INVALID_OPERATION carries no output count or value.
+                error.return_value = 0x502
+                for tail in (words(0x0200003C, 0, 0, 0x502), words(0x0200001E)):
+                    player.s = stream(header + words(1, 0, 0x502) + tail)
+                    player.gl(0x41)
+                    self.assertEqual(player.s.take(len(tail)), tail)
+        self.assertEqual(info.call_count, 3 * len(values))
+
+        header = struct.pack("<IIQ", 1, 0x8916, PTR)
+        for actual, payload in (
+            (0, words(0, 0, 1, 0, 2)), (0, words(0, 0, 2, 0, 1, 1)),
+            (0, words(1, 0, 0x502)), (0x502, words(0, 0, 1, 0, 1)),
+            (0x502, words(1, 0, 0x502, 0x0200003C, 0, 0, 0)),
+            (0x501, words(1, 0, 0x501)), (0x502, words(2, 0, 0x502, 0x502)),
+        ):
+            error.return_value = actual
+            player.s = stream(header + payload)
+            with self.subTest(actual=actual, payload=payload), self.assertRaises(ValueError):
+                player.gl(0x41)
+
     def test_geometry_and_tessellation_shaders_use_live_ids(self):
         player = Player.__new__(Player)
         for stage in (0x8DD9, 0x8E88, 0x8E87):

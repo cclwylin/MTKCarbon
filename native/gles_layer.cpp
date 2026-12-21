@@ -1246,7 +1246,7 @@ bool cap(GLenum x) {
     return x == GL_SCISSOR_TEST || x == GL_DITHER || x == GL_DEPTH_TEST || x == GL_STENCIL_TEST ||
            x == GL_RASTERIZER_DISCARD || x == GL_PRIMITIVE_RESTART_FIXED_INDEX ||
            x == GL_BLEND || x == GL_CULL_FACE || x == GL_POLYGON_OFFSET_FILL ||
-           x == GL_SAMPLE_COVERAGE || x == GL_SAMPLE_ALPHA_TO_COVERAGE;
+           x == GL_SAMPLE_COVERAGE || x == GL_SAMPLE_ALPHA_TO_COVERAGE || x == GL_SAMPLE_SHADING;
 }
 } // namespace
 
@@ -1365,6 +1365,8 @@ GL_EVENT(glDepthMask, (GLboolean x), (x), recordGL(35, uint32_t(x)))
 GL_EVENT(glDepthRangef, (GLfloat a, GLfloat b), (a, b), recordGL(36, a, b))
 GL_EVENT(glSampleCoverage, (GLfloat value, GLboolean invert), (value, invert),
          recordGL(0x5f, value, uint32_t(invert)))
+GL_EVENT(glMinSampleShading, (GLfloat value), (value), recordGL(0x313, value))
+GL_EVENT(glMinSampleShadingOES, (GLfloat value), (value), recordGL(0x313, value))
 GL_EVENT(glStencilMask, (GLuint mask), (mask), recordGL(101, mask))
 GL_EVENT(glStencilFunc, (GLenum func, GLint ref, GLuint mask), (func, ref, mask),
          recordGL(99, func, ref, mask))
@@ -1531,6 +1533,9 @@ GL_EVENT(glTexStorage2D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsiz
          (t, levels, fmt, w, h),
          if (t == GL_TEXTURE_2D && !trackStorage2D(levels, w, h)) event(0xffffffffu);
          else recordGL(0x21e, t, levels, fmt, w, h))
+GL_EVENT(glTexStorage2DMultisample,
+         (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLboolean fixed),
+         (t, samples, fmt, w, h, fixed), recordGL(0x133, t, samples, fmt, w, h, uint32_t(fixed)))
 GL_EVENT(glTexParameteri, (GLenum t, GLenum key, GLint val), (t, key, val),
          if (textureBound || graphics) recordGL(0x6c, t, key, val))
 GL_EVENT(glBindImageTexture,
@@ -1644,6 +1649,12 @@ GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsiz
          (t,levels,fmt,w,h,d),recordGL(220,t,levels,fmt,w,h,d))
 GL_EVENT(glTexStorage3DEXT, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
          (t,levels,fmt,w,h,d),recordGL(0x21f,t,levels,fmt,w,h,d))
+GL_EVENT(glTexStorage3DMultisample,
+         (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLboolean fixed),
+         (t, samples, fmt, w, h, d, fixed), recordGL(0x325, t, samples, fmt, w, h, d, uint32_t(fixed)))
+GL_EVENT(glTexStorage3DMultisampleOES,
+         (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLboolean fixed),
+         (t, samples, fmt, w, h, d, fixed), recordGL(0x325, t, samples, fmt, w, h, d, uint32_t(fixed)))
 GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids), names(0xad, n, ids, true))
 GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids), names(0x9f, n, ids, false))
 GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id), recordGL(0x8e, target, id))
@@ -1816,6 +1827,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glFramebufferTextureLayer);
     HOOK(glTexStorage3D);
     HOOK(glTexStorage3DEXT);
+    HOOK(glTexStorage3DMultisample);
+    HOOK(glTexStorage3DMultisampleOES);
     HOOK(glGenQueries);
     HOOK(glDeleteQueries);
     HOOK(glBeginQuery);
@@ -1879,6 +1892,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDepthMask);
     HOOK(glDepthRangef);
     HOOK(glSampleCoverage);
+    HOOK(glMinSampleShading);
+    HOOK(glMinSampleShadingOES);
     HOOK(glStencilMask);
     HOOK(glStencilFunc);
     HOOK(glStencilOp);
@@ -1953,6 +1968,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDeleteTextures);
     HOOK(glBindTexture);
     HOOK(glTexStorage2D);
+    HOOK(glTexStorage2DMultisample);
     HOOK(glTexParameteri);
     HOOK(glBindImageTexture);
     HOOK(glGenFramebuffers);

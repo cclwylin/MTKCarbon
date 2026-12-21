@@ -75,3 +75,61 @@ class ScalarQueryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.query(op, first, second, bytes(8), bytes(8), **options)
             self.ctx.fn.assert_not_called()
+
+    def test_framebuffer_layers_and_sample_counts(self):
+        def call(op, *words):
+            payload = struct.pack("<" + "I" * len(words) + "I", *words, 0x0200003C)
+            with patch("gles_play._read", return_value=([payload], {})):
+                self.p.s = Stream("mock")
+            self.p.gl(op)
+            self.assertEqual(self.p.s.get(), 0x0200003C)
+
+        def query(*args):
+            C.cast(args[-1], C.POINTER(C.c_int))[0] = live
+
+        attach = Mock()
+        default = Mock()
+        self.ctx.textures = {1: 52}
+        self.ctx.attach_2d = Mock()
+        self.ctx.levels_2d = {}
+        calls = {"glFramebufferTexture": attach, "glFramebufferParameteri": default,
+                 "glGetError": lambda: 0, "glGetFramebufferParameteriv": query,
+                 "glGetFramebufferAttachmentParameteriv": query,
+                 "glGetTexLevelParameteriv": query, "glGetRenderbufferParameteriv": query}
+        self.ctx.fn = lambda name, *_: calls[name]
+        call(0x1AF, 0x8CA9, 0x8CE0, 1, 0, 0, 0)
+        attach.assert_called_once_with(0x8CA9, 0x8CE0, 52, 0)
+        self.ctx.attach_2d.assert_called_once_with(0x8CA9, 0x8CE0, 0)
+        with self.assertRaises(ValueError):
+            call(0x1AF, 0x8CA9, 0x8CE0, 9, 0, 0, 0)
+        call(0x100, 0x8CA9, 0x9312, 12, 0, 0)
+        default.assert_called_once_with(0x8CA9, 0x9312, 12)
+        for op, args, live in ((0x103, (0x8CA9, 0x9312), 12),
+                               (0x42, (0x8D41, 0x8CAB), 4),
+                               (0x10D, (0x9100, 0, 0x9106), 4),
+                               (0x3E, (0x8CA9, 0x8CE0, 0x8DA7), 1)):
+            call(op, *args, 1, 0, 0, 0, 1, 0, live)
+            with self.assertRaises(ValueError):
+                call(op, *args, 1, 0, 0, 0, 1, 0, live + 1)
+            with self.assertRaises(ValueError):
+                call(op, *args, 1, 0, 0, 0, 2, 0, live, live)
+
+    def test_multisample_texture_storage(self):
+        for op, target, layers in ((0x133, 0x9100, ()), (0x325, 0x9102, (32,))):
+            for samples, size, fixed, errors in (
+                (2, 128, 0, 0), (4, 32, 1, 0), (0, 128, 1, 0), (1, 128, 2, 0),
+                (64, 8192, 1, 0), (2, 32, 0, 1)
+            ):
+                args = (target, samples, 0x8058, size, size, *layers, fixed)
+                data = struct.pack("<" + "I" * len(args) + "QI", *args, errors, 0x0200003C)
+                with patch("gles_play._read", return_value=([data], {})):
+                    self.p.s = Stream("mock")
+                self.ctx.fn = Mock()
+                if not samples or fixed > 1 or size == 8192 or errors:
+                    with self.assertRaises(ValueError):
+                        self.p.gl(op)
+                    self.ctx.fn.assert_not_called()
+                else:
+                    self.p.gl(op)
+                    self.ctx.fn.return_value.assert_called_once_with(*args)
+                    self.assertEqual(self.p.s.get(), 0x0200003C)

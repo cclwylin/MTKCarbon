@@ -419,7 +419,7 @@ STATE64_SCALARS = frozenset({
     0x9123, 0x9124, 0x90CD, 0x8C29, 0x8DE0, 0x8DE1, 0x8DDF, 0x92D5,
     0x92CF, 0x8E5A, 0x8A2C, 0x90D7, 0x825E, 0x9317, 0x8A32,
     # Sample mask and shading, texture samples, vertex attributes and framebuffers.
-    0x8E51, 0x8C36, 0x910E, 0x910F, 0x9110, 0x8E59, 0x82D9, 0x82DA,
+    0x8E51, 0x8C36, 0x8C37, 0x910E, 0x910F, 0x9110, 0x8E59, 0x82D9, 0x82DA,
     0x82E5, 0x9315, 0x9316, 0x9318,
     # Vertex and fragment atomic counters, image units and storage blocks.
     0x92CC, 0x92D2, 0x90CA, 0x90D6, 0x92D0, 0x92D6, 0x90CE, 0x90DA,
@@ -838,6 +838,8 @@ class Player:
             0xDC,
             0x21E,
             0x21F,
+            0x133,
+            0x325,
             0x6E,
             0x2F,
             0x2E,
@@ -982,7 +984,6 @@ class Player:
             0xFC,
             0xFD,
             0x91,
-            65,
             70,
             0x108,
             0x10A,
@@ -1005,14 +1006,43 @@ class Player:
             s.take(8)
             out = s.get("Q")
             s.take(8 + 8 * bool(out))
+        elif op == 0x41:
+            self.program_query()
+        elif op == 0x1AF:  # glFramebufferTextureEXT
+            target, slot, tex, level, errors = s.get("IIIiQ")
+            require(not errors and (not tex or tex in c.textures), "invalid framebuffer texture")
+            live = c.textures.get(tex, 0)
+            c.fn("glFramebufferTexture", "uuui")(target, slot, live, level)
+            c.attach_2d(target, slot, live if live in c.levels_2d else 0)
+        elif op == 0x100:
+            target, pname, param, errors = s.get("IIiQ")
+            require(pname == 0x9312 and not errors, "invalid framebuffer default layers")
+            c.fn("glFramebufferParameteri", "uui")(target, pname, param)
+        elif op in (0x103, 0x42, 0x10D):
+            # Each of these layer or sample counts is a single GLint.
+            target = s.get()
+            args = (target, s.get("i")) if op == 0x10D else (target,)
+            pname, out, errors = s.get("IQQ")
+            query, fmt, param = {
+                0x103: ("glGetFramebufferParameteriv", "uup", 0x9312),
+                0x42: ("glGetRenderbufferParameteriv", "uup", 0x8CAB),
+                0x10D: ("glGetTexLevelParameteriv", "uiup", 0x9106),
+            }[op]
+            require(pname == param and out and not errors, f"invalid {query} parameters")
+            require(s.get("Q") == 1, f"invalid {query} result length")
+            expected = s.get("i")
+            value = I(~expected)
+            c.fn(query, fmt)(*args, pname, C.byref(value))
+            require(value.value == expected, f"{query} result differs from capture")
         elif op == 0x3E:
             target, attachment, pname, out = s.get("IIIQ")
             errors = s.get("Q")
             require(out and errors <= 1, "invalid framebuffer attachment query")
             expected = s.get() if errors else 0
             if not errors:
-                require(len(s.blob(4, 4)) == 4, "framebuffer query result size")
-            value = I()
+                recorded = s.blob(4, 4)
+                require(len(recorded) == 4, "framebuffer query result size")
+            value = I(-1)
             c.fn("glGetFramebufferAttachmentParameteriv", "uuup")(
                 target, attachment, pname, C.byref(value)
             )
@@ -1020,6 +1050,9 @@ class Player:
                 c.fn("glGetError", "", U)() == expected,
                 "framebuffer query error differs from capture",
             )
+            if not errors and pname == 0x8DA7:  # GL_FRAMEBUFFER_ATTACHMENT_LAYERED
+                require(value.value == int.from_bytes(recorded, "little"),
+                        "framebuffer layered state differs from capture")
         elif op == 0xBC:
             name, param, out, errors = s.get("IIQQ")
             require(
@@ -1760,6 +1793,20 @@ class Player:
 
     def image(self, op):
         s, c = self.s, self.ctx
+        if op in (0x133, 0x325):
+            target, samples, internal, w, h = s.get("5I")
+            array = op == 0x325
+            layers = s.get() if array else 1
+            fixed, errors = s.get("IQ")
+            require(target == (0x9102 if array else 0x9100) and not errors
+                    and fixed in (0, 1) and 0 < samples <= 64
+                    and 0 < w <= 8192 and 0 < h <= 8192 and 0 < layers <= 2048
+                    and w * h * layers * samples <= 64 << 20, "invalid multisample texture storage")
+            if array:
+                c.fn("glTexStorage3DMultisample", "uiuiiib")(target, samples, internal, w, h, layers, fixed)
+            else:
+                c.fn("glTexStorage2DMultisample", "uiuiib")(target, samples, internal, w, h, fixed)
+            return
         if op in (0x21E, 0x21F, 0xDB, 0xDC):
             storage_3d = op in (0xDC, 0x21F)  # core and EXT_texture_storage
             target, levels, internal, w, h = s.get("5I")
@@ -2319,7 +2366,7 @@ class Player:
             require(not s.get("Q"), "recorded compute dispatch error")
             self.dispatched = True
             c.fn("glDispatchCompute", "uuu")(x, y, z)
-        elif op in (65, 70):
+        elif op == 70:
             s.take(8)
             out = s.get("Q")
             s.take(8)
@@ -2348,6 +2395,33 @@ class Player:
                 s.blob(4, 4)
             if params:
                 s.blob(4)
+
+    def program_query(self):
+        s, c = self.s, self.ctx
+        key, pname, out, errors = s.get("IIQQ")
+        if pname not in (0x8916, 0x8917, 0x8918, 0x887F):
+            require(not errors, "unexpected glGetProgramiv error")
+            if out:
+                s.blob(4)
+            return
+        # Geometry queries on an unlinked program or one without a geometry
+        # shader return INVALID_OPERATION. PVR omits the entire result array.
+        require(out and key in c.objects and errors <= 1, "invalid geometry program query")
+        expected = 0
+        if errors:
+            expected = s.get()
+            require(expected == 0x502, "unexpected geometry program query error")
+        else:
+            require(s.get("Q") == 1, "invalid geometry program query length")
+            recorded = s.get("i")
+        if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+            require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
+                    "inconsistent recorded glGetProgramiv error")
+        value = I(0 if errors else ~recorded)
+        c.fn("glGetProgramiv", "uup")(c.objects[key], pname, C.byref(value))
+        require(c.fn("glGetError", "", U)() == expected, "glGetProgramiv error mismatch")
+        if not errors:
+            require(value.value == recorded, "glGetProgramiv result mismatch")
 
     def shader(self, op):
         s, c = self.s, self.ctx
