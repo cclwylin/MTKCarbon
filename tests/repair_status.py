@@ -47,6 +47,10 @@ EMBEDDED_SAMPLERS = re.compile(
 SAMPLERS_PER_BUFFER = {1: (1, 2, 4, 8, 16), 2: (1, 2), 3: (1, 3)}
 MAX_BINDINGS = re.compile(rf"{_DESCRIPTOR_PREFIX}max\.{_DESCRIPTOR_STAGE}_sampler([1247])_resource([1247])")
 MAX_PAIRS = {(1, 1), (1, 7), (2, 2), (4, 4), (7, 1)}
+MULTIPLE_BINDINGS = re.compile(
+    rf"{_DESCRIPTOR_PREFIX}multiple\.({_DESCRIPTOR_STAGE})"
+    r"_buffers(?:1_sets1|(?:1_sets3|2_sets4)(?:_imm_samplers)?|3_sets1|8_sets1)"
+)
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
     r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
@@ -72,6 +76,27 @@ def descriptor_layout_outputs(name):
     # image/sampler pairs to cover each binding at least once.
     pair = int(match[1]), int(match[2])
     return max(pair) if pair in MAX_PAIRS else 0
+
+
+def multiple_stage(name):
+    match = MULTIPLE_BINDINGS.fullmatch(name)
+    return match[1].split("_")[1] if match else None
+
+
+def multiple_outputs(row):
+    # The CTS varies the descriptors by stage and seed. The three independent
+    # runs must have used the same shader and counted the same checks.
+    stage = multiple_stage(row["case"])
+    checks = row.get("descriptor_checks", {})
+    if not stage or not isinstance(checks, dict) or set(checks) != {"native", "pvr", "mtk"}:
+        return 0
+    item = checks["native"]
+    if (not isinstance(item, dict) or item != checks["pvr"] or item != checks["mtk"]
+            or item.get("stage") not in (stage, stage + "_as")
+            or not re.fullmatch("[a-f0-9]{64}", item.get("source_sha256", ""))):
+        return 0
+    count = item.get("checks")
+    return count if type(count) is int and 0 < count < 2**32 else 0
 
 
 def exact(row, direction):
@@ -109,7 +134,7 @@ def current_verdict(row):
         return "driver_probe_vendor_record_error"
     reverse = row.get("mtk_to_pvr", {})
     control = row.get("vendor_self", {})
-    samples = descriptor_layout_outputs(row["case"])
+    samples = descriptor_layout_outputs(row["case"]) or multiple_outputs(row)
     if samples:
         # Never substitute the MTK self replay for the missing PVR readback.
         expected = sha256(struct.pack("<Q4I", 16, samples, 0, 0, 0)).hexdigest()

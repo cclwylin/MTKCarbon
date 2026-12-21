@@ -29,7 +29,7 @@ import full
 import full_stream
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
-    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, multiple_stage,
 )
 
 LAYER = "VK_LAYER_MTK_compute_observer"
@@ -54,6 +54,45 @@ def check_play_diagnostic(tag, detail, errors, log):
     if (errors != [detail.split(" exit 1 ", 1)[1], followup]
             or "File loading has finished (0 errors, 0 warnings)" not in log or "PVRCarbon|Finished" not in log):
         raise ValueError(f"{tag} incomplete playback log or unexpected diagnostics")
+
+
+def multiple_shader_checks(text, stage):
+    """Count successful checks in the active CTS multiple-set shader, before reading any output."""
+    unused = re.findall(r"<Text>Unused shaders: (\w+)</Text>", text)
+    if len(unused) != 1 or unused[0] not in (stage, stage + "_as"):
+        raise ValueError("ambiguous descriptor shader selection")
+    active = stage + "_as" if unused[0] == stage else stage
+    sections = re.findall(r'<Section Name="(\w+)" Description="Program: \1">(.*?)</Section>', text, re.S)
+    sources = [shader for key, program in sections if key == active
+               for shader in re.findall(r"<ShaderSource>(.*?)</ShaderSource>", program, re.S)]
+    if len(sources) != 1:
+        raise ValueError("missing or duplicate active descriptor shader")
+    source = sources[0]
+    body = re.findall(r"uvec4 result = uvec4\(0\);(.*?)res_\d+_\d+\.data\[0\] = result\.x;", source, re.S)
+    if len(body) != 1:
+        raise ValueError("missing descriptor check result")
+    # Each generated successful comparison increments x. The CTS loops sample
+    # a binding at a fixed stride. Never evaluate source as executable code.
+    checks, depth, iterations = 0, 0, 1
+    for line in body[0].splitlines():
+        line = line.strip()
+        if line.startswith("for"):
+            loop = re.fullmatch(r"for \(uint i = 0; i &lt; (\d+)u; i \+= (\d+)u\) \{", line)
+            if not loop or depth or int(loop[1]) not in (16, 512, 1024, 4096) or not int(loop[2]):
+                raise ValueError("unrecognized descriptor check loop")
+            iterations = len(range(0, int(loop[1]), int(loop[2])))
+        if "result.x" in line:
+            if line != "result.x += 1;" or not depth:
+                raise ValueError("unrecognized descriptor check")
+            checks += iterations
+        depth += line.count("{") - line.count("}")
+        if depth < 0:
+            raise ValueError("unbalanced descriptor check block")
+        if not depth:
+            iterations = 1
+    if not checks or depth:
+        raise ValueError("incomplete descriptor checks")
+    return dict(stage=active, checks=checks, source_sha256=sha256(source.encode()).hexdigest())
 
 
 def catalogue(path, dest):
@@ -344,7 +383,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 except ValueError as exc:
                     # A missing vendor command must never turn into a pass.
                     # Compare with the vendor's own capture of this same case.
-                    layout_case = descriptor_layout_outputs(selected[0])
+                    stage = multiple_stage(selected[0])
+                    layout_case = descriptor_layout_outputs(selected[0]) or stage
                     if len(names) == 1 and (
                         (selected[0] in FD_CASES and FD_PLAY_ERROR.fullmatch(str(exc)))
                         or (layout_case and LAYOUT_PLAY_ERROR.fullmatch(str(exc)))
@@ -357,6 +397,11 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                         except ValueError as control:
                             row["vendor_self"] = dict(error=str(control), batch_size=1, match=False)
                         if layout_case:
+                            if stage:
+                                row["descriptor_checks"] = {
+                                    key: multiple_shader_checks((work / (key + ".qpa")).read_text(), stage)
+                                    for key in ("native", "pvr", "mtk")
+                                }
                             # The vendor aborts before executing the shader. Verify
                             # the entire MTK recording independently, preserving
                             # the failed cross direction and both diagnostics.

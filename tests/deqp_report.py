@@ -83,6 +83,8 @@ def verify_vk(folder, expected, outputs, issues):
                         mtk_recording_call=int(LAYOUT_PLAY_ERROR.fullmatch(row["mtk_to_pvr"]["error"])[1]),
                         vendor_recording_call=int(LAYOUT_SELF_ERROR.fullmatch(row["vendor_self"]["error"])[1]),
                     ))
+                    if "descriptor_checks" in row:
+                        layouts[-1]["shader"] = row["descriptor_checks"]["native"]
                 elif status == "pass":
                     raise ValueError(f"unverified Vulkan pass {name}")
                 else:
