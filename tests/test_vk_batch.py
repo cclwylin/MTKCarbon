@@ -117,6 +117,17 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result["qpa_upper_ns"], [123456])
         self.assertEqual(result["rows"], [[1, name, "Fail", "native failure"]])
 
+    def test_sparse_vertex_token_isolated_only_for_native_timing(self):
+        prefix = "dEQP-VK.dgc.ext.graphics.misc."
+        cases = list(enumerate(prefix + suffix for suffix in (
+            "sequence_index_token", "sparse_vbo_token", "tg_push_constants_geom",
+        )))
+        self.assertEqual([vk_all.needs_qpa_bounds(n) for _, n in cases], [False, True, False])
+        self.assertFalse(vk_all.needs_qpa_bounds(cases[1][1] + "_other"))
+        self.assertEqual(vk_all.batch_length(cases), 1)
+        self.assertEqual(vk_all.batch_length(cases[1:]), 1)
+        self.assertEqual(vk_all.batch_length(cases, cross=True), 3)
+
     def test_sparse_buffer_create_keeps_non_sparse_control_traced(self):
         prefix = "dEQP-VK.api.buffer.suballocation.transfer_src.index.create."
         cases = list(enumerate(prefix + flags for flags in (

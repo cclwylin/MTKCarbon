@@ -5,7 +5,7 @@ VK_XML ?= $(firstword $(wildcard $(VULKAN_SDK)/share/vulkan/registry/vk.xml /usr
 PROGRAMS = tests/aster_readback/libcheck.so tests/headless_observer/libRenderCheck.so native/mtk-full native/libfull.so native/librender.so native/mtk-renderheadless native/libtriangle.so native/mtk-triangle native/libsascha.so native/libsnl.so native/libmtkcarbon.so native/mtk-replay native/mtk-compute native/mtk-clear examples/fill
 .PHONY: all test clean gles
 all: $(PROGRAMS) tests/rgba/librgba.so native/librdc_shim.so
-native/librdc_shim.so: native/rdc_shim.cpp native/full_layer.hpp
+native/librdc_shim.so: native/rdc_shim.cpp native/full_layer.hpp native/dgc_vertex.hpp
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LAYER) $< -o $@
 tests/rgba/librgba.so: tests/rgba/capture.cpp
 	$(MAKE) -C tests/rgba
@@ -20,7 +20,7 @@ native/play_full.cpp: native/gen_player.py native/gen_full.py native/opcodes.jso
 	python3 $< "$(VK_XML)" > $@.tmp && mv $@.tmp $@
 native/mtk-full: native/play_full.cpp native/stream.hpp native/unpack.hpp native/play_main.hpp native/addresses.hpp native/push_template.hpp
 	$(CXX) $(CXXFLAGS) -O1 $< -lvulkan -o $@
-native/libfull.so: native/full.cpp native/full_layer.hpp native/pack.hpp native/push_template.hpp
+native/libfull.so: native/full.cpp native/full_layer.hpp native/dgc_vertex.hpp native/pack.hpp native/push_template.hpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
 tests/aster_readback/libcheck.so: tests/aster_readback/check.cpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
@@ -53,6 +53,8 @@ test: all
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/query_writes.cpp -o "$$test_bin"; \
 	    "$$test_bin"; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/memory_fd.cpp -o "$$test_bin"; \
+	    "$$test_bin"; \
+	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/dgc_vertex.cpp -o "$$test_bin"; \
 	    "$$test_bin"
 	python3 -m unittest discover -s tests -v
 clean:

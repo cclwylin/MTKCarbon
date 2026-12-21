@@ -139,15 +139,93 @@ struct Stream {
                 singlePushRange.emplace(layout, range);
         }
     }
-    // Carbon omits VkIndirectCommandsTokenDataEXT. Only recover it when there
-    // is exactly one possible push range: a single word accessible to compute.
+    // The pipeline layout itself doesn't specify vertex bindings. Keep only
+    // the evidence from live pipelines, including ambiguous ones.
+    struct VertexBinding {
+        VkPipelineLayout layout;
+        uint32_t unit;
+    };
+    std::unordered_map<VkPipeline, VertexBinding> vertexBindings;
+    void saveVertexBinding(VkPipeline pipeline, const VkGraphicsPipelineCreateInfo &info) {
+        auto &binding = vertexBindings[pipeline];
+        binding = {info.layout, UINT32_MAX};
+        auto vi = info.pVertexInputState;
+        if (!vi || vi->vertexBindingDescriptionCount != 1 || !vi->pVertexBindingDescriptions ||
+            !vi->vertexAttributeDescriptionCount || !vi->pVertexAttributeDescriptions)
+            return;
+        if (auto dyn = info.pDynamicState) {
+            for (uint32_t i = 0; i < dyn->dynamicStateCount; ++i)
+                if (!dyn->pDynamicStates || dyn->pDynamicStates[i] == VK_DYNAMIC_STATE_VERTEX_INPUT_EXT)
+                    return;
+        }
+        auto unit = vi->pVertexBindingDescriptions[0].binding;
+        for (uint32_t i = 0; i < vi->vertexAttributeDescriptionCount; ++i)
+            if (vi->pVertexAttributeDescriptions[i].binding != unit)
+                return;
+        binding.unit = unit;
+    }
+    void forgetLayout(VkPipelineLayout layout) {
+        singlePushRange.erase(layout);
+        for (auto it = vertexBindings.begin(); it != vertexBindings.end();) {
+            if (it->second.layout == layout)
+                it = vertexBindings.erase(it);
+            else
+                ++it;
+        }
+    }
+    // Carbon may omit VkIndirectCommandsTokenDataEXT. Recover it only when
+    // the layout, token offsets and corresponding pipeline state agree.
     void recoverToken(const VkIndirectCommandsLayoutCreateInfoEXT *info) {
-        require(info && !info->flags && !info->pNext && info->shaderStages == VK_SHADER_STAGE_COMPUTE_BIT &&
-                info->indirectStride == sizeof(uint32_t) + sizeof(VkDispatchIndirectCommand) &&
-                info->tokenCount == 2 && info->pTokens, "unsupported indirect layout");
+        require(info && info->sType == VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_CREATE_INFO_EXT &&
+                !info->flags && !info->pNext && info->pipelineLayout &&
+                info->pTokens, "unsupported indirect layout");
+        // A portable capture binds the VBO separately. The generated draw
+        // retains its offset and stride in the original indirect buffer.
+        if (info->tokenCount == 1) {
+            const auto &draw = info->pTokens[0];
+            require(info->shaderStages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT) &&
+                    draw.sType == VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT && !draw.pNext &&
+                    draw.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_EXT &&
+                    draw.offset == sizeof(VkBindVertexBufferIndirectCommandEXT) &&
+                    info->indirectStride == draw.offset + sizeof(VkDrawIndirectCommand),
+                    "unsupported indirect draw");
+            return;
+        }
+        require(info->tokenCount == 2, "unsupported indirect token count");
         auto tokens = const_cast<VkIndirectCommandsLayoutTokenEXT *>(info->pTokens);
+        for (unsigned i = 0; i < 2; ++i)
+            require(tokens[i].sType == VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT &&
+                    !tokens[i].pNext, "invalid indirect token header");
+        if (tokens[0].type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_VERTEX_BUFFER_EXT) {
+            constexpr auto size = sizeof(VkBindVertexBufferIndirectCommandEXT);
+            require(info->shaderStages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT) &&
+                    info->indirectStride == size + sizeof(VkDrawIndirectCommand) &&
+                    !tokens[0].offset && tokens[1].type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_EXT &&
+                    tokens[1].offset == size, "unsupported vertex draw layout");
+            if (auto given = tokens[0].data.pVertexBuffer) {
+                require(given->vertexBindingUnit < 16, "unsupported vertex binding unit");
+                return;
+            }
+            uint32_t unit = UINT32_MAX;
+            for (const auto &entry : vertexBindings) {
+                const auto &binding = entry.second;
+                if (binding.layout != info->pipelineLayout)
+                    continue;
+                require(binding.unit < 16 && (unit == UINT32_MAX || unit == binding.unit),
+                        "ambiguous indirect vertex binding");
+                unit = binding.unit;
+            }
+            require(unit != UINT32_MAX, "missing indirect vertex binding");
+            auto data = alloc<VkIndirectCommandsVertexBufferTokenEXT>();
+            data->vertexBindingUnit = unit;
+            tokens[0].data.pVertexBuffer = data;
+            return;
+        }
+        require(info->shaderStages == VK_SHADER_STAGE_COMPUTE_BIT &&
+                info->indirectStride == sizeof(uint32_t) + sizeof(VkDispatchIndirectCommand),
+                "unsupported indirect layout");
         auto range = singlePushRange.find(info->pipelineLayout);
-        require(range != singlePushRange.end() && !tokens[0].pNext && !tokens[1].pNext &&
+        require(range != singlePushRange.end() &&
                 tokens[0].type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT && !tokens[0].offset &&
                 tokens[1].type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT &&
                 tokens[1].offset == range->second.size, "ambiguous indirect token");

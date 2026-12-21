@@ -6,6 +6,7 @@
 #endif
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
+#include "dgc_vertex.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -41,6 +42,7 @@ struct Mapping {
 };
 
 struct Allocations {
+    DgcVertex dgc;
     std::unordered_map<VkDeviceMemory, uint64_t> sizes;
     std::map<VkDeviceMemory, Mapping> maps;
     // A host-visible allocation can contain a device-written image.
@@ -297,6 +299,10 @@ inline void beforeSubmit(VkDevice device) {
     auto &s = recorder();
     Lock lock(s.mutex);
     auto &memoryState = s.allocations[device];
+    if (!memoryState.dgc.unchanged(memoryState.maps)) {
+        s.fail("generated vertex binding changed before submit");
+        return;
+    }
     for (auto &entry : memoryState.maps)
         if (!memoryState.imageOnly(entry.first))
             sample(entry.second, 0, entry.second.snapshot.size());
@@ -646,6 +652,14 @@ std::invoke_result_t<Fn, Args...> forward_vk(const char *name, Args... args) {
             auto &s = full_layer::recorder();
             full_layer::Lock lock(s.mutex);
             s.allocations[owner].destroyImage(std::get<1>(a));
+        } else if constexpr (std::is_same_v<Fn, PFN_vkDestroyBuffer>) {
+            auto &s = full_layer::recorder();
+            full_layer::Lock lock(s.mutex);
+            s.allocations[owner].dgc.buffers.erase(std::get<1>(a));
+        } else if constexpr (std::is_same_v<Fn, PFN_vkDestroyIndirectCommandsLayoutEXT>) {
+            auto &s = full_layer::recorder();
+            full_layer::Lock lock(s.mutex);
+            s.allocations[owner].dgc.layouts.erase(std::get<1>(a));
         } else if constexpr (std::is_same_v<Fn, PFN_vkUnmapMemory>) {
             full_layer::unmapped(owner, std::get<1>(a));
         } else if constexpr (std::is_same_v<Fn, PFN_vkFreeMemory>) {
@@ -684,6 +698,7 @@ std::invoke_result_t<Fn, Args...> forward_vk(const char *name, Args... args) {
                     full_layer::Lock lock(s.mutex);
                     VkImage image = VK_NULL_HANDLE;
                     if constexpr (std::is_same_v<Fn, PFN_vkBindImageMemory>) image = std::get<1>(a);
+                    else s.allocations[owner].dgc.bound(std::get<1>(a), std::get<2>(a), std::get<3>(a));
                     s.allocations[owner].bind(std::get<2>(a), image, std::get<3>(a));
                 }
             } else if constexpr (std::is_same_v<Fn, PFN_vkMapMemory>) {

@@ -75,15 +75,22 @@ def read_member(m, prefix=""):
     if n == "lineStipplePattern":  # uint16_t occupying a four-byte wire slot
         return f"{v} = uint16_t(s.get<uint32_t>());"
     if t == "VkIndirectCommandsTokenDataEXT":
-        # The original recorder can omit data for a zero-offset push token.
-        # Accept this only when the next token header follows it immediately;
-        # recoverToken() subsequently requires a unique matching pipeline range.
-        return """if (a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT &&
+        # Some vendor captures omit the active union before the offset.
+        # Only accept that form for a zero offset and an immediate next
+        # header. recoverToken then checks the layout and pipeline evidence.
+        return """if ((a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT ||
+       a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_VERTEX_BUFFER_EXT) &&
       (s.peek<uint32_t>() != 0 || s.peek<uint32_t>(4) != VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT)) {
-    s.require(s.get<uint64_t>(), "missing indirect push range");
-    auto token = s.alloc<VkIndirectCommandsPushConstantTokenEXT>();
-    unpack(s,token->updateRange);
-    a.data.pPushConstant = token;
+    s.require(s.get<uint64_t>(), "missing indirect token data");
+    if (a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_VERTEX_BUFFER_EXT) {
+      auto token = s.alloc<VkIndirectCommandsVertexBufferTokenEXT>();
+      unpack(s,token->vertexBindingUnit);
+      a.data.pVertexBuffer = token;
+    } else {
+      auto token = s.alloc<VkIndirectCommandsPushConstantTokenEXT>();
+      unpack(s,token->updateRange);
+      a.data.pPushConstant = token;
+    }
   }"""
     if n == "pNext":
         return f"{v}=read_chain(s);"
@@ -265,7 +272,10 @@ def command(n):
         "vkCreateDescriptorUpdateTemplate": "s.pushTemplates.layouts[*pDescriptorUpdateTemplate]=pCreateInfo->pipelineLayout;",
         "vkDestroyDescriptorUpdateTemplate": "s.pushTemplates.layouts.erase(descriptorUpdateTemplate);",
         "vkCreatePipelineLayout": "s.saveRange(*pPipelineLayout, pCreateInfo);",
-        "vkDestroyPipelineLayout": "s.singlePushRange.erase(pipelineLayout);",
+        "vkDestroyPipelineLayout": "s.forgetLayout(pipelineLayout);",
+        "vkCreateGraphicsPipelines": """for (uint32_t i=0; i<createInfoCount; ++i)
+    s.saveVertexBinding(pPipelines[i], pCreateInfos[i]);""",
+        "vkDestroyPipeline": "s.vertexBindings.erase(pipeline);",
         "vkCreateDevice": "s.owners[uint64_t(*pDevice)]=*pDevice;",
         "vkGetDeviceQueue": "s.owners[uint64_t(*pQueue)]=device;",
         "vkAllocateCommandBuffers": """for(auto i=0u;i<tokens_pCommandBuffers.size();++i) {

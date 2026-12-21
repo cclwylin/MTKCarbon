@@ -182,7 +182,11 @@ PY
 
 同一實體 GPU 的多個邏輯裝置以及額外 instance 已由 `device_group`、`multiview` 等抽測確認。錄製層按 loader dispatch table 選擇所屬裝置，分離映射和上傳狀態。播放端追蹤每個 queue、command buffer 所屬的裝置。裝置位址表仍假定已辨識的錄製位址區間沒有互斥的別名。原廠端無法直接重定位的原始指標資料另見[加速結構](../tests/as_relocate/README.md)和[緩衝區](../reports/binding-model.md)的限制。
 
-`VkWriteDescriptorSet` 的未使用欄位即使指標非空，也可能序列化零個元素。`lineStipplePattern` 是 16 位參數，在實測封包佔 4 bytes。部分 `VkIndirectCommandsTokenDataEXT` 的 union 在原廠檔沒有完整資料，[DGC 控制實驗](../reports/dgc.json)只在單一 compute push constant 的位置和範圍能唯一判定時重建。這些觀察不表示其他未測的 opcode 均可解析。
+`VkWriteDescriptorSet` 的未使用欄位即使指標非空，也可能序列化零個元素。`lineStipplePattern` 是 16 位參數，在實測封包佔 4 bytes。
+
+部分原廠檔省略了 `VkIndirectCommandsTokenDataEXT` 的 union。讀取器核對 offset 及下一個 token 的結構標記後，才依管線資訊重建。[計算案例](../reports/dgc.json)要求唯一的單字 push constant 範圍。[稀疏頂點案例](../reports/vk-dgc-sparse-vertex.json.gz)要求同一 layout 的現有圖形管線都只用同一個靜態頂點綁定點。找不到綁定點、有歧義或使用動態頂點輸入時，讀取器拒絕推測。
+
+原廠播放器無法重定位間接命令資料內的稀疏頂點位址。對這種單一、由主機寫入的 32-byte 序列，MTK 錄製器用 `vkCmdBindVertexBuffers2` 記錄實際緩衝區、大小與步幅，保留 `vkCmdExecuteGeneratedCommandsEXT`、原本位於偏移 16 的 DRAW 及序列步幅 32。位址必須唯一對應到已查詢的稀疏緩衝區起點，錄製器在提交前再核對映射內容。若頂點綁定已變動，錄製會失敗。這項轉換保留繪製結果，兩份錄檔的 token 編排不同。
 
 ## 驗證依據
 

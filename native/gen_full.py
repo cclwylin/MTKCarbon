@@ -309,12 +309,16 @@ def write_member(m, prefix="", out=False, owner=None):
         return f"e.put(uint32_t({v}));"
     d = decl(m)
     if t == "VkIndirectCommandsTokenDataEXT":
-        # The vendor reader consumes the active union member for PUSH_CONSTANT
-        # and no payload for DISPATCH. Do not serialize the host pointer itself.
+        # PVR playback consumes the active union member for push and vertex
+        # tokens. DRAW and DISPATCH do not carry a union payload.
         return """if (a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT && a.data.pPushConstant) {
     token(e,a.data.pPushConstant);
     pack(e,a.data.pPushConstant->updateRange);
-  } else if (a.type != VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT) {
+  } else if (a.type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_VERTEX_BUFFER_EXT && a.data.pVertexBuffer) {
+    token(e,a.data.pVertexBuffer);
+    pack(e,a.data.pVertexBuffer->vertexBindingUnit);
+  } else if (a.type != VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT &&
+             a.type != VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_EXT) {
     e.fail("unsupported indirect commands token");
   }"""
     if n == "pNext":
@@ -446,7 +450,40 @@ def forwards(names):
   std::vector<VkSparseImageMemoryRequirements> sparse;
   if (result == VK_SUCCESS && (pCreateInfo->flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT))
       sparse = sparse_requirements(device, *pImage);""")
+        if n == "vkCmdExecuteGeneratedCommandsEXT":
+            print("""
+  VkDevice owner = VK_NULL_HANDLE;
+  full_layer::resolve<PFN_vkCmdExecuteGeneratedCommandsEXT>(
+      "vkCmdExecuteGeneratedCommandsEXT", commandBuffer, &owner);""")
         print("  Event e;")
+        if n == "vkCreateIndirectCommandsLayoutEXT":
+            print("""
+  auto portable = *pCreateInfo;
+  if (result == VK_SUCCESS &&
+      full_layer::recorder().allocations[device].dgc.split(*pIndirectCommandsLayout, portable))
+    pCreateInfo = &portable;""")
+        elif n == "vkCmdExecuteGeneratedCommandsEXT":
+            print("""
+  auto &state = full_layer::recorder().allocations[owner];
+  if (state.dgc.layouts.count(pGeneratedCommandsInfo->indirectCommandsLayout)) {
+    DgcVertex::Binding b{};
+    if (isPreprocessed || !state.dgc.resolve(*pGeneratedCommandsInfo, state.maps, b)) {
+      e.fail("unsupported generated vertex binding");
+      return;
+    }
+    // Each wire call advances the UID used by later external data.
+    Event bind;
+    bind.opcode(%s);
+    pack(bind,commandBuffer);
+    pack(bind,b.unit);
+    pack(bind,uint32_t(1));
+    pointer(bind,&b.buffer,1);
+    pointer(bind,&b.offset,1);
+    pointer(bind,&b.size,1);
+    pointer(bind,&b.stride,1);
+  }""" % hex(opcodes["vkCmdBindVertexBuffers2"]))
+        elif n in ("vkGetBufferDeviceAddress", "vkGetBufferDeviceAddressKHR"):
+            print("  full_layer::recorder().allocations[device].dgc.queried(pInfo->buffer, result);")
         if n == "vkAllocateCommandBuffers":
             print("""
   if (result == VK_SUCCESS && pAllocateInfo->level == VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
@@ -494,6 +531,7 @@ def forwards(names):
     requirements(e, 1, device, *pImage, req, sparse);
   }""")
         elif n == "vkCreateBuffer":
+            print("  if (result == VK_SUCCESS) full_layer::recorder().allocations[device].dgc.created(*pBuffer, *pCreateInfo);")
             print("  if (result == VK_SUCCESS) requirements(e,2,device,*pBuffer,full_buffer_requirements(device,*pBuffer));")
         elif n == "vkCreateDescriptorUpdateTemplate":
             print("""

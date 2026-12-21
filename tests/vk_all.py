@@ -75,11 +75,13 @@ def needs_qpa_bounds(name):
         "dEQP-VK.api.descriptor_pool.repeated_reset_long",
     ):
         return True
-    # Mesa 25.0.7 also crashes when tracing these sparse buffer allocation
-    # tests. The adjacent non-sparse create.zero controls still use tracing.
+    # Mesa 25.0.7 also crashes while tracing these sparse allocations
+    # and the sparse vertex buffer in this one generated draw. Adjacent
+    # controls still use tracing. A QPA bound can only rule out a slow draw.
     return (
         OPAQUE_FD_IMPORT.fullmatch(name) is not None
         or name == "dEQP-VK.api.buffer.basic.max_size_sparse"
+        or name == "dEQP-VK.dgc.ext.graphics.misc.sparse_vbo_token"
         or name.startswith(SPARSE_TRACE_EXCEPTIONS)
         or (
             name.startswith("dEQP-VK.api.buffer.suballocation.")
