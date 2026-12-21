@@ -85,6 +85,23 @@ class RangeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "outside declared"):
                     self.read(0xA7, data)
 
+    def test_invalid_pipeline_draw_requires_both_status_and_error(self):
+        c = self.ctx
+        c.bound_program, c.bound_pipeline, c.pipelines = 0, 7, {7: 87}
+        c.check = Mock()
+        draw = Mock()
+        calls = {"glDrawArrays": draw, "glGetError": lambda: actual,
+                 "glGetProgramPipelineiv": lambda pipe, pname, out: setattr(out._obj, "value", status)}
+        c.fn = lambda name, *_: calls[name]
+        for status, actual in ((0, 0x502), (1, 0x502), (0, 0)):
+            data = words(4, 0, 3, 0, 0, 1, 0, 0x502)
+            if status or not actual:
+                with self.assertRaises(ValueError):
+                    self.read(40, data)
+            else:
+                self.read(40, data)
+        self.assertEqual(draw.call_count, 2)
+
     def test_invalid_ranges_are_never_submitted(self):
         for bounds in [(2, 1), (0, 2), (2, 4)]:
             with self.assertRaisesRegex(ValueError, "range"):

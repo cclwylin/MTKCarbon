@@ -472,6 +472,7 @@ bool graphics = false;
 bool textureBound = false;
 bool pboBound = false;
 bool framebufferBound = false;
+bool usedActiveShaderProgram = false;
 GLint activeTexture = GL_TEXTURE0;
 void setupTypedGraphics() {
     // Register graphics metadata before the first typed read, without a
@@ -553,14 +554,18 @@ extern "C" GLuint GL_APIENTRY glCreateProgram() {
         Packet(25, noErrors, id);
     return id;
 }
+static bool shaderStage(GLenum type) {
+    if (type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER || type == GL_GEOMETRY_SHADER ||
+        type == GL_TESS_CONTROL_SHADER || type == GL_TESS_EVALUATION_SHADER)
+        graphics = true;
+    else if (type != GL_COMPUTE_SHADER)
+        return false;
+    return true;
+}
 extern "C" GLuint GL_APIENTRY glCreateShader(GLenum type) {
     GLuint id = gl<decltype(&glCreateShader)>("glCreateShader")(type);
     if (commands()) {
-        if (type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER ||
-            type == GL_GEOMETRY_SHADER || type == GL_TESS_CONTROL_SHADER ||
-            type == GL_TESS_EVALUATION_SHADER)
-            graphics = true;
-        else if (type != GL_COMPUTE_SHADER) {
+        if (!shaderStage(type)) {
             event(0x105u);
             return id;
         }
@@ -568,30 +573,35 @@ extern "C" GLuint GL_APIENTRY glCreateShader(GLenum type) {
     }
     return id;
 }
+// glShaderSource and glCreateShaderProgramv share the string-array layout.
+// Only glShaderSource includes an optional array of explicit lengths.
+static bool shaderSources(Packet &packet, GLsizei count, const GLchar *const *src,
+                          const GLint *lengths) {
+    if (count < 1 || count > 64 || !src)
+        return false;
+    packet.fields(token, uint64_t(count));
+    size_t total = 0;
+    for (int i = 0; i < count; i++) {
+        if (!src[i])
+            return false;
+        size_t n = lengths && lengths[i] >= 0 ? size_t(lengths[i]) : std::strlen(src[i]);
+        if (n > (1u << 20) - total)
+            return false;
+        total += n;
+        packet.append(token);
+        packet.blob(src[i], n);
+    }
+    return true;
+}
 extern "C" void GL_APIENTRY glShaderSource(GLuint shader, GLsizei count, const GLchar *const *src,
                                            const GLint *lengths) {
     gl<decltype(&glShaderSource)>("glShaderSource")(shader, count, src, lengths);
     if (!commands())
         return;
-    if (count < 1 || count > 64 || !src) {
+    Packet packet(98, shader, count);
+    if (!shaderSources(packet, count, src, lengths)) {
         event(0xffffffffu);
         return;
-    }
-    Packet packet(98, shader, count, token, uint64_t(count));
-    size_t total = 0;
-    for (int i = 0; i < count; i++) {
-        if (!src[i]) {
-            event(0xffffffffu);
-            return;
-        }
-        size_t n = lengths && lengths[i] >= 0 ? size_t(lengths[i]) : std::strlen(src[i]);
-        total += n;
-        if (total > (1u << 20)) {
-            event(0xffffffffu);
-            return;
-        }
-        packet.append(token);
-        packet.blob(src[i], n);
     }
     packet.append(lengths ? token : uint64_t(0));
     if (lengths)
@@ -756,6 +766,24 @@ extern "C" void GL_APIENTRY glLinkProgram(GLuint program) {
     Packet packet(89, program, noErrors, 2u, 0x44cu);
     if (!success || !reflect(packet, program))
         event(0xffffffffu);
+}
+extern "C" GLuint GL_APIENTRY glCreateShaderProgramv(GLenum type, GLsizei count,
+                                                      const GLchar *const *strings) {
+    GLuint id = gl<decltype(&glCreateShaderProgramv)>("glCreateShaderProgramv")(type, count, strings);
+    if (!commands())
+        return id;
+    GLint success = 0;
+    if (id)
+        gl<decltype(&glGetProgramiv)>("glGetProgramiv")(id, GL_LINK_STATUS, &success);
+    Packet packet(0xfa, type, count);
+    if (!success || !shaderStage(type) || !shaderSources(packet, count, strings, nullptr)) {
+        event(0xffffffffu);
+        return id;
+    }
+    packet.fields(noErrors, id, 2u, 0x44cu);
+    if (!reflect(packet, id))
+        event(0xffffffffu);
+    return id;
 }
 extern "C" void GL_APIENTRY glBufferData(GLenum target, GLsizeiptr n, const void *data,
                                          GLenum usage) {
@@ -1370,7 +1398,24 @@ GL_EVENT(glVertexAttrib3fv, (GLuint i, const GLfloat *v), (i, v), recordAttribut
 GL_EVENT(glVertexAttrib4fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 4, v))
 GL_EVENT(glVertexAttribDivisor, (GLuint i, GLuint divisor), (i, divisor),
          recordGL(0xef, i, divisor))
-GL_EVENT(glUniform1f, (GLint i, GLfloat x), (i, x), recordGL(0x6f, i, x))
+// PVRCarbon 2026 R2 cannot replay even its own glUniform1f call when
+// only a pipeline supplies the active program. Encode that exact target.
+static void recordUniform1f(GLint location, GLfloat x) {
+    if (commands() && usedActiveShaderProgram && !state(GL_CURRENT_PROGRAM)) {
+        GLuint pipeline = state(GL_PROGRAM_PIPELINE_BINDING);
+        if (pipeline) {
+            GLint active = 0;
+            gl<decltype(&glGetProgramPipelineiv)>("glGetProgramPipelineiv")(
+                pipeline, GL_ACTIVE_PROGRAM, &active);
+            if (active) {
+                recordGL(0x111, GLuint(active), location, x);
+                return;
+            }
+        }
+    }
+    recordGL(0x6f, location, x);
+}
+GL_EVENT(glUniform1f, (GLint i, GLfloat x), (i, x), recordUniform1f(i, x))
 GL_EVENT(glUniform1i, (GLint i, GLint x), (i, x), recordGL(0x71, i, x))
 GL_EVENT(glUniform4f, (GLint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d), (i, a, b, c, d),
          recordGL(0x7b, i, a, b, c, d))
@@ -1462,6 +1507,15 @@ GL_EVENT(glDetachShader, (GLuint program, GLuint shader), (program, shader),
 GL_EVENT(glProgramParameteri, (GLuint program, GLenum pname, GLint value), (program, pname, value),
          recordGL(0xd2, program, pname, value))
 GL_EVENT(glUseProgram, (GLuint id), (id), if (id || compute || graphics) recordGL(130, id))
+GL_EVENT(glGenProgramPipelines, (GLsizei n, GLuint *ids), (n, ids), names(0x101, n, ids, true))
+GL_EVENT(glDeleteProgramPipelines, (GLsizei n, const GLuint *ids), (n, ids),
+         names(0xfb, n, ids, false))
+GL_EVENT(glBindProgramPipeline, (GLuint pipeline), (pipeline), recordGL(0xf8, pipeline))
+GL_EVENT(glUseProgramStages, (GLuint pipeline, GLbitfield stages, GLuint program),
+         (pipeline, stages, program), recordGL(0x134, pipeline, stages, program))
+GL_EVENT(glActiveShaderProgram, (GLuint pipeline, GLuint program), (pipeline, program),
+         usedActiveShaderProgram = true; recordGL(0xf6, pipeline, program))
+GL_EVENT(glValidateProgramPipeline, (GLuint pipeline), (pipeline), recordGL(0x135, pipeline))
 GL_EVENT(glDeleteShader, (GLuint id), (id), recordGL(32, id))
 GL_EVENT(glDeleteProgram, (GLuint id), (id), recordGL(30, id))
 template <typename T>
@@ -1982,6 +2036,13 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glShaderSource);
     HOOK(glCompileShader);
     HOOK(glProgramParameteri);
+    HOOK(glCreateShaderProgramv);
+    HOOK(glGenProgramPipelines);
+    HOOK(glDeleteProgramPipelines);
+    HOOK(glBindProgramPipeline);
+    HOOK(glUseProgramStages);
+    HOOK(glActiveShaderProgram);
+    HOOK(glValidateProgramPipeline);
     HOOK(glLinkProgram);
     HOOK(glBufferData);
     HOOK(glGetBufferParameteriv);

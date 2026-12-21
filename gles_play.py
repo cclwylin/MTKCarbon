@@ -209,6 +209,8 @@ class Context:
         self.vaos = {}
         self.samplers = {}
         self.pipelines = {}
+        self.bound_pipeline = 0
+        self.active_programs = {}
         self.queries = {}
         self.syncs = {}
         self.feedback_objects = {}
@@ -240,6 +242,11 @@ class Context:
         self.buffer_sizes = {}
         self.restart = False
         self.pack_read = None
+
+    def uniform_location(self, loc):
+        # A nonzero glUseProgram overrides the pipeline's active program.
+        program = self.bound_program or self.active_programs.get(self.bound_pipeline, 0)
+        return self.uniform_locations.get((program, loc), I(loc).value)
 
     def bind_array(self, key):
         self.vertex_state[self.vao] = (
@@ -888,7 +895,7 @@ class Player:
             n = (op - 0x6F) // 4 + 1
             values = [s.get(kind) for _ in range(n)]
             c.fn(f"glUniform{n}{kind}", "i" + kind * n)(
-                c.uniform_locations.get((c.bound_program, loc), loc), *values
+                c.uniform_location(loc), *values
             )
             s.take(8)
         elif op in (
@@ -914,7 +921,7 @@ class Player:
             data = s.blob(4, 65536)
             require(len(data) == count * 4 * components, "GL uniform array length")
             c.fn(f"glUniform{components}{kind}v", "iip")(
-                c.uniform_locations.get((c.bound_program, loc), loc),
+                c.uniform_location(loc),
                 count,
                 C.create_string_buffer(data),
             )
@@ -941,7 +948,7 @@ class Player:
             require(len(data) == columns * rows * count * 4, "GL matrix array length")
             dim = str(rows) if columns == rows else f"{columns}x{rows}"
             c.fn(f"glUniformMatrix{dim}fv", "iibp")(
-                c.uniform_locations.get((c.bound_program, loc), loc),
+                c.uniform_location(loc),
                 count,
                 transpose,
                 C.create_string_buffer(data),
@@ -950,7 +957,7 @@ class Player:
         elif op == 0xDF:
             loc, value = s.get("II")
             c.fn("glUniform1ui", "iu")(
-                c.uniform_locations.get((c.bound_program, loc), loc), value
+                c.uniform_location(loc), value
             )
             s.take(8)
         elif op in (0xAA, 0xF5, 0x9A, 0xA1):
@@ -997,6 +1004,8 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
+        elif op in (0xF6, 0x107, 0x134, 0x135):
+            self.pipeline(op)
         elif op in (0x8E, 0x92, 0x93, 0xF8, 0x327):
             self.bind_generated_object(op)
         elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0xBE, 0xBF, 0x102):
@@ -1458,13 +1467,46 @@ class Player:
         if op == 0x93:
             require(args[0] == 0x8E22, "invalid transform feedback binding")
         c.fn(fn, fmt)(*args, objects.get(key, 0))
-        if op == 0x327:
+        if op == 0xF8:
+            c.bound_pipeline = key
+        elif op == 0x327:
             c.bind_array(key)
         elif op == 0x8E:
             if args[0] == 0x8C88:  # GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
                 c.feedback_queries.add(key)
             else:
                 c.feedback_queries.discard(key)
+
+    def pipeline(self, op):
+        s, c = self.s, self.ctx
+        key = s.get()
+        require(key in c.pipelines, "unknown program pipeline")
+        pipeline = c.pipelines[key]
+        if op == 0x135:
+            require(not s.get("Q"), "recorded pipeline validation error")
+            c.fn("glValidateProgramPipeline", "u")(pipeline)
+        elif op == 0x107:
+            pname, ptr, errors = s.get("IQQ")
+            require(ptr and not errors and s.get("Q") == 1, "invalid pipeline query")
+            expected = s.get()
+            if pname in (0x8259, 0x8B31, 0x8B30, 0x91B9, 0x8DD9, 0x8E88, 0x8E87):
+                require(not expected or expected in c.objects, "unknown pipeline program")
+                expected = c.objects.get(expected, 0)
+            else:
+                require(pname in (0x8B83, 0x8B84), "unsupported pipeline query")
+            value = I(~expected)
+            c.fn("glGetProgramPipelineiv", "uup")(pipeline, pname, C.byref(value))
+            require(U(value.value).value == expected, "pipeline query result differs from capture")
+        else:
+            stages = s.get() if op == 0x134 else None
+            program, errors = s.get("IQ")
+            require(not errors and (not program or program in c.objects), "invalid pipeline program")
+            live = c.objects.get(program, 0)
+            if stages is None:
+                c.fn("glActiveShaderProgram", "uu")(pipeline, live)
+                c.active_programs[key] = program
+            else:
+                c.fn("glUseProgramStages", "uuu")(pipeline, stages, live)
 
     def vertex_binding(self, op):
         """Replay ES 3.1 vertex format and source binding as separate calls."""
@@ -2173,6 +2215,11 @@ class Player:
                 require(not s.get("Q"), f"recorded glDelete{kind} error")
                 values = (U * n)(*(objects.pop(i, 0) for i in ids))
                 c.fn("glDelete" + kind, "ip")(n, values)
+                if kind == "ProgramPipelines":
+                    for key in ids:
+                        c.active_programs.pop(key, None)
+                        if c.bound_pipeline == key:
+                            c.bound_pipeline = 0
                 if kind == "Queries":
                     c.feedback_queries.difference_update(ids)
                 if kind == "Textures":
@@ -2604,7 +2651,27 @@ class Player:
             require(key in c.objects, "unknown GL shader/program")
             return c.objects[key]
 
-        if op in (25, 26):
+        if op == 0xFA:
+            stage, count, ptr, n = s.get("IIQQ")
+            require(stage in (0x8B30, 0x8B31, 0x91B9, 0x8DD9, 0x8E88, 0x8E87)
+                    and ptr and 0 < count == n <= 64, "invalid separable shader")
+            texts = []
+            for _ in range(count):
+                require(s.get("Q"), "missing separable shader source")
+                text = s.blob(limit=1 << 20)
+                require(b"\0" not in text, "embedded null in separable shader")
+                texts.append(text)
+            errors, key = s.get("QI")
+            require(key and not errors, "invalid separable program")
+            s.tag(2)
+            s.tag(0x44C)
+            attributes = self.link_interface()
+            sources = (C.c_char_p * count)(*texts)
+            obj = c.fn("glCreateShaderProgramv", "uip", U)(stage, count, sources)
+            require(obj and self.link_matches(obj, attributes), "separable program link mismatch")
+            self.reset_uniforms(key, obj)
+            c.objects[key] = obj
+        elif op in (25, 26):
             if op == 26:
                 shader_type = s.get()
                 require(
@@ -2889,7 +2956,18 @@ class Player:
                 )
         if n and saved:
             c.fn("glBindBuffer", "uu")(0x8892, c.buffers[saved])
-        s.take(8)
+        errors = s.get("Q")
+        if errors:
+            # A draw through a pipeline with mismatched stage interfaces
+            # must fail validation and independently raise INVALID_OPERATION.
+            require(errors == 1 and s.get() == 0x502 and not c.bound_program
+                    and c.bound_pipeline in c.pipelines, "unexpected recorded draw error")
+            status = I(-1)
+            c.fn("glGetProgramPipelineiv", "uup")(
+                c.pipelines[c.bound_pipeline], 0x8B83, C.byref(status)
+            )
+            c.check()
+            require(status.value == 0, "expected an invalid pipeline")
         if op == 0xFE:
             c.fn("glDrawArraysIndirect", "up")(mode, offset)
         elif op == 0xFF:
@@ -2912,6 +2990,8 @@ class Player:
             c.fn("glDrawElements", "uiup")(mode, count, kind, index_arg)
         else:
             c.fn("glDrawArrays", "uii")(mode, first, count)
+        if errors:
+            require(c.fn("glGetError", "", U)() == 0x502, "pipeline draw error mismatch")
 
     def run(self):
         s = self.s

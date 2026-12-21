@@ -733,6 +733,62 @@ class GLESWireTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mismatch|unknown 64-bit binding"):
                 player.gl(0xB8)
 
+    def test_pipeline_stage_mapping_query_and_current_program_precedence(self):
+        p = Player.__new__(Player)
+        p.current = 1
+        c = p.ctx = Context()
+        c.context, c.pipelines, c.objects = 1, {7: 87}, {3: 33, 4: 44}
+        c.uniform_locations = {(3, 0): 11, (4, 0): 12}
+        c.check = Mock()
+        calls = {name: Mock() for name in ("glActiveShaderProgram", "glBindProgramPipeline",
+                 "glUseProgramStages", "glValidateProgramPipeline", "glUniform1f")}
+        calls["glGetProgramPipelineiv"] = lambda pipe, pname, out: setattr(out._obj, "value", 33)
+        c.fn = lambda name, *_: calls[name]
+
+        def issue(op, *payload):
+            p.s = stream(words(*payload, 0x0200003C))
+            p.gl(op)
+            self.assertEqual(p.s.get(), 0x0200003C)
+
+        issue(0xF8, 7, 0, 0)
+        issue(0x134, 7, 1, 3, 0, 0)
+        calls["glUseProgramStages"].assert_called_once_with(87, 1, 33)
+        issue(0x135, 7, 0, 0)
+        calls["glValidateProgramPipeline"].assert_called_once_with(87)
+        issue(0xF6, 7, 3, 0, 0)
+        calls["glActiveShaderProgram"].assert_called_once_with(87, 33)
+        issue(0x107, 7, 0x8259, 1, 0, 0, 0, 1, 0, 3)
+        issue(0x6F, 0, 0x3F800000, 0, 0)
+        calls["glUniform1f"].assert_called_with(11, 1.0)
+        c.bound_program = 4
+        issue(0x6F, 0, 0x3F800000, 0, 0)
+        calls["glUniform1f"].assert_called_with(12, 1.0)
+        for op, args in ((0x134, (7, 1, 5, 0, 0)), (0xF6, (9, 3, 0, 0)),
+                         (0x107, (7, 0x8259, 1, 0, 0, 0, 1, 0, 4))):
+            with self.assertRaises(ValueError):
+                issue(op, *args)
+
+    def test_create_shader_program_source_and_link_table(self):
+        p = Player.__new__(Player)
+        p.current = 1
+        c = p.ctx = Context()
+        c.context, c.check = 1, Mock()
+        create = Mock(return_value=31)
+        c.fn = Mock(return_value=create)
+        p.link_matches = Mock(return_value=True)
+        header = words(0x8B31, 1, 1, 0, 1, 0, 1, 0, 4, 0)
+        trailer = words(0, 0, 3, 2, 0x44C, 0, 0x0200003C)
+        p.s = stream(header + b"code" + trailer)
+        p.gl(0xFA)
+        self.assertEqual(p.s.get(), 0x0200003C)
+        self.assertEqual(create.call_args.args[2][0], b"code")
+        self.assertEqual(c.objects[3], 31)
+        p.link_matches.assert_called_once_with(31, [])
+        p.s = stream(header + b"c\0de" + trailer)
+        with self.assertRaises(ValueError):
+            p.gl(0xFA)
+        create.assert_called_once()
+
     def test_program_pipeline_binding_query_tracks_reused_names(self):
         player = Player.__new__(Player)
         player.current = 1
@@ -745,7 +801,7 @@ class GLESWireTests(unittest.TestCase):
             "glGetInteger64v": lambda pname, out: out.__setitem__(0, bind.call_args.args[0]),
             "glDeleteProgramPipelines": lambda n, ids: deleted.extend(ids),
         }
-        player.ctx = SimpleNamespace(context=1, pipelines={}, check=Mock(),
+        player.ctx = SimpleNamespace(context=1, pipelines={}, active_programs={}, bound_pipeline=0, check=Mock(),
                                      fn=lambda name, fmt: functions[name])
         for live in (81, 95):
             player.s = stream(words(1, 1, 0, 0, 0, 1, 0, 7))
