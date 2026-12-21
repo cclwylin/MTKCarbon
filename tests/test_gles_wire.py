@@ -228,6 +228,80 @@ class GLESWireTests(unittest.TestCase):
                 player.gl(0xA5)
             player.ctx.fn.assert_not_called()
 
+    def link_player(self, message, *, linked=0, written=None, active=False):
+        player = Player.__new__(Player)
+        player.current = 1
+
+        def query(program, pname, out):
+            self.assertEqual(program, 31)
+            out._obj.value = {0x8B82: linked, 0x8B84: len(message) + 1}[pname]
+
+        def log(program, size, count, data):
+            self.assertEqual((program, size), (31, len(message) + 1))
+            count._obj.value = len(message) if written is None else written
+            ctypes.memmove(data, message + b"\0", size)
+
+        link = Mock()
+        calls = {"glLinkProgram": link, "glGetProgramiv": query, "glGetProgramInfoLog": log}
+        player.ctx = SimpleNamespace(
+            context=1, objects={1: 31}, program_binary=b"cached", bound_program=int(active),
+            uniform_locations={(1, 4): 8}, uniform_names={}, uniform_writes={31: {}},
+            array_bindings={}, fn=lambda name, *_: calls[name], check=Mock(),
+        )
+        return player, link
+
+    def test_failed_link_checks_driver_log_and_keeps_next_command(self):
+        for message in (b"error: mismatched blocks\n", b"bad link"):
+            for active in (False, True):
+                player, link = self.link_player(message, active=active)
+                player.s = stream(words(1, 0, 0, 2, 0x44D, len(message), 0)
+                                  + message + bytes(-len(message) % 4) + words(0, 0x0200003C))
+                player.gl(89)
+                link.assert_called_once_with(31)
+                self.assertEqual(player.s.get(), 0x0200003C)
+                self.assertIsNone(player.ctx.program_binary)
+                self.assertEqual(player.ctx.uniform_locations, {(1, 4): 8} if active else {})
+                self.assertEqual(player.ctx.uniform_writes, {31: {}} if active else {})
+
+    def test_failed_link_requires_actual_failure_and_same_diagnostic(self):
+        for actual, kwargs, reason in (
+            (b"fail", {"linked": 1}, "unexpectedly linked"),
+            (b"fails", {}, "length mismatch"),
+            (b"FAIL", {}, "diagnostic mismatch"),
+            (b"fail", {"written": 3}, "diagnostic mismatch"),
+        ):
+            player, link = self.link_player(actual, **kwargs)
+            player.s = stream(words(1, 0, 0, 2, 0x44D, 4, 0) + b"fail" + words(0))
+            with self.assertRaisesRegex(ValueError, reason):
+                player.gl(89)
+            link.assert_called_once_with(31)
+
+    def test_bad_link_packets_rejected_before_dispatch(self):
+        for pkt in (
+            words(1, 1, 0, 0x502), words(1, 0, 0, 2, 0x44B),
+            words(1, 0, 0, 2, 0x44D, 0, 0, 0), words(1, 0, 0, 2, 0x44D, 1 << 20, 0),
+            words(1, 0, 0, 2, 0x44D, 4, 0) + b"bad\0" + words(0),
+            words(1, 0, 0, 2, 0x44D, 4, 0) + b"fail" + words(0x44E),
+            words(1, 0, 0, 2, 0x44D, 4, 0) + b"fail",
+        ):
+            player, link = self.link_player(b"fail")
+            player.s = stream(pkt)
+            with self.assertRaises(ValueError):
+                player.gl(89)
+            link.assert_not_called()
+
+    def test_successful_link_still_requires_driver_success(self):
+        for linked in (0, 1):
+            player, link = self.link_player(b"", linked=linked)
+            player.s = stream(words(1, 0, 0, 2, 0x44C, 0, 0x0200003C))
+            if linked:
+                player.gl(89)
+                self.assertEqual(player.s.get(), 0x0200003C)
+            else:
+                with self.assertRaisesRegex(ValueError, "program link failed"):
+                    player.gl(89)
+            link.assert_called_once_with(31)
+
     def test_program_binary_requires_identical_mesa_export_for_reload(self):
         player = Player.__new__(Player)
         player.current = 1

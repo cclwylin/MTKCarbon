@@ -2125,6 +2125,29 @@ class Player:
             for slot, name in attributes
         )
 
+    def failed_link(self, key, program):
+        """A rejected link has a diagnostic instead of the interface tables."""
+        s, c = self.s, self.ctx
+        expected = s.blob(limit=(1 << 20) - 1)
+        require(expected and b"\0" not in expected, "invalid program link diagnostic")
+        s.tag(0)
+        c.program_binary = None
+        c.fn("glLinkProgram", "u")(program)
+        info = c.fn("glGetProgramiv", "uup")
+        status, size = I(-1), I()
+        info(program, 0x8B82, C.byref(status))
+        require(status.value == 0, "GLES program unexpectedly linked")
+        info(program, 0x8B84, C.byref(size))
+        require(size.value == len(expected) + 1, "program link log length mismatch")
+        data = C.create_string_buffer(size.value)
+        written = I()
+        c.fn("glGetProgramInfoLog", "uipp")(program, size.value, C.byref(written), data)
+        require(written.value == len(expected) and data.raw == expected + b"\0",
+                "program link diagnostic mismatch")
+        # A failed relink leaves the currently installed executable in use.
+        if c.bound_program != key:
+            self.reset_uniforms(key, program)
+
     def program_binary(self, op):
         """Only reload the same program from a verified, locally exported binary."""
         s, c = self.s, self.ctx
@@ -3538,7 +3561,11 @@ class Player:
             program = c.objects[key]
             require(not s.get("Q"), "recorded program link error")
             s.tag(2)
-            s.tag(0x44C)
+            result = s.get()
+            if result == 0x44D:
+                self.failed_link(key, program)
+                return
+            require(result == 0x44C, "unknown program link result")
             attributes = self.link_interface()
             c.program_binary = None
             # A link table describes the resulting slots, not explicit bindings.

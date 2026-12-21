@@ -807,13 +807,36 @@ bool reflect(Packet &record, GLuint program) {
             record.append(uniformLocation(program, elem.c_str()));
         }
     }
-    // Program-interface queries are unavailable in GLES 2 and 3.0.
+    // Query only stages available in this context. Geometry and tessellation
+    // properties are core in ES 3.2 but optional extensions in ES 3.1.
+    GLenum keys[9] = {GL_BUFFER_BINDING, GL_BUFFER_DATA_SIZE, GL_NUM_ACTIVE_VARIABLES,
+                      GL_REFERENCED_BY_COMPUTE_SHADER, GL_REFERENCED_BY_VERTEX_SHADER,
+                      GL_REFERENCED_BY_FRAGMENT_SHADER};
+    GLbitfield bits[9] = {0, 0, 0, GL_COMPUTE_SHADER_BIT, GL_VERTEX_SHADER_BIT,
+                          GL_FRAGMENT_SHADER_BIT};
+    GLsizei keyCount = 6;
     if (graphics) {
-        const auto *v =
-            reinterpret_cast<const char *>(gl<decltype(&glGetString)>("glGetString")(GL_VERSION));
-        if (v && (std::strstr(v, "OpenGL ES 2.") || std::strstr(v, "OpenGL ES 3.0"))) {
+        const auto getString = gl<decltype(&glGetString)>("glGetString");
+        const auto *v = reinterpret_cast<const char *>(getString(GL_VERSION));
+        if (!v)
+            return false;
+        if (std::strstr(v, "OpenGL ES 2.") || std::strstr(v, "OpenGL ES 3.0")) {
             record.append(0u);
             return true;
+        }
+        const bool core = std::strstr(v, "OpenGL ES 3.2");
+        const char *ext = core ? nullptr : reinterpret_cast<const char *>(getString(GL_EXTENSIONS));
+        if (core || (ext && (std::strstr(ext, "GL_EXT_geometry_shader") ||
+                             std::strstr(ext, "GL_OES_geometry_shader")))) {
+            keys[keyCount] = GL_REFERENCED_BY_GEOMETRY_SHADER;
+            bits[keyCount++] = GL_GEOMETRY_SHADER_BIT;
+        }
+        if (core || (ext && (std::strstr(ext, "GL_EXT_tessellation_shader") ||
+                             std::strstr(ext, "GL_OES_tessellation_shader")))) {
+            keys[keyCount] = GL_REFERENCED_BY_TESS_CONTROL_SHADER;
+            bits[keyCount++] = GL_TESS_CONTROL_SHADER_BIT;
+            keys[keyCount] = GL_REFERENCED_BY_TESS_EVALUATION_SHADER;
+            bits[keyCount++] = GL_TESS_EVALUATION_SHADER_BIT;
         }
     }
     for (GLenum section : {GL_UNIFORM_BLOCK, GL_SHADER_STORAGE_BLOCK}) {
@@ -829,15 +852,16 @@ bool reflect(Packet &record, GLuint program) {
             if (length <= 0 || length >= int(sizeof name) - 1)
                 return false;
             record.blob(name, length);
-            constexpr GLenum keys[] = {GL_BUFFER_BINDING, GL_BUFFER_DATA_SIZE,
-                                       GL_REFERENCED_BY_COMPUTE_SHADER, GL_NUM_ACTIVE_VARIABLES};
-            GLint values[4] = {};
-            resource(program, section, i, 4, keys, 4, nullptr, values);
-            GLint count = values[3];
-            if (count < 0 || count > 128)
+            GLint values[9] = {};
+            GLsizei written = 0;
+            resource(program, section, i, keyCount, keys, keyCount, &written, values);
+            GLint count = values[2];
+            if (written != keyCount || count < 0 || count > 128)
                 return false;
-            record.fields(values[0], values[1], uint32_t(values[2] ? GL_COMPUTE_SHADER_BIT : 0),
-                          uint64_t(count));
+            uint32_t stages = 0;
+            for (GLsizei k = 3; k < keyCount; ++k)
+                if (values[k]) stages |= bits[k];
+            record.fields(values[0], values[1], stages, uint64_t(count));
             constexpr GLenum fields = GL_ACTIVE_VARIABLES;
             GLint ids[128] = {};
             if (count)
@@ -878,11 +902,35 @@ extern "C" void GL_APIENTRY glLinkProgram(GLuint program) {
     gl<decltype(&glLinkProgram)>("glLinkProgram")(program);
     if (!commands())
         return;
-    GLint success = 0;
-    gl<decltype(&glGetProgramiv)>("glGetProgramiv")(program, GL_LINK_STATUS, &success);
-    Packet packet(89, program, noErrors, 2u, 0x44cu);
-    if (!success || !reflect(packet, program))
+    const auto info = gl<decltype(&glGetProgramiv)>("glGetProgramiv");
+    GLint success = -1;
+    info(program, GL_LINK_STATUS, &success);
+    if (success == GL_TRUE) {
+        Packet packet(89, program, noErrors, 2u, 0x44cu);
+        if (!reflect(packet, program))
+            event(0xffffffffu);
+        return;
+    }
+    // A legal link can fail (e.g. contradictory explicit bindings). Carbon
+    // stores the linker's diagnostic instead of reflecting an unlinked program.
+    GLint capacity = 0;
+    if (success == GL_FALSE)
+        info(program, GL_INFO_LOG_LENGTH, &capacity);
+    if (capacity <= 1 || capacity > (1 << 20)) {
         event(0xffffffffu);
+        return;
+    }
+    std::vector<GLchar> log(capacity);
+    GLsizei written = 0;
+    gl<decltype(&glGetProgramInfoLog)>("glGetProgramInfoLog")(program, capacity, &written,
+                                                              log.data());
+    if (written != capacity - 1 || log[written] || std::memchr(log.data(), 0, written)) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(89, program, noErrors, 2u, 0x44du);
+    packet.blob(log.data(), written);
+    packet.append(0u);
 }
 extern "C" GLuint GL_APIENTRY glCreateShaderProgramv(GLenum type, GLsizei count,
                                                       const GLchar *const *strings) {
