@@ -942,14 +942,18 @@ extern "C" void GL_APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x,
 // Vector and matrix payloads store the number of scalar elements, so a count
 // of six mat3x4 uniforms contributes 72 floats to the wire packet.
 static void uniformArray(uint32_t code, GLint location, GLsizei count, const void *data,
-                         unsigned components, int transpose = -1) {
+                         unsigned components, int transpose = -1, const GLuint *program = nullptr) {
     if (!commands() || !count || location == -1)
         return;
-    if (!data || count < 0 || unsigned(count) > 65536 / components || transpose > 0) {
+    if (!data || count < 0 || unsigned(count) > 65536 / components ||
+        transpose > (program ? 1 : 0)) {
         event(0xffffffffu);
         return;
     }
-    Packet packet(code, location, count);
+    Packet packet(code);
+    if (program)
+        packet.append(*program);
+    packet.fields(location, count);
     if (transpose >= 0)
         packet.append(uint32_t(transpose));
     packet.append(token);
@@ -1522,6 +1526,47 @@ MATRIX(glUniformMatrix4x2fv, 0xec, 8)
 MATRIX(glUniformMatrix4x3fv, 0xed, 12)
 #undef VECTOR
 #undef MATRIX
+
+// PVR pairs each glProgramUniform value call with its array variant. Advancing
+// one vector width skips the float, signed and unsigned pairs (six opcodes).
+#define PROGRAM_VECTOR(name, type, code, width)                                                    \
+    GL_EVENT(name, (GLuint program, GLint loc, GLsizei count, const type *data),                   \
+             (program, loc, count, data),                                                          \
+             uniformArray(code, loc, count, data, width, -1, &program))
+#define PROGRAM_UNIFORMS(suffix, type, base)                                                       \
+    GL_EVENT(glProgramUniform1##suffix, (GLuint p, GLint loc, type x),                             \
+             (p, loc, x), recordGL(base, p, loc, x))                                               \
+    GL_EVENT(glProgramUniform2##suffix, (GLuint p, GLint loc, type x, type y),                     \
+             (p, loc, x, y), recordGL(base + 6, p, loc, x, y))                                     \
+    GL_EVENT(glProgramUniform3##suffix, (GLuint p, GLint loc, type x, type y, type z),             \
+             (p, loc, x, y, z), recordGL(base + 12, p, loc, x, y, z))                              \
+    GL_EVENT(glProgramUniform4##suffix, (GLuint p, GLint loc, type x, type y, type z, type w),     \
+             (p, loc, x, y, z, w), recordGL(base + 18, p, loc, x, y, z, w))                        \
+    PROGRAM_VECTOR(glProgramUniform1##suffix##v, type, base + 1, 1)                                \
+    PROGRAM_VECTOR(glProgramUniform2##suffix##v, type, base + 7, 2)                                \
+    PROGRAM_VECTOR(glProgramUniform3##suffix##v, type, base + 13, 3)                               \
+    PROGRAM_VECTOR(glProgramUniform4##suffix##v, type, base + 19, 4)
+PROGRAM_UNIFORMS(f, GLfloat, 0x111)
+PROGRAM_UNIFORMS(i, GLint, 0x113)
+PROGRAM_UNIFORMS(ui, GLuint, 0x115)
+#undef PROGRAM_UNIFORMS
+#undef PROGRAM_VECTOR
+#define PROGRAM_MATRIX(name, code, components)                                                     \
+    GL_EVENT(name,                                                                                 \
+             (GLuint program, GLint loc, GLsizei count, GLboolean transpose, const GLfloat *data), \
+             (program, loc, count, transpose, data),                                               \
+             uniformArray(code, loc, count, data, components, transpose, &program))
+PROGRAM_MATRIX(glProgramUniformMatrix2fv, 0x129, 4)
+PROGRAM_MATRIX(glProgramUniformMatrix2x3fv, 0x12a, 6)
+PROGRAM_MATRIX(glProgramUniformMatrix2x4fv, 0x12b, 8)
+PROGRAM_MATRIX(glProgramUniformMatrix3fv, 0x12c, 9)
+PROGRAM_MATRIX(glProgramUniformMatrix3x2fv, 0x12d, 6)
+PROGRAM_MATRIX(glProgramUniformMatrix3x4fv, 0x12e, 12)
+PROGRAM_MATRIX(glProgramUniformMatrix4fv, 0x12f, 16)
+PROGRAM_MATRIX(glProgramUniformMatrix4x2fv, 0x130, 8)
+PROGRAM_MATRIX(glProgramUniformMatrix4x3fv, 0x131, 12)
+#undef PROGRAM_MATRIX
+
 GL_EVENT(glUniform1ui, (GLint location, GLuint value), (location, value),
          recordGL(0xdf, location, value))
 GL_EVENT(glUniformBlockBinding, (GLuint program, GLuint index, GLuint slot), (program, index, slot),
@@ -1980,6 +2025,24 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glUniformMatrix4x3fv);
     HOOK(glUniform1ui);
     HOOK(glUniformBlockBinding);
+#define HOOK_PROGRAM_UNIFORMS(suffix)                                                              \
+    HOOK(glProgramUniform1##suffix); HOOK(glProgramUniform1##suffix##v);                           \
+    HOOK(glProgramUniform2##suffix); HOOK(glProgramUniform2##suffix##v);                           \
+    HOOK(glProgramUniform3##suffix); HOOK(glProgramUniform3##suffix##v);                           \
+    HOOK(glProgramUniform4##suffix); HOOK(glProgramUniform4##suffix##v)
+    HOOK_PROGRAM_UNIFORMS(f);
+    HOOK_PROGRAM_UNIFORMS(i);
+    HOOK_PROGRAM_UNIFORMS(ui);
+#undef HOOK_PROGRAM_UNIFORMS
+    HOOK(glProgramUniformMatrix2fv);
+    HOOK(glProgramUniformMatrix2x3fv);
+    HOOK(glProgramUniformMatrix2x4fv);
+    HOOK(glProgramUniformMatrix3fv);
+    HOOK(glProgramUniformMatrix3x2fv);
+    HOOK(glProgramUniformMatrix3x4fv);
+    HOOK(glProgramUniformMatrix4fv);
+    HOOK(glProgramUniformMatrix4x2fv);
+    HOOK(glProgramUniformMatrix4x3fv);
     HOOK(glMemoryBarrier);
     HOOK(glGenTextures);
     HOOK(glDeleteTextures);

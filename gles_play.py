@@ -226,6 +226,8 @@ class Context:
         self.fbos = {}
         self.rbos = {}
         self.uniform_locations = {}
+        self.uniform_names = {}
+        self.uniform_writes = {}
         self.program_binary = None
         self.mapped = None
         self.arrays = {}
@@ -874,9 +876,12 @@ class Player:
                 actual = c.fn("glGetAttribLocation", "up", I)(c.objects[program], name)
                 require(actual == I(loc).value, "different shader attribute location")
             else:
+                c.uniform_names[program, loc] = name.value
                 c.uniform_locations[program, loc] = c.fn(
                     "glGetUniformLocation", "up", I
                 )(c.objects[program], name)
+        elif 0x111 <= op <= 0x131:
+            self.program_uniform(op)
         elif op in (0x6F, 0x73, 0x77, 0x7B, 0x71, 0x75, 0x79, 0x7D):
             loc = s.get()
             kind = "i" if (op - 0x6F) & 2 else "f"
@@ -1213,19 +1218,21 @@ class Player:
             s.take(8 + 4 * (bool(name_len) + bool(size) + bool(typ)))
             if name:
                 s.blob(limit=4096)
-        elif op in (0x4B, 0x4C):
+        elif op in (0x4B, 0x4C, 0xC5):
             program, loc, token, errors = s.get("IIQQ")
             require(program in c.objects and token and not errors, "invalid uniform query")
             location = c.uniform_locations.get((program, loc), I(loc).value)
             require(location >= 0, "invalid uniform location")
             expected = s.blob(4, 64)
-            require(expected, "empty uniform result")
+            if not expected:
+                expected = self.uniform_array_element(program, loc, location, op)
             # A GLES uniform query writes at most one mat4. Use a full-sized
             # destination even for a short packet. Opposite initial fills let
             # us verify exactly how many components the driver wrote.
-            fn = c.fn("glGetUniformfv" if op == 0x4B else "glGetUniformiv", "uip")
+            kind, scalar = {0x4B: ("f", F), 0x4C: ("i", I), 0xC5: ("ui", U)}[op]
+            fn = c.fn(f"glGetUniform{kind}v", "uip")
             for fill in (0, 255):
-                values = ((F if op == 0x4B else I) * 16)()
+                values = (scalar * 16)()
                 C.memset(values, fill, C.sizeof(values))
                 fn(c.objects[program], location, values)
                 require(
@@ -1855,9 +1862,7 @@ class Player:
         require(
             self.link_matches(program, attributes), "program binary attribute mismatch"
         )
-        c.uniform_locations = {
-            k: value for k, value in c.uniform_locations.items() if k[0] != key
-        }
+        self.reset_uniforms(key, program)
 
     def image(self, op):
         s, c = self.s, self.ctx
@@ -2464,6 +2469,100 @@ class Player:
             if params:
                 s.blob(4)
 
+    def reset_uniforms(self, key, program):
+        # Relinking also invalidates locations and array writes from the old executable.
+        c = self.ctx
+        c.uniform_writes.pop(program, None)
+        for table in (c.uniform_locations, c.uniform_names):
+            for entry in [entry for entry in table if entry[0] == key]:
+                del table[entry]
+
+    def program_uniform(self, op):
+        """glProgramUniform targets its explicit program, independent of glUseProgram."""
+        s, c = self.s, self.ctx
+        key, loc = s.get("II")
+        require(key in c.objects, "unknown uniform program")
+        program = c.objects[key]
+        location = c.uniform_locations.get((key, loc), I(loc).value)
+        if op < 0x129:
+            width, variant = divmod(op - 0x111, 6)
+            width += 1
+            kind = ("f", "i", "ui")[variant // 2]
+            name = f"glProgramUniform{width}{kind}"
+            if variant % 2 == 0:
+                fmt = {"f": "f", "i": "i", "ui": "I"}[kind]
+                values = [s.get(fmt) for _ in range(width)]
+                require(not s.get("Q"), "recorded program uniform error")
+                arg = "u" if kind == "ui" else fmt
+                c.fn(name, "ui" + arg * width)(program, location, *values)
+                if location >= 0:
+                    raw = struct.pack("<" + fmt * width, *values)
+                    c.uniform_writes.setdefault(program, {})[location] = (kind, raw)
+                return
+            count, token = s.get("IQ")
+            require(count <= 4096, "unsupported program uniform count")
+            name += "v"
+            fmt, args = "uiip", (count,)
+        else:
+            dim = ("2", "2x3", "2x4", "3", "3x2", "3x4", "4", "4x2", "4x3")[op - 0x129]
+            width = int(dim[0]) * int(dim[-1])
+            count, transpose, token = s.get("IIQ")
+            require(count <= 1024 and transpose in (0, 1), "invalid program matrix parameters")
+            kind = "f"
+            name = f"glProgramUniformMatrix{dim}fv"
+            fmt, args = "uiibp", (count, transpose)
+        require(token, "missing program uniform data")
+        data = s.blob(4, 65536)
+        require(len(data) == 4 * count * width, "program uniform array length")
+        require(not s.get("Q"), "recorded program uniform error")
+        c.fn(name, fmt)(program, location, *args, C.create_string_buffer(data))
+
+        if location < 0:
+            return
+        writes = c.uniform_writes.setdefault(program, {})
+        for i in range(count):
+            item = data[4 * width * i:4 * width * (i + 1)]
+            if op >= 0x129 and transpose:
+                # Row-major uploads are queried in column-major order.
+                cols = int(dim[0])
+                item = b"".join(item[j:j + 4] for col in range(cols)
+                                for j in range(4 * col, 4 * width, 4 * cols))
+            writes[location + i] = (kind, item)
+
+    def uniform_array_element(self, key, loc, location, op):
+        # Carbon 2026 R2 sometimes records a zero count for u[1] and later.
+        # Require a named, active array and a matching explicit uniform write.
+        # The driver result is still checked for both length and exact bytes.
+        c = self.ctx
+        program = c.objects[key]
+        name = c.uniform_names.get((key, loc), b"")
+        base, _, suffix = name.rpartition(b"[")
+        require(base and suffix.endswith(b"]") and suffix[:-1].isdigit()
+                and len(suffix) <= 10, "empty uniform result")
+        element = int(suffix[:-1])
+        write = c.uniform_writes.get(program, {}).get(location)
+        require(element and write and write[0] == {0x4B: "f", 0x4C: "i", 0xC5: "ui"}[op],
+                "unverified uniform array element")
+        first = base + b"[0]"
+        get_location = c.fn("glGetUniformLocation", "up", I)
+        start = get_location(program, first)
+        require(start >= 0 and start + element == location, "uniform array location mismatch")
+        index = U(0xFFFFFFFF)
+        names = (C.c_char_p * 1)(first)
+        c.fn("glGetUniformIndices", "uipp")(program, 1, names, C.byref(index))
+        require(index.value != 0xFFFFFFFF, "unknown uniform array")
+        query = c.fn("glGetActiveUniformsiv", "uipup")
+        size, typ = I(), I()
+        query(program, 1, C.byref(index), 0x8A38, C.byref(size))  # GL_UNIFORM_SIZE
+        query(program, 1, C.byref(index), 0x8A37, C.byref(typ))  # GL_UNIFORM_TYPE
+        require(element < size.value and typ.value, "uniform array index out of range")
+        kind, data = write
+        if 0x8B56 <= typ.value <= 0x8B59:  # GL_BOOL through GL_BOOL_VEC4
+            fmt = {"f": "f", "i": "i", "ui": "I"}[kind]
+            data = b"".join(struct.pack("<" + fmt, int(v != 0))
+                            for v, in struct.iter_unpack("<" + fmt, data))
+        return data
+
     def program_query(self):
         s, c = self.s, self.ctx
         key, pname, out, errors = s.get("IIQQ")
@@ -2582,7 +2681,9 @@ class Player:
         elif op in (0xBB, 0xD1):
             self.program_binary(op)
         elif op == 89:
-            program = object_id()
+            key = s.get()
+            require(key in c.objects, "unknown GL program")
+            program = c.objects[key]
             require(not s.get("Q"), "recorded program link error")
             s.tag(2)
             s.tag(0x44C)
@@ -2590,6 +2691,7 @@ class Player:
             c.program_binary = None
             # A link table describes the resulting slots, not explicit bindings.
             # Injecting a redundant binding changes Mesa's serialized program.
+            self.reset_uniforms(key, program)
             c.fn("glLinkProgram", "u")(program)
             if not self.link_matches(program, attributes):
                 for slot, name in attributes:

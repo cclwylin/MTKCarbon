@@ -120,7 +120,7 @@ class GLESWireTests(unittest.TestCase):
                  "glGetProgramBinary": export, "glProgramBinary": load}
         ctx = player.ctx = SimpleNamespace(
             context=1, objects={1: 31, 2: 32}, program_binary=None,
-            uniform_locations={(1, 3): 4, (2, 5): 7},
+            uniform_locations={(1, 3): 4, (2, 5): 7}, uniform_names={}, uniform_writes={},
             fn=lambda name, *_: calls[name], check=Mock()
         )
         get = struct.pack("<II4QIIQ", 1, 5, PTR, PTR, PTR, 0, 5, fmt, 5)
@@ -163,7 +163,7 @@ class GLESWireTests(unittest.TestCase):
                     ctypes.memmove(output, words(value), 4)
 
                 player.ctx = SimpleNamespace(
-                    context=1, objects={1: 91}, uniform_locations={(1, 3): 7},
+                    context=1, objects={1: 91}, uniform_locations={(1, 3): 7}, uniform_names={},
                     fn=Mock(return_value=query), check=Mock()
                 )
                 player.s = stream(header + words(1, 0, value, 0x0200005C))
