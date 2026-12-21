@@ -73,6 +73,16 @@ class ShaderEnvironmentTests(unittest.TestCase):
             self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + case))
         self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment("dEQP-GLES3.functional.texture.format.buffer"))
 
+    def test_separate_shader_validation_keeps_native_extensions_only_for_es32(self):
+        prefix = "dEQP-GLES31.functional.separate_shader."
+        for case in ("varying.missing_input", "io_blocks.mismatch_member_name"):
+            with self.subTest(case=case):
+                env = cross_environment(prefix + "validation.es32." + case)
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+                self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "validation.es31." + case))
+        self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "pipeline.same_uniform_single_program"))
+
     def test_glsl_320_keeps_native_extensions(self):
         prefix = "dEQP-GLES31.functional."
         for stage in ("geometry", "tess_control", "tess_eval", "compute"):
