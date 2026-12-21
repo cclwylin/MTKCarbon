@@ -538,6 +538,29 @@ class GLESWireTests(unittest.TestCase):
             ):
                 replay(0x8D99, 0x1404, **change)
 
+    def test_clear_errors_require_invalid_arguments_and_driver_confirmation(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        clear = Mock()
+        error = Mock(return_value=0x501)
+        player.ctx = SimpleNamespace(context=1, check=Mock(), binding=lambda key: 8,
+                                     fn=lambda name, *_: error if name == "glGetError" else clear)
+        for op in (0x97, 0x98, 0x99):
+            for slot in (-1, 8, 0):
+                packet = struct.pack("<IiQQ", 0x1800, slot, 1, 4) + bytes(16)
+                player.s = stream(packet + words(1, 0, 0x501, 0x0200003C, 0, 0, 0x501))
+                if slot == 0:
+                    with self.assertRaisesRegex(ValueError, "unexpected clear failure"):
+                        player.gl(op)
+                else:
+                    player.gl(op)
+                    self.assertEqual(player.s.get(), 0x0200003C)
+                    self.assertEqual(clear.call_args.args[:2], (0x1800, slot))
+        self.assertEqual(clear.call_count, 6)
+        player.s = stream(words(0x1800, 0, 0, 1, 1, 0, 0x500))
+        with self.assertRaisesRegex(ValueError, "error mismatch"):
+            player.gl(0x96)
+
     def test_clear_buffer_vectors(self):
         for op, suffix in ((0x97, "fv"), (0x98, "iv"), (0x99, "uiv")):
             player = Player.__new__(Player)

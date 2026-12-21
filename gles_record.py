@@ -192,12 +192,17 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
                 # A color attachment can be populated entirely with
                 # glClearBuffer{fv,iv,uiv}. Depth/stencil clears do not count.
                 if struct.unpack_from("<I", log, offset + 12)[0] == 0x1800:
-                    if length != 52:
+                    if length not in (52, 56):
                         raise ValueError("invalid GLES color clear size")
                     pointer, count = struct.unpack_from("<QQ", log, offset + 20)
                     if not pointer or count != 4:
                         raise ValueError("expected four GLES color clear values")
-                    attachment_cleared = cleared = True
+                    if length == 56 and struct.unpack_from("<QI", log, end - 12) == (1, 0x501):
+                        pass  # An out-of-range index did not write any pixels.
+                    elif length == 52 and not int.from_bytes(log[end-8:end], "little"):
+                        attachment_cleared = cleared = True
+                    else:
+                        raise ValueError("invalid GLES color clear error")
             commands.extend(log[offset + 8 : end])
             offset = end
             continue

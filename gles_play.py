@@ -532,7 +532,6 @@ SCALAR = {
     0: ("ActiveTexture", "u"),
     0x35: ("GenerateMipmap", "u"),
     0x95: ("BlitFramebuffer", "iiiiiiiiuu"),
-    0x96: ("ClearBufferfi", "uifi"),
     0xA8: ("EndQuery", "u"),
     0x8F: ("BeginTransformFeedback", "u"),
     0xA9: ("EndTransformFeedback", ""),
@@ -1123,13 +1122,17 @@ class Player:
             values = C.create_string_buffer(s.take(n * 4))
             c.fn(f"glVertexAttrib{n}fv", "up")(idx, values)
             s.take(8)
+        elif op == 0x96:
+            target, idx, depth, stencil, errors = s.get("IifiQ")
+            self.clear_buffer(op, "glClearBufferfi", "uifi", (target, idx, depth, stencil), errors)
         elif op in (0x97, 0x98, 0x99, 0xC8):
-            target, idx, ptr = s.get("IIQ")
+            target, idx, ptr = s.get("IiQ")
             require(ptr, "missing attachment or clear value")
             raw = s.blob(4, 256)
             if op == 0xC8:
                 require(len(raw) == idx * 4, "attachment count")
-                fn = "glInvalidateFramebuffer"
+                c.fn("glInvalidateFramebuffer", "uip")(target, idx, C.create_string_buffer(raw))
+                s.take(8)
             else:
                 require(
                     len(raw) == (16 if target == 0x1800 else 4), "clear value count"
@@ -1139,8 +1142,7 @@ class Player:
                     0x98: "glClearBufferiv",
                     0x99: "glClearBufferuiv",
                 }[op]
-            c.fn(fn, "uip")(target, idx, C.create_string_buffer(raw))
-            s.take(8)
+                self.clear_buffer(op, fn, "uip", (target, idx, C.create_string_buffer(raw)), s.get("Q"))
         elif op == 0xA5:
             n, addr = s.get("IQ")
             # glDrawBuffers(0, NULL) disables every draw buffer. A null
@@ -2220,6 +2222,22 @@ class Player:
             self.ctx.buffer_data[key] = data
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
+
+    def clear_buffer(self, op, name, fmt, args, errors):
+        if not errors:
+            self.ctx.fn(name, fmt)(*args)
+            return
+        target, slot = args[:2]
+        valid = {0x96: (0x84F9,), 0x97: (0x1800, 0x1801),
+                 0x98: (0x1800, 0x1802), 0x99: (0x1800,)}[op]
+        if target not in valid:
+            expected = 0x500
+        else:
+            limit = self.ctx.binding(0x8824) if target == 0x1800 else 1
+            require(slot < 0 or slot >= limit, "unexpected clear failure")
+            expected = 0x501
+        require(errors == 1 and self.s.get() == expected, "wrong clear error")
+        self.buffer_probe_error(name, fmt, args, expected)
 
     def buffer_probe_error(self, name, fmt, args, expected):
         s, c = self.s, self.ctx

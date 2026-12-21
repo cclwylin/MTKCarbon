@@ -397,20 +397,43 @@ template <class... Args> void recordGL(unsigned id, Args... args) {
         Packet(id, args..., noErrors);
 }
 template <class T> void clearValues(uint32_t code, GLenum buffer, GLint drawbuffer, const T *value) {
-    dirty = true;
-    if (!commands())
+    if (!commands()) {
+        dirty = true;
         return;
-    // A color attachment takes four components. Depth (fv) and stencil (iv)
-    // take just one, so never read a four-component vector for either.
-    const bool scalar = (code == 0x97 && buffer == GL_DEPTH) ||
-                        (code == 0x98 && buffer == GL_STENCIL);
-    if (!value || drawbuffer < 0 || (buffer != GL_COLOR && !(scalar && drawbuffer == 0))) {
+    }
+    if (!value) {
         event(0xffffffffu);
         return;
     }
+    const bool scalar = (code == 0x97 && buffer == GL_DEPTH) ||
+                        (code == 0x98 && buffer == GL_STENCIL);
+    GLint limit = 1;
+    if (buffer == GL_COLOR && drawbuffer > 0)
+        gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_MAX_DRAW_BUFFERS, &limit);
+    const bool badTarget = buffer != GL_COLOR && !scalar;
+    const size_t count = buffer == GL_COLOR ? 4 : 1;
     Packet packet(code, buffer, drawbuffer, token);
-    packet.blob(value, scalar ? 1 : 4, sizeof(T));
+    if (badTarget || drawbuffer < 0 || drawbuffer >= limit) {
+        // An invalid clear consumes no client values. Preserve the wire width
+        // without dereferencing the caller's pointer or marking a color write.
+        T unused[4]{};
+        packet.blob(unused, count, sizeof(T));
+        packet.fields(uint64_t(1), uint32_t(badTarget ? GL_INVALID_ENUM : GL_INVALID_VALUE));
+        return;
+    }
+    dirty = true;
+    packet.blob(value, count, sizeof(T));
     packet.append(noErrors);
+}
+void clearDepthStencil(GLenum buffer, GLint slot, GLfloat depth, GLint stencil) {
+    if (buffer != GL_DEPTH_STENCIL || slot) {
+        if (commands())
+            Packet(0x96, buffer, slot, depth, stencil, uint64_t(1),
+                   uint32_t(buffer != GL_DEPTH_STENCIL ? GL_INVALID_ENUM : GL_INVALID_VALUE));
+        return;
+    }
+    recordGL(0x96, buffer, slot, depth, stencil);
+    dirty = true;
 }
 void names(uint32_t code, GLsizei n, const GLuint *ids, bool create) {
     if (!commands() || !n)
@@ -1584,7 +1607,7 @@ GL_EVENT(glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a), (r, g, b, a
          event(16, r, g, b, a))
 GL_EVENT(glClear, (GLbitfield bits), (bits), event(15, bits); dirty = true)
 GL_EVENT(glClearBufferfi, (GLenum buffer, GLint slot, GLfloat depth, GLint stencil),
-         (buffer, slot, depth, stencil), recordGL(0x96, buffer, slot, depth, stencil); dirty = true)
+         (buffer, slot, depth, stencil), clearDepthStencil(buffer, slot, depth, stencil))
 GL_EVENT(glClearBufferfv, (GLenum buffer, GLint slot, const GLfloat *value),
          (buffer, slot, value), clearValues(0x97, buffer, slot, value))
 GL_EVENT(glClearBufferiv, (GLenum buffer, GLint slot, const GLint *value),

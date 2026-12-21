@@ -41,6 +41,12 @@ class TypedClearTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "color clear"):
                 self.encode_clear(call)
 
+    def test_failed_clear_does_not_qualify_as_color(self):
+        invalid = bytearray(clear(0x98)[:-8] + struct.pack("<QI", 1, 0x501))
+        struct.pack_into("<i", invalid, 8, -1)
+        with self.assertRaisesRegex(ValueError, "without a recorded"):
+            self.encode_clear(invalid)
+
     def test_stencil_does_not_qualify_as_color(self):
         scalar = struct.pack("<IIIQQIQ", 0x02000098, 0x1802, 0, PTR, 1, 7, 0)
         with self.assertRaisesRegex(ValueError, "without a recorded"):
