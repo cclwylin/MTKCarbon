@@ -1622,13 +1622,33 @@ void attribPointer(GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei st
     else
         recordGL(0x8c, i, size, type, uint32_t(norm), stride, buffer ? uint64_t(data) : token);
 }
-void drawIndirect(GLenum mode, GLenum type, const void *offset) {
+void drawIndirect(GLenum mode, GLenum type, const void *offset, bool indexed) {
     dirty = true;
     if (!commands())
         return;
+    if (std::getenv("MTK_GLES_INDIRECT_PROBE")) {
+        // A negative probe may deliberately use an invalid offset or client
+        // pointer. Never map the command or follow client data. Preserve the
+        // application's own error query and enough state to verify rejection.
+        if (!graphics || awaitingProbeError || !state(GL_CURRENT_PROGRAM) ||
+            (indexed && !state(GL_ELEMENT_ARRAY_BUFFER_BINDING))) {
+            event(0x105u);
+            return;
+        }
+        const bool bound = state(GL_DRAW_INDIRECT_BUFFER_BINDING) != 0;
+        GLint size = 0;
+        if (bound)
+            gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
+                GL_DRAW_INDIRECT_BUFFER, GL_BUFFER_SIZE, &size);
+        const uint64_t address = bound ? uint64_t(offset) : offset ? token : 0;
+        event(0x111u, indexed ? 0xffu : 0xfeu, mode, type, address,
+              uint32_t(bound), uint32_t(state(GL_VERTEX_ARRAY_BINDING) != 0), size);
+        awaitingProbeError = true;
+        return;
+    }
     if (!graphics || !supportedDrawMode(mode) || uint64_t(offset) % 4 ||
         !state(GL_DRAW_INDIRECT_BUFFER_BINDING) ||
-        (type &&
+        (indexed &&
          (!state(GL_ELEMENT_ARRAY_BUFFER_BINDING) ||
           (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT)))) {
         event(0x105u);
@@ -1638,11 +1658,11 @@ void drawIndirect(GLenum mode, GLenum type, const void *offset) {
     gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(GL_DRAW_INDIRECT_BUFFER,
                                                                     GL_BUFFER_SIZE, &size);
     if (size < 0 || uint64_t(offset) > unsigned(size) ||
-        uint64_t(offset) + (type ? 20 : 16) > unsigned(size)) {
+        uint64_t(offset) + (indexed ? 20 : 16) > unsigned(size)) {
         event(0x105u);
         return;
     }
-    if (type)
+    if (indexed)
         recordGL(0xff, mode, type, uint64_t(offset));
     else
         recordGL(0xfe, mode, uint64_t(offset));
@@ -1660,9 +1680,9 @@ GL_EVENT(glDrawArrays, (GLenum mode, GLint first, GLsizei n), (mode, first, n),
          drawArrays(mode, first, n))
 GL_EVENT(glDrawElements, (GLenum mode, GLsizei n, GLenum type, const void *p), (mode, n, type, p),
          drawElements(mode, n, type, p))
-GL_EVENT(glDrawArraysIndirect, (GLenum mode, const void *p), (mode, p), drawIndirect(mode, 0, p))
+GL_EVENT(glDrawArraysIndirect, (GLenum mode, const void *p), (mode, p), drawIndirect(mode, 0, p, false))
 GL_EVENT(glDrawElementsIndirect, (GLenum mode, GLenum type, const void *p), (mode, type, p),
-         drawIndirect(mode, type, p))
+         drawIndirect(mode, type, p, true))
 #define BASE_VERTEX(name)                                                                          \
     GL_EVENT(name, (GLenum m, GLsizei n, GLenum t, const void *p, GLint b), (m, n, t, p, b),       \
              drawElements(m, n, t, p, true, b))
@@ -2892,7 +2912,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     if (!std::strcmp(name, "glGetError") &&
         (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE") ||
          std::getenv("MTK_GLES_TEXPARAM_PROBE") || std::getenv("MTK_GLES_TEXTURE_PROBE") ||
-         std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE")))
+         std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
+         std::getenv("MTK_GLES_INDIRECT_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);

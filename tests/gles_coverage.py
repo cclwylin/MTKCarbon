@@ -135,6 +135,16 @@ def rss_kib(pid):
 
 
 LARGE_INDIRECT = "dEQP-GLES31.functional.draw_indirect.compute_interop.large."
+INDIRECT_NEGATIVE = {
+    "dEQP-GLES31.functional.draw_indirect.negative." + suffix
+    for suffix in (
+        "command_bad_alignment_1", "command_bad_alignment_2", "command_bad_alignment_3",
+        "command_offset_partially_in_buffer", "command_offset_not_in_buffer",
+        "command_offset_not_in_buffer_unsigned32_wrap", "command_offset_not_in_buffer_signed32_wrap",
+        "client_vertex_attrib_array", "client_command_array", "default_vao",
+        "invalid_mode_draw_arrays", "invalid_mode_draw_elements", "invalid_type_draw_elements",
+    )
+}
 
 
 def probe_limits(name, logfile):
@@ -589,6 +599,8 @@ def cross_environment(name):
         env["MTK_GLES_MIPMAP_PROBE"] = "1"
     if name.startswith("dEQP-GLES31.functional.geometry_shading.negative.type_"):
         env["MTK_GLES_GEOMETRY_PROBE"] = "1"
+    if name in INDIRECT_NEGATIVE:
+        env["MTK_GLES_INDIRECT_PROBE"] = "1"
     if name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and ".texture." in name:
         # Keep the native ES 3.2 cube-array target. Dropping to 3.1 rejects
         # the target before the driver can validate the ETC2 image size.

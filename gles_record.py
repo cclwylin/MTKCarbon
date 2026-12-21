@@ -53,7 +53,8 @@ def environment(proxy, rgba=None):
         env["MTK_GLES_TEXTURE_PROBE"] = os.environ["MTK_GLES_TEXTURE_PROBE"]
     for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
                   "MTK_GLES_TEXPARAM_PROBE",
-                  "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE"):
+                  "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE",
+                  "MTK_GLES_INDIRECT_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if "MTK_GLES_BUFFER_READ" in env:
@@ -174,7 +175,39 @@ def texture_upload_probe(log, offset):
     return packet + pack("IQI", 0x0200003C, 0, error), end + 8
 
 
-def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=False,
+def indirect_draw_probe(payload, error):
+    """Validate rejection without loading the command or any client pointers."""
+    op, mode, kind, offset, bound, vao, capacity = struct.unpack("<IIIQIIi", payload)
+    indexed = op == 0xFF
+    if (op not in (0xFE, 0xFF) or (not indexed and kind) or bound not in (0, 1)
+            or vao not in (0, 1) or capacity < 0 or (not bound and (capacity or offset != PTR))):
+        raise ValueError("invalid GLES indirect draw probe")
+    valid_mode = mode <= 6 or 10 <= mode <= 14
+    valid_type = not indexed or kind in (0x1401, 0x1403, 0x1405)
+    # Require exactly one reason to reject this draw. Test the offset against
+    # the remaining capacity, without truncating or wrapping 32-bit inputs.
+    reasons = []
+    if not valid_mode:
+        reasons.append(0x500)
+    if not valid_type:
+        reasons.append(0x500)
+    if not vao:
+        reasons.append(0x502)
+    if not bound:
+        reasons.append(0x502)
+    if bound and offset % 4:
+        reasons.append(0x501)
+    if bound and offset > capacity - (20 if indexed else 16):
+        reasons.append(0x502)
+    if reasons != [error]:
+        raise ValueError("inconsistent GLES indirect draw error")
+    packet = pack("II", 0x02000000 | op, mode)
+    if indexed:
+        packet += pack("I", kind)
+    return packet + pack("Q", offset)
+
+
+def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
            buffer_upload="sub_data", buffer_usage=0x88E5):
     if buffer_read:
         # GL_STREAM, STATIC and DYNAMIC, each with DRAW, READ or COPY.
@@ -205,6 +238,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
     swaps = []
     swap = egl(20, "QQII", DISPLAY, SURFACE, OK, 1)
     presented = False
+    rejected_indirect = False
     commands = bytearray()
     map_reads = []
     map_queries = []
@@ -231,7 +265,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
             packet, offset = texture_upload_probe(log, offset)
             commands += packet
             continue
-        if code in (0x109, 0x10C, 0x10D, 0x10E, 0x10F):
+        if code in (0x109, 0x10C, 0x10D, 0x10E, 0x10F, 0x111):
             # Only an immediate glGetError can be attributed to this call.
             name, opcode, length, allowed = {
                 0x109: ("blit", 0x95, 44, (0, 0x500, 0x501, 0x502, 0x506)),
@@ -239,6 +273,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
                 0x10D: ("mipmap", 0x35, 8, (0, 0x500, 0x502)),
                 0x10E: ("geometry draw", 0x28, 24, (0x502,)),
                 0x10F: ("texture parameter", None, 20, (0x500, 0x501, 0x502)),
+                0x111: ("indirect draw", None, 36, (0x500, 0x501, 0x502)),
             }[code]
             end = offset + length
             if end + 8 > len(log):
@@ -252,7 +287,12 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
                         or not 1 <= count <= 1_000_000 - first):
                     raise ValueError("invalid GLES geometry draw probe")
                 # An invalid draw cannot initialize the readback surface.
-            if code == 0x10F:
+            if code == 0x111:
+                if not indirect_probe or rejected_indirect:
+                    raise ValueError("unexpected GLES indirect draw probe")
+                commands += indirect_draw_probe(log[offset + 4:end], error)
+                rejected_indirect = True
+            elif code == 0x10F:
                 commands += texture_parameter_probe(log[offset + 4:end], error)
             else:
                 commands += pack("I", 0x02000000 | opcode) + log[offset + 4:end]
@@ -438,6 +478,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=Fal
             if code == 15 and int.from_bytes(payload, "little") & 0x4000:
                 cleared = True
             commands += pack("I", 0x02000000 | code) + payload + bytes(8)
+    if indirect_probe and not rejected_indirect:
+        raise ValueError("missing GLES indirect draw probe")
     if dispatched and drawn and (typed or not seen):
         raise ValueError("mixed graphics and compute workloads are unsupported")
     if buffer_read:
@@ -490,6 +532,7 @@ def record(command, out, rgba=None, frames=1):
             buffer_upload=env.get("MTK_GLES_BUFFER_UPLOAD", "sub_data"),
             buffer_usage=int(env.get("MTK_GLES_BUFFER_USAGE", str(0x88E5))),
             format_probe=os.getenv("MTK_GLES_FORMAT_PROBE") == "1",
+            indirect_probe=env.get("MTK_GLES_INDIRECT_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
             raise ValueError("incomplete GLES live output")

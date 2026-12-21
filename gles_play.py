@@ -730,6 +730,7 @@ class Player:
         self.dispatched = False
         self.ssbo = []
         self.buffer_upload = None
+        self.indirect_errors = 0
         self.typed_rects = []
         self.typed_formats = set()
         self.mixed = False
@@ -3933,6 +3934,56 @@ class Player:
         finally:
             require(c.fn("glUnmapBuffer", "u", B)(target), "indirect unmap failed")
 
+    def indirect_draw_error(self, op, mode, kind, offset):
+        """Verify a rejected ES 3.1 draw without mapping a rejected command range."""
+        s, c = self.s, self.ctx
+        indexed = op == 0xFF
+        command = c.bindings.get(0x8F3F, 0)
+        size = 20 if indexed else 16
+        capacity = c.buffer_sizes.get(command, 0)
+        require(c.bound_program in c.objects and bool(c.bindings.get(0x8893)) == indexed,
+                "missing indirect probe state")
+        # A failed draw must not authorize a normal draw with unvalidated
+        # vertex or index spans. Recognize just one fault in these commands.
+        if mode != 4 or (indexed and kind != 0x1403):
+            require((mode, kind) in ((0x123, None), (0x123, 0x1403), (4, 0x123))
+                    and c.vao and command and capacity == size and not offset,
+                    "unexpected indirect draw enum")
+            expected = 0x500
+        elif not command:
+            require(indexed and c.vao and offset, "missing indirect client command")
+            # An ES indirect command requires a bound buffer. Never pass
+            # the capture's client pointer to the host driver.
+            offset = (U * 5)()
+            expected = 0x502
+        elif not c.vao:
+            require(indexed and capacity == size and not offset, "invalid default VAO probe")
+            expected = 0x502
+        elif offset % 4:
+            require(indexed and offset < 4 and capacity == size + offset, "invalid alignment probe")
+            expected = 0x501
+        else:
+            require(indexed and capacity == size and offset in (4, size, 0x7FFFFFFC, 0xFFFFFFFC)
+                    and offset + size > capacity, "unexpected indirect draw range")
+            expected = 0x502
+        require(s.get("QI") == (1, expected) and
+                s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
+                "missing or inconsistent indirect draw error")
+        # Check live bindings before treating any integer as a buffer offset.
+        require((not command or c.buffers.get(command)) and (not c.vao or c.vaos.get(c.vao)),
+                "missing indirect draw binding")
+        for key, value in ((0x8F43, c.buffers.get(command, 0)), (0x85B5, c.vaos.get(c.vao, 0))):
+            actual = I(-1)
+            c.fn("glGetIntegerv", "up")(key, C.byref(actual))
+            require(actual.value == value, "indirect draw binding mismatch")
+        if command:
+            n = C.c_int64(-1)
+            c.fn("glGetBufferParameteri64v", "uup")(0x8F3F, 0x8764, C.byref(n))
+            require(n.value == capacity, "indirect draw capacity mismatch")
+        args = (mode, kind, offset) if indexed else (mode, offset)
+        self.buffer_probe_error(DRAW_APIS[op], "uup" if indexed else "up", args, expected)
+        self.indirect_errors += 1
+
     def geometry_draw_error(self, mode):
         """Verify a glDrawArrays primitive mismatch against the linked program."""
         s, c = self.s, self.ctx
@@ -3968,9 +4019,14 @@ class Player:
         indices = None
         instances = 1
         if indirect:
-            if indexed:
-                kind = s.get()
+            kind = s.get() if indexed else None
             offset = s.get("Q")
+            rejected = s.data[s.pos:s.pos + 8] == struct.pack("<Q", 1)
+            if os.getenv("MTK_GLES_INDIRECT_PROBE") == "1":
+                require(rejected and c.bound_program and not self.indirect_errors,
+                        "expected a single rejected indirect draw")
+            if rejected and c.bound_program:
+                return self.indirect_draw_error(op, mode, kind, offset)
             # Compute shaders may produce the draw parameters. Read the actual
             # GPU command before checking its ranges, not a stale host upload.
             size = 20 if indexed else 16
@@ -4167,6 +4223,9 @@ class Player:
                         f"GLES offset 0x{start:x}, opcode 0x{word:x}: {exc}"
                     ) from exc
             require(not s.external, "unused external GLES data")
+            if os.getenv("MTK_GLES_INDIRECT_PROBE") == "1":
+                require(self.indirect_errors == 1 and not (self.swaps or self.readbacks or self.ssbo),
+                        "expected a single rejected indirect draw without readback")
             if os.getenv("MTK_GLES_BUFFER_READ") == "1" and os.getenv("MTK_GLES_BUFFER_UPLOAD") == "map_write":
                 require(self.buffer_upload is not None and len(self.ssbo) == 1, "missing buffer write or read")
             require(
