@@ -604,6 +604,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.android_extension_pack.",
         "dEQP-GLES31.functional.copy_image.",
         "dEQP-GLES31.functional.blend_equation_advanced.",
+        "dEQP-GLES31.functional.state_query.indexed.blend_",
     )) and not any(
         x in name for x in (".primitive_bounding_box.", ".draw_buffers_indexed.")
     ):

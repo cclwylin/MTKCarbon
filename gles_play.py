@@ -243,6 +243,8 @@ class Context:
         self.syncs = {}
         self.feedback_objects = {}
         self.feedback_slots = {}
+        self.color_mask = bytes((1, 1, 1, 1))
+        self.indexed_color_masks = {}
         self.query_targets = {}
         self.unpack_alignment = 4
         self.unpack_offsets = set()
@@ -528,6 +530,16 @@ STATE64_BINDINGS = {
     0x9104: "textures", 0x9105: "textures", 0x900A: "textures", 0x8C2C: "textures",
     0x8F43: "buffers", 0x92C1: "buffers", 0x90D3: "buffers", 0x90EF: "buffers",
     0x8C2A: "buffers", 0x825A: "pipelines",
+}
+
+
+# Indexed scalar pnames and the corresponding maximum number of slots.
+INDEXED_LIMITS = {
+    0x8E52: 0x8E59,  # SAMPLE_MASK_VALUE
+    0x92C1: 0x92DC, 0x92C2: 0x92DC, 0x92C3: 0x92DC,  # atomic counter binding/start/size
+    0x90D3: 0x90DD, 0x90D4: 0x90DD, 0x90D5: 0x90DD,  # shader storage binding/start/size
+    0x8F3A: 0x8F38, 0x8F3B: 0x8F38, 0x8F3C: 0x8F38,  # image name/level/layered
+    0x8F3D: 0x8F38, 0x8F3E: 0x8F38, 0x906E: 0x8F38,  # image layer/access/format
 }
 
 
@@ -1219,6 +1231,9 @@ class Player:
                     c.fn("glGetError", "", U)() == expected,
                     f"gl{name} error mismatch",
                 )
+            elif op == 19:  # glColorMask applies to every draw buffer.
+                c.color_mask = bytes(map(bool, args))
+                c.indexed_color_masks.clear()
         elif op in (0x328, 0x329):
             count, pointer = s.get("IQ")
             if count == 0xFFFFFFFF:
@@ -1981,7 +1996,9 @@ class Player:
         elif op == 0x13F:
             mask = s.get("I4B")
             require(not s.get("Q"), "recorded glColorMaski error")
+            require(mask[0] < c.binding(0x8824), "draw buffer slot out of range")
             c.fn("glColorMaski", "ubbbb")(*mask)
+            c.indexed_color_masks[mask[0]] = bytes(map(bool, mask[1:]))
         elif op == 0x156:
             target, index, errors, expected = s.get("IIQI")
             require(not errors, "recorded glIsEnabledi error")
@@ -2546,8 +2563,24 @@ class Player:
                 and c.bindings.get(first),
                 "unsupported buffer parameter or missing binding",
             )
-        elif first in (0x8009, 0x883D):  # GL_BLEND_EQUATION_RGB / ALPHA
+        elif first in (0x91BE, 0x91BF):  # compute work group count / size
+            require(second < 3, "compute work group axis out of range")
+        elif first in INDEXED_LIMITS:
+            require(second < c.binding(INDEXED_LIMITS[first]), "indexed state slot out of range")
+            if op != 0x102 and first in (0x92C1, 0x90D3, 0x8F3A):
+                objects = c.textures if first == 0x8F3A else c.buffers
+                key = int.from_bytes(expected, "little")
+                require(not key or key in objects, "unknown indexed object name")
+                expected = objects.get(key, 0).to_bytes(width, "little")
+        elif first in (0x8009, 0x883D, 0x80C8, 0x80C9, 0x80CA, 0x80CB, 0x0C23):
             require(second < c.binding(0x8824), "draw buffer slot out of range")
+            if first == 0x0C23:  # GL_COLOR_WRITEMASK
+                # Carbon stores only red. Reconstruct all four components from
+                # the GL defaults and the most recent global or indexed setter.
+                mask = c.indexed_color_masks.get(second, c.color_mask)
+                require(int.from_bytes(expected, "little") == mask[0], "recorded color mask differs")
+                expected = bytes((value_type * 4)(*mask))
+                value_type = value_type * 4
         else:
             require(op != 0x102, "unsupported indexed boolean query")
             if op == 0xB9:

@@ -217,7 +217,8 @@ class GLESWireTests(unittest.TestCase):
             payload = struct.pack("<I4B", *args) if fmt == "ubbbb" else words(*args)
             for op in opcodes:
                 with self.subTest(op=hex(op)):
-                    player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock())
+                    player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock(),
+                                                 indexed_color_masks={}, binding={0x8824: 4}.__getitem__)
                     player.s = stream(payload + words(0, 0, 0x0200003C))
                     player.gl(op)
                     player.ctx.fn.assert_called_once_with(name, fmt)

@@ -95,6 +95,13 @@ class ShaderEnvironmentTests(unittest.TestCase):
                 self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "validation.es31." + case))
         self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "pipeline.same_uniform_single_program"))
 
+    def test_indexed_blend_needs_draw_buffer_extensions(self):
+        prefix = "dEQP-GLES31.functional.state_query.indexed."
+        for pname in ("blend_func", "blend_equation", "blend_equation_advanced"):
+            env = cross_environment(prefix + pname + "_getbooleani_v")
+            self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+        self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "sample_mask_value_getbooleani_v"))
+
     def test_glsl_320_keeps_native_extensions(self):
         prefix = "dEQP-GLES31.functional."
         for stage in ("geometry", "tess_control", "tess_eval", "compute"):

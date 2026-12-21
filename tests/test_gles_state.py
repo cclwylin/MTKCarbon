@@ -17,6 +17,9 @@ class ScalarQueryTests(unittest.TestCase):
             context=1,
             check=Mock(),
             buffers={5: 71},
+            textures={5: 82},
+            color_mask=b"\1" * 4,
+            indexed_color_masks={},
             samplers={6: 99},
             bindings={0x8892: 5},
             feedback_slots={(3, 1): (5, 50)},
@@ -43,7 +46,7 @@ class ScalarQueryTests(unittest.TestCase):
         for op, fmt, name in ((0x102, "B", "glGetBooleani_v"), (0xB9, "i", "glGetIntegeri_v"),
                               (0xB7, "q", "glGetInteger64i_v")):
             expected = struct.pack("<" + fmt, 1 if op == 0x102 else 0x9294)
-            for param in (0x8009, 0x883D):
+            for param in (0x8009, 0x883D, 0x80C8, 0x80C9, 0x80CA, 0x80CB):
                 self.query(op, param, 2, expected, expected)
                 self.ctx.fn.assert_called_once_with(name, "uup")
                 with self.assertRaisesRegex(ValueError, "differs"):
@@ -51,10 +54,68 @@ class ScalarQueryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "draw buffer slot"):
                     self.query(op, param, 4, expected, expected)
                 self.ctx.fn.assert_not_called()
-        # GL_COLOR_WRITEMASK is a vector, never pass a scalar pointer.
-        with self.assertRaisesRegex(ValueError, "indexed boolean"):
-            self.query(0x102, 0x0C23, 1, bytes(1), bytes(1))
+
+    def test_color_mask_query_reconstructs_four_components(self):
+        self.ctx.binding = {0x8824: 4}.__getitem__
+
+        def set_mask(op, data):
+            with patch("gles_play._read", return_value=([data + bytes(8)], {})):
+                self.p.s = Stream("mock")
+            self.ctx.fn = Mock()
+            self.p.gl(op)
+
+        self.query(0x102, 0x0C23, 1, b"\1", b"\1" * 4)
+        set_mask(0x308, struct.pack("<I4B", 1, 0, 1, 1, 0))
+        for op, fmt in ((0x102, "B"), (0xB9, "i"), (0xB7, "q")):
+            # The wire carries only red. Never pass a scalar pointer to GL.
+            red = struct.pack("<" + fmt, 0)
+            live = struct.pack("<4" + fmt, 0, 1, 1, 0)
+            self.query(op, 0x0C23, 1, red, live)
+            with self.assertRaisesRegex(ValueError, "differs"):
+                self.query(op, 0x0C23, 1, red, struct.pack("<4" + fmt, 0, 1, 1, 1))
+        self.query(0x102, 0x0C23, 0, b"\1", b"\1" * 4)
+        with self.assertRaisesRegex(ValueError, "recorded color mask"):
+            self.query(0x102, 0x0C23, 1, b"\1", b"\1" * 4)
         self.ctx.fn.assert_not_called()
+        set_mask(19, b"\1\0\1\0")
+        self.query(0x102, 0x0C23, 1, b"\1", b"\1\0\1\0")
+        with self.assertRaisesRegex(ValueError, "draw buffer slot"):
+            set_mask(0x13F, struct.pack("<I4B", 4, 0, 0, 0, 0))
+        self.ctx.fn.assert_not_called()
+
+    def test_indexed_limits_and_result_width(self):
+        for limit, pnames in (
+            (0x8E59, (0x8E52,)),
+            (0x92DC, (0x92C2, 0x92C3)),
+            (0x90DD, (0x90D4, 0x90D5)),
+            (0x8F38, (0x8F3B, 0x8F3C, 0x8F3D, 0x8F3E, 0x906E)),
+            (None, (0x91BE, 0x91BF)),
+        ):
+            self.ctx.binding = {limit: 2}.__getitem__
+            size = 3 if limit is None else 2
+            for pname in pnames:
+                for op, value in ((0x102, b"\1"), (0xB9, bytes(4)), (0xB7, struct.pack("<q", 2**34))):
+                    self.query(op, pname, size - 1, value, value)
+                    with self.assertRaisesRegex(ValueError, "out of range"):
+                        self.query(op, pname, size, value, value)
+                    self.ctx.fn.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "unsupported indexed boolean"):
+            self.query(0x102, 0x8E51, 0, b"\1", b"\1")
+        self.ctx.fn.assert_not_called()
+
+    def test_indexed_buffer_and_image_names(self):
+        for pname, limit, live in ((0x92C1, 0x92DC, 71), (0x90D3, 0x90DD, 71), (0x8F3A, 0x8F38, 82)):
+            self.ctx.binding = {limit: 2}.__getitem__
+            self.query(0x102, pname, 1, b"\1", b"\1")
+            for op, width in ((0xB9, 4), (0xB7, 8)):
+                self.query(op, pname, 1, bytes(width), bytes(width))
+                key = (5).to_bytes(width, "little")
+                self.query(op, pname, 1, key, live.to_bytes(width, "little"))
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    self.query(op, pname, 1, key, key)
+                with self.assertRaisesRegex(ValueError, "unknown indexed"):
+                    self.query(op, pname, 1, (9).to_bytes(width, "little"), bytes(width))
+                self.ctx.fn.assert_not_called()
 
     def test_buffer_names_and_deleted_reference(self):
         self.query(0xB9, 0x8A28, 0, struct.pack("<I", 5), struct.pack("<I", 71))
