@@ -1,30 +1,30 @@
 {
-  "updated_utc": "2026-12-21T12:48:39Z",
+  "updated_utc": "2026-12-21T13:03:36Z",
   "totals": {
     "native": {
       "eligible": 3264267,
-      "processed": 958074,
-      "complete_qpa": 958070,
-      "pass": 429508,
-      "not_supported": 527980,
+      "processed": 966630,
+      "complete_qpa": 966626,
+      "pass": 432148,
+      "not_supported": 533896,
       "slow_skipped": 4,
       "fail": 406,
       "warnings": 176,
       "other": 0,
-      "pending": 2306193,
+      "pending": 2297637,
       "catalogue": 3335832,
       "excluded": 71565
     },
     "cross": {
-      "checked": 104345,
-      "both": 94671,
-      "no_reference": 8997,
-      "pending_native_pass": 325163,
-      "pvr_to_mtk": 95335,
-      "mtk_to_pvr": 94675,
-      "one_direction": 668,
-      "neither": 9006,
-      "worker_pending": 325163,
+      "checked": 105321,
+      "both": 95007,
+      "no_reference": 9370,
+      "pending_native_pass": 326827,
+      "pvr_to_mtk": 95938,
+      "mtk_to_pvr": 95011,
+      "one_direction": 935,
+      "neither": 9379,
+      "worker_pending": 326827,
       "new_native_pass": 0
     }
   },
@@ -32,28 +32,28 @@
     "Vulkan": {
       "native": {
         "eligible": 3163559,
-        "processed": 857366,
-        "complete_qpa": 857365,
-        "pass": 334566,
-        "not_supported": 522534,
+        "processed": 865922,
+        "complete_qpa": 865921,
+        "pass": 337206,
+        "not_supported": 528450,
         "slow_skipped": 1,
         "fail": 257,
         "warnings": 8,
         "other": 0,
-        "pending": 2306193,
+        "pending": 2297637,
         "catalogue": 3229764,
         "excluded": 66205
       },
       "cross": {
-        "checked": 92314,
+        "checked": 92722,
         "both": 86705,
-        "no_reference": 4941,
-        "pending_native_pass": 242252,
-        "pvr_to_mtk": 87369,
+        "no_reference": 5082,
+        "pending_native_pass": 244484,
+        "pvr_to_mtk": 87636,
         "mtk_to_pvr": 86709,
-        "one_direction": 668,
-        "neither": 4941,
-        "worker_pending": 242252,
+        "one_direction": 935,
+        "neither": 5082,
+        "worker_pending": 244484,
         "new_native_pass": 0
       }
     },
@@ -73,41 +73,41 @@
         "excluded": 5360
       },
       "cross": {
-        "checked": 12031,
-        "both": 7966,
-        "no_reference": 4056,
-        "pending_native_pass": 82911,
-        "pvr_to_mtk": 7966,
-        "mtk_to_pvr": 7966,
+        "checked": 12599,
+        "both": 8302,
+        "no_reference": 4288,
+        "pending_native_pass": 82343,
+        "pvr_to_mtk": 8302,
+        "mtk_to_pvr": 8302,
         "one_direction": 0,
-        "neither": 4065,
-        "worker_pending": 82911,
+        "neither": 4297,
+        "worker_pending": 82343,
         "new_native_pass": 0
       }
     }
   },
-  "updated_taipei": "2026-12-21T20:48:39+08:00",
+  "updated_taipei": "2026-12-21T21:03:36+08:00",
   "snapshot_sources": {
-    "vk_cross": "2026-12-21T12:48:39Z",
-    "gles_cross": "2026-12-21T12:48:38Z",
-    "vk": "2026-12-21T12:48:35Z",
-    "gles": "2026-12-21T12:47:23Z"
+    "vk_cross": "2026-12-21T13:03:35Z",
+    "gles_cross": "2026-12-21T13:03:36Z",
+    "vk": "2026-12-21T13:03:20Z",
+    "gles": "2026-12-21T12:55:28Z"
   },
   "verified_outputs": {
     "Vulkan": 398214,
     "Vulkan_bda_placement_cases": 2524,
-    "GLES_typed_cases": 1756,
-    "GLES_typed_bytes": 228424480,
-    "GLES_images": 33580
+    "GLES_typed_cases": 1820,
+    "GLES_typed_bytes": 232618784,
+    "GLES_images": 35132
   },
   "vk_cross_status": {
-    "no_readback": 4941,
+    "no_readback": 5082,
     "pass": 86705,
-    "cross_error": 668
+    "cross_error": 935
   },
   "gles_cross_status": {
-    "NoReference": 4056,
-    "Both": 7966,
+    "NoReference": 4288,
+    "Both": 8302,
     "DriverTiming": 9
   },
   "vendor_recording_failures": [
@@ -7538,6 +7538,2855 @@
         "checks": 67,
         "source_sha256": "68ee08352af4f423fc6e1cec0162f73602652e072ff2eb4b59818c7bdcbed2e4"
       }
+    },
+    {
+      "index": 6175,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_rgen_uniform_buffer",
+      "native_sha256": "af86bfc5ddcacc424b76aa42aeb60a8720de6568dccbafab7bfda913f1c29f80",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 61,
+      "shader": {
+        "stage": "rgen",
+        "checks": 74,
+        "source_sha256": "b9e4b0eefc4df810f75fc14985185a851358b24eda54adca0430a3b3959d126a"
+      }
+    },
+    {
+      "index": 6176,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_rgen_uniform_texel_buffer",
+      "native_sha256": "418470d455b2fc2c79031486c814dc4555acb0c4d00f707c51309e7a04225b9d",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 61,
+      "shader": {
+        "stage": "rgen",
+        "checks": 58,
+        "source_sha256": "e8d6f507e84e359f3c29917859de4fa88c6b1abc46c5c369515b856dd4d66df1"
+      }
+    },
+    {
+      "index": 6177,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_acceleration_structure",
+      "native_sha256": "16d923180942134e60e0dc2118ca49d4c4348f35cc7d9a677c511ae90cfbddcb",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 61,
+      "shader": {
+        "stage": "sect_as",
+        "checks": 78,
+        "source_sha256": "05118c8d9fb10de70a7eae77b94a8c19618c2261b1c08b4516850ecea6f09d76"
+      }
+    },
+    {
+      "index": 6178,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_combined_image_sampler",
+      "native_sha256": "3e2c34455285c14c3598706a38a5a252f406237d075137c999d176661cca7d2a",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 61,
+      "shader": {
+        "stage": "sect",
+        "checks": 79,
+        "source_sha256": "58fff48b97c412f9d3c95480bd2575a8870953c6c923a370efcc7e14708b0c8c"
+      }
+    },
+    {
+      "index": 6179,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_sampled_image",
+      "native_sha256": "f0827d3bf36933f0e246fad1b49da270d1d2b2313d14edd96a64e6181addb911",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 61,
+      "shader": {
+        "stage": "sect",
+        "checks": 38,
+        "source_sha256": "3ff7db98e32ddf8fc1131d8b5ca7d520842158481c038cb342f078e32071c7ed"
+      }
+    },
+    {
+      "index": 6180,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_storage_buffer",
+      "native_sha256": "712b61f0e08922f0cf5f45b6804ef52eee943344299e20d425dcdcb2b32172b2",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 62,
+      "shader": {
+        "stage": "sect",
+        "checks": 55,
+        "source_sha256": "36ff3c8170838e32e8d09874d1c6c7ce667e76783560aae57b1652dbcb4b0cc2"
+      }
+    },
+    {
+      "index": 6181,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_storage_image",
+      "native_sha256": "9745dbf254e9582384b702ff888a2246b0cd345b8622744a8fa2aec8f663c9ff",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 61,
+      "shader": {
+        "stage": "sect",
+        "checks": 76,
+        "source_sha256": "431167999b44997d1cd3bb81794211f486c4231de114744f09c15e5420840fb3"
+      }
+    },
+    {
+      "index": 6182,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_storage_texel_buffer",
+      "native_sha256": "1b39e11fb19b2da17c64c54d416c1e5c8e10db991a63ab5712695ae42e1c578e",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "sect",
+        "checks": 41,
+        "source_sha256": "1919a7a56496c2dfdc1b4a9a44938325b582f9967173685793a51f00c4826bd5"
+      }
+    },
+    {
+      "index": 6183,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_uniform_buffer",
+      "native_sha256": "a53e832f51d0f515e237a6e712a144220d597449d6804cc8bc2a2859c8fb4872",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "sect",
+        "checks": 46,
+        "source_sha256": "8cf338c0cb67d513d68e67d1436edeeffeb616dacaaf3b2c94166d4f49871197"
+      }
+    },
+    {
+      "index": 6184,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor.graphics_sect_uniform_texel_buffer",
+      "native_sha256": "d8f0de88ac2c37b91ec81ed35cd1c22ccc27059d1e8cc569396dcd4a8e73d7f7",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "sect",
+        "checks": 56,
+        "source_sha256": "fc6911886025e94121a13013b65f49d80e42ad9174330e38f95b41ca2ff56845"
+      }
+    },
+    {
+      "index": 6210,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.compute_comp_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "a7060aa3d50751bcc07d53d840502196008015922bb899e44c9641e01759a38c"
+      }
+    },
+    {
+      "index": 6212,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_ahit_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "7844f232fdce9dc02057f095f8c89c2dfdebf18ac7f83a00ea116a994edbd8d9"
+      }
+    },
+    {
+      "index": 6214,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_call_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "f07564f1e12504e85c0e48d6f01273484fef90185b83710b3b8a9daea86e90b4"
+      }
+    },
+    {
+      "index": 6216,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_chit_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "6a368f5aa907c9499bd4eb449eda9c364a1fbe990104328683b5af0eda9807c9"
+      }
+    },
+    {
+      "index": 6218,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_comp_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "a7060aa3d50751bcc07d53d840502196008015922bb899e44c9641e01759a38c"
+      }
+    },
+    {
+      "index": 6224,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_miss_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "1f38acdaf91e05ce4d12845bb4868cd058969fda7c31f83c97c966c97fc18bf7"
+      }
+    },
+    {
+      "index": 6226,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_rgen_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "d3905f3bba78e88ffcc6c3b5f663f8a19f921b15970506f50a403feee3348911"
+      }
+    },
+    {
+      "index": 6228,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.robust.null_descriptor_size.graphics_sect_uniform_texel_buffer",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 57,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "b9bd34a2c61f29f86fc67ce3fcb2f6b17d0680f4f4d7f4403937ac6fe8af9ef2"
+      }
+    },
+    {
+      "index": 6235,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp_as",
+        "checks": 1,
+        "source_sha256": "25db9f13f241009975526d1e6461b9acf11781788d0079eabdc9352f1b34ae5f"
+      }
+    },
+    {
+      "index": 6236,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp_as",
+        "checks": 1,
+        "source_sha256": "6318a88d7b156f03f38bd718921d5e2b60e33d621a3dc46785dae40b4b21893b"
+      }
+    },
+    {
+      "index": 6237,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "8c19b6b1743d8a8be8b9922d136247de0d8d1a200913e4d2de0b992e997e0839"
+      }
+    },
+    {
+      "index": 6238,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "b7b4ae0481d7e5bdde3a37ad71d0b31a9de88fe89bb539605a1be8da45e25833"
+      }
+    },
+    {
+      "index": 6239,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "f1e35fd9f19e213588f6b4286f67b44600d9bb06442c1a7fcafe8ea3a3c91b10"
+      }
+    },
+    {
+      "index": 6240,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "06e5e161cea852e020866b6e4e97db85446cfca1a47eab025e1e0223cad5b365"
+      }
+    },
+    {
+      "index": 6241,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "7490762100910aa6a674f3d5f9e72d1551929c1d5b171fcb113ec04963eca993"
+      }
+    },
+    {
+      "index": 6242,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "d7bb28f3c2166694616779c2f0dc22068f2f2641b07f080af21c85dec7e453b3"
+      }
+    },
+    {
+      "index": 6243,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "418852f6bbfbb15a818ad7f20bdd8a6039d47ec59f6a5773d64aae9b07fa46b5"
+      }
+    },
+    {
+      "index": 6244,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "ccb793ae5e0bfdd63767c5baa156d42aad26e76e3957060025c5d1e353da8afe"
+      }
+    },
+    {
+      "index": 6245,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "bad71bdf4135b0c785a9c142550956cff21423085f108678095597d6e06a628f"
+      }
+    },
+    {
+      "index": 6246,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "4c70194550cd88d5700aeb86f4d9c31cea0436aa8e24dd98d66a0810a467b897"
+      }
+    },
+    {
+      "index": 6247,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "e0f66195b39b7ca336aa10f84b335c123e4de96a9dfbb2d2293ad4cf427f6679"
+      }
+    },
+    {
+      "index": 6248,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "86ab7debc00699d78dc4ae3172254b2588688ce2782aa5e00e581d35bea69071"
+      }
+    },
+    {
+      "index": 6249,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "a2eb70988eb09b8b1ec4a3a8c2eb14cc79f7a154bc31bd007b0a3fe01be2d0af"
+      }
+    },
+    {
+      "index": 6250,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "b60f3b1514786ecfae45f5703a4aaed4427bb0369659fa4a830926414f81835c"
+      }
+    },
+    {
+      "index": 6251,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "15f2768d94b85067d2af1cbd481b2ef6db6dc3a9d1e75a42f5cf38448c1d1e8e"
+      }
+    },
+    {
+      "index": 6252,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_comp_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "1af9748e6ee5239b0f04dfa3492c2ba927a713981b9f58f6a9b8270636a86844"
+      }
+    },
+    {
+      "index": 6253,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.compute_maintenance5",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "2e08725c7d6b05c7e113c93ef8fd2db6cfccd2432d9e6afe518533cabc7b6cd4"
+      }
+    },
+    {
+      "index": 6254,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit_as",
+        "checks": 1,
+        "source_sha256": "37997be25ca26f41402343ed50fa9e8c4e572f058b8467cb7dd60856802cde84"
+      }
+    },
+    {
+      "index": 6255,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit_as",
+        "checks": 1,
+        "source_sha256": "b1026fd5ac9839a86a8f6f77a72d2fbcf9d944882d06b928cfc502a5b2be5862"
+      }
+    },
+    {
+      "index": 6256,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "ca34b77341bf08527d4f145796a9ddd16baf3fbc1a0f27867262912c07c45e13"
+      }
+    },
+    {
+      "index": 6257,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "5921bfe5e17c3a956a1c4f7b1f38640bbeaf6978a960d452b97bad32457d6d4f"
+      }
+    },
+    {
+      "index": 6258,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 16,
+        "source_sha256": "bfc1d71044d863cc5f2b15cf098e28d267ddb47dcc807697bf3157815fdc62bf"
+      }
+    },
+    {
+      "index": 6259,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 16,
+        "source_sha256": "846c014c768fa5b94acc2f79ceb9db064b6446324a4ee7c87d7e794a743b8a4e"
+      }
+    },
+    {
+      "index": 6260,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "6c208df65178b3adbad9a51f9787310c81b4d14396e4ada3d58de08fe2f05d8c"
+      }
+    },
+    {
+      "index": 6261,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "77ec1b9153b969d46dd0f6379f2bb8dd305bcc831625109b1a128d722315da14"
+      }
+    },
+    {
+      "index": 6262,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 4,
+        "source_sha256": "07919be9570b8785a9ec6aa83c6ace36ff1706d15bec415856d5ba432174106d"
+      }
+    },
+    {
+      "index": 6263,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 4,
+        "source_sha256": "d8b8b56bbee5211506deafcd1123cdd1ddbe354ff9f20e9e687f27481374e5a0"
+      }
+    },
+    {
+      "index": 6264,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "62d39d8350509fa381b519e9e8d9c594fc9ce13a148576e269d6cb6a58bb8759"
+      }
+    },
+    {
+      "index": 6265,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "8fb42a8dd43f6e94fe418cd037f2dd7772a13428ddc4081ac321f898a7200b92"
+      }
+    },
+    {
+      "index": 6266,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 4,
+        "source_sha256": "24d669d7d6a3a834023e5d9cf85234ab2991fb242a987149309cdfd0952b15cc"
+      }
+    },
+    {
+      "index": 6267,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 4,
+        "source_sha256": "14b591b557becd2e99602a1e93429e845d39a82983ebf18c9db983c859ade464"
+      }
+    },
+    {
+      "index": 6268,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 16,
+        "source_sha256": "45add3d9bb98f3062ce69929c720c832f2688eeb5e040b0b9dc7f7b03f741a79"
+      }
+    },
+    {
+      "index": 6269,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 16,
+        "source_sha256": "760b72ea1483899e380bd353d71cb38147d4dee4c7c29d7e9af92b5394a3005f"
+      }
+    },
+    {
+      "index": 6270,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 4,
+        "source_sha256": "e52cbb5199da319a826896f5837093ea40456a37e611df4c3c1faf893e4f6c1b"
+      }
+    },
+    {
+      "index": 6271,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_ahit_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "ahit",
+        "checks": 4,
+        "source_sha256": "5f306a405d9003a510a86e07b116b73c72038ce2ae2d61e5e488a2791a05c152"
+      }
+    },
+    {
+      "index": 6272,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call_as",
+        "checks": 1,
+        "source_sha256": "f3277142c300d5c826e32c29562042c230d5b6b054c88b5c61a760367cf3a7f0"
+      }
+    },
+    {
+      "index": 6273,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call_as",
+        "checks": 1,
+        "source_sha256": "b1eb6e78aa3205c5c60cdc400314033d2fe05ef958e300405d97fb67b2cdc68b"
+      }
+    },
+    {
+      "index": 6274,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "056e901eceed04fbbe6c28d5d625080e605e58481fab407c9e57048fe1617b4d"
+      }
+    },
+    {
+      "index": 6275,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "a4f7a131c0f7073040b83a64fdcedb1722b4d9b54f21facdfb45cac61c72bc7f"
+      }
+    },
+    {
+      "index": 6276,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 16,
+        "source_sha256": "1ae18afad47f5d1c4967ad09dbef0460918adde8c4e56c21260e7e9da0edc8c7"
+      }
+    },
+    {
+      "index": 6277,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 16,
+        "source_sha256": "63e23b36757b6439746a2f422c3e08ff8d855e7efc09808f04f97fab87afda78"
+      }
+    },
+    {
+      "index": 6278,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "ee3fc0deb63ba80cff221bbc549806b866fd9bd837118b70713e64e06504bed5"
+      }
+    },
+    {
+      "index": 6279,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "ce085f9c966c968ba76346e2f379813953f61203afd8e24f71e45438960ab85b"
+      }
+    },
+    {
+      "index": 6280,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 4,
+        "source_sha256": "4afb62e938caa8f0f3b5040289cd56e54e9455598492d69bc533ec64de6a2e84"
+      }
+    },
+    {
+      "index": 6281,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 4,
+        "source_sha256": "7acee39ff5adbfc7fc60a8fbe073fb8273c6c3895528509f4c3736dd6131542e"
+      }
+    },
+    {
+      "index": 6282,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "3052fdd64c5fc4b34a70d55aaaf639cab058bc33432792e93e66d12e3d8ec94f"
+      }
+    },
+    {
+      "index": 6283,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "c1adc312aebdee9410508adb314d6eb5021f9a8d257be6ec9b21b33927b3b9f5"
+      }
+    },
+    {
+      "index": 6284,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 4,
+        "source_sha256": "b5360094a4e83adc965513e734eeaf7e8553ecc00a25f074481b3b373a4556e6"
+      }
+    },
+    {
+      "index": 6285,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 4,
+        "source_sha256": "4c109db49ef3a22015144da75ba5a50ab504ca986f8b9fef724efd6bfb9d8455"
+      }
+    },
+    {
+      "index": 6286,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 16,
+        "source_sha256": "84131e8a76acc05a5218cf38ccf4f1d873922e829f9fe4d41053b5d563fd81a8"
+      }
+    },
+    {
+      "index": 6287,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 16,
+        "source_sha256": "e95f689f7ebf6ff916983db6afa767633af63ad5282a81acec6e2e9e72a8e88b"
+      }
+    },
+    {
+      "index": 6288,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 4,
+        "source_sha256": "2639cdb67f8519d0f83a2c874a621a98e7590297d9a30534dd7cd437064d093b"
+      }
+    },
+    {
+      "index": 6289,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_call_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "call",
+        "checks": 4,
+        "source_sha256": "853715dfa3c769edc74431526e407dfac4bc7d026974163188fc6f36cf659f06"
+      }
+    },
+    {
+      "index": 6290,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit_as",
+        "checks": 1,
+        "source_sha256": "bd88d9253325b1d9fb6201df257589b126b4940ab5c29023abac7f4b80c1e9c8"
+      }
+    },
+    {
+      "index": 6291,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit_as",
+        "checks": 1,
+        "source_sha256": "f4c36dd94331311540a5895dc0a37e87c7989705e3efc9cb8932d9910b70f98e"
+      }
+    },
+    {
+      "index": 6292,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "36e1bfc14bd20447cfa1e75c89f79d8933001dbd35f17d75979c8e534ece763b"
+      }
+    },
+    {
+      "index": 6293,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "a0b8df9056d34ab0f8e951351c59abb2fc62394e7d21126e874b2d277a84fbf2"
+      }
+    },
+    {
+      "index": 6294,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 16,
+        "source_sha256": "30326153bc77401c3a46aee1fbe59a1ddc97c39566fb8a9ee1cdcd59e35ff34b"
+      }
+    },
+    {
+      "index": 6295,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 16,
+        "source_sha256": "7228998bfb7d2dba77391c2374768bc14d01ec07a9b400828a3fdf0241d3e3e7"
+      }
+    },
+    {
+      "index": 6296,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "9af866e2a0dbfc321e51bef63c15d844f5344b2969701e408a21c3f9256d5af3"
+      }
+    },
+    {
+      "index": 6297,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "8007570e31e09635e39d31daa7d5995a94b7ea4279f7a408a920f008d76e62bb"
+      }
+    },
+    {
+      "index": 6298,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 4,
+        "source_sha256": "a94debc1c0f0ca263c0061548c02341c71344abe065dad0edf2fb013ed801b2b"
+      }
+    },
+    {
+      "index": 6299,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 4,
+        "source_sha256": "bccacac98710811e2240d97e58fb6797590a01a467e6488835d97e320fda81b7"
+      }
+    },
+    {
+      "index": 6300,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "4945f9fc79ae9ce8aa6a6d01beb22e3885b393ebbf089fc696ed81ac276f90c5"
+      }
+    },
+    {
+      "index": 6301,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "4222c6b2d6a866837ea8951bd122b48270292c76763c7704df214dab321a9704"
+      }
+    },
+    {
+      "index": 6302,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 4,
+        "source_sha256": "0e6efb9acd6e614fae851a313d1fc26ac8da79dcedb61223048e8c0c80beea68"
+      }
+    },
+    {
+      "index": 6303,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 4,
+        "source_sha256": "105994dbe7c99c85786632a5e44dbddc34b12e7876af466ee3d4decb9f6a5acb"
+      }
+    },
+    {
+      "index": 6304,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 16,
+        "source_sha256": "603d943026b58b1c9835a5c3b29adf9554d1dfbde84d1ebfaeb475c5b96f1977"
+      }
+    },
+    {
+      "index": 6305,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 16,
+        "source_sha256": "3b8d1ec7b31d0ca6bd0f2553b4a1de495a71dfc061ab18119f12a18a53be9e01"
+      }
+    },
+    {
+      "index": 6306,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 4,
+        "source_sha256": "8267a6b0b478b3dfb2e5d80bbb02e1021b232603ebc5fc3d7ac95cd22ae5fc91"
+      }
+    },
+    {
+      "index": 6307,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_chit_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "chit",
+        "checks": 4,
+        "source_sha256": "8310215bb54166bb1090eef048702b3c8669a1e49111acc6ca17d8a3c33ca3a8"
+      }
+    },
+    {
+      "index": 6308,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp_as",
+        "checks": 1,
+        "source_sha256": "0a7a780f82a8abded1bd37111c6fa28dc14124c2bc29415e3b0eb190b26627eb"
+      }
+    },
+    {
+      "index": 6309,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp_as",
+        "checks": 1,
+        "source_sha256": "ecf1e97f6f231083cbbdf448165ee09132e038adb10f0d5cb793f7436db80359"
+      }
+    },
+    {
+      "index": 6310,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "f5f96417a7f1fe7b349bfbf69eccbaf8e5a9ec1516244e0c0ffaa1d4c47329f2"
+      }
+    },
+    {
+      "index": 6311,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "7584efdb171079f5378b03322616a5717b473daa66c87dbab040a0ec68471cdc"
+      }
+    },
+    {
+      "index": 6312,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "0e544e13148e397de2f4578a7d731e141124bc51df5edf1c9c461ca21d0dcd3a"
+      }
+    },
+    {
+      "index": 6313,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "35e671fede54cadbc47bd2156d33cf8cbde479d6cce020a76d1c9783b1e08589"
+      }
+    },
+    {
+      "index": 6314,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "544943d52142fde041984e689989c963c0af698a89ccb8e79070e685c21eea12"
+      }
+    },
+    {
+      "index": 6315,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "12241ca58691138a6e7cc51e2dfe435de083447ebf13674307decdbf07bff90f"
+      }
+    },
+    {
+      "index": 6316,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "273dfa824994b9fd5bbc1516e82eaba07f2335ce487044a58c2549e4f561c494"
+      }
+    },
+    {
+      "index": 6317,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "bce8a6378fc6a6205a1de95b2fa75e9078b25e031121a931550425e99d880695"
+      }
+    },
+    {
+      "index": 6318,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "e1c9e8f7bafd6c035c6e4819f08dd5f7024ea1fa2d37b14580e5e2788d0e380a"
+      }
+    },
+    {
+      "index": 6319,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "cad5fbf4cb507a1776319c1ee2e9c72252f55feabcbbd34c8a6dde9fcaddea21"
+      }
+    },
+    {
+      "index": 6320,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "2dcc52561e30980f673abe8f8968eabe71646432c50e0a45200256807e2595a4"
+      }
+    },
+    {
+      "index": 6321,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "3a2e73642dff002c08663df8f0312d5099d389e98b62ad4588ebac4b77dc2ad4"
+      }
+    },
+    {
+      "index": 6322,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "24ceb2478daf9fe893c824eac66181b5aef45d2e5309965abf2b8e0f7ea682f5"
+      }
+    },
+    {
+      "index": 6323,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 16,
+        "source_sha256": "10fcc3673bca9a021487a4400f7e37b88db51a9a253c33f4b667751a57cd218f"
+      }
+    },
+    {
+      "index": 6324,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "21f3c1f9e02ea349b25f8ee9f0957dc19fa3b7cd90e95643222f3175752454e7"
+      }
+    },
+    {
+      "index": 6325,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_comp_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "comp",
+        "checks": 4,
+        "source_sha256": "d8ba0ff1cc3ddefd109be2391859dbca8422062f889e81097c9948bfd33b75ba"
+      }
+    },
+    {
+      "index": 6364,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss_as",
+        "checks": 1,
+        "source_sha256": "e97b7da11961e8a4fa3eb67b6d37d3ee7b6d5aa6c5117d8c959556d954989d71"
+      }
+    },
+    {
+      "index": 6365,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss_as",
+        "checks": 1,
+        "source_sha256": "c269ad7de47d5a3f975c1d3e7f2576808cf6ea987ed62f7375010d087c21132d"
+      }
+    },
+    {
+      "index": 6366,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "eea47b715bc70c1b5dceabe9c47d3fa6a3603685dc0c44743c2c1ac769eb9c99"
+      }
+    },
+    {
+      "index": 6367,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "f60d9243dd59bc4a4063f65a502cd616ad24edddfa0382a14b79740ed5c34372"
+      }
+    },
+    {
+      "index": 6368,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 16,
+        "source_sha256": "a2d259810adfa35889d6d1db18e8e1bc5720fe14f28d098b7bcea618967ae89f"
+      }
+    },
+    {
+      "index": 6369,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 16,
+        "source_sha256": "290c64025856e61cc2fe11688020576ec0ffcc50e046e3040f325dea00d65fcd"
+      }
+    },
+    {
+      "index": 6370,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "dd4c002278466dc1c99b2ec790d91c332473068181b80fbdd990403db1576ed4"
+      }
+    },
+    {
+      "index": 6371,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "3aaf0395c94333b18ef62b898517a250636b418b4a569ff0963ae0fee914eff2"
+      }
+    },
+    {
+      "index": 6372,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 4,
+        "source_sha256": "c21b09f58cb38801efab1291cec7aa52c25a9b8883b37e71d74bdc6e186b17c0"
+      }
+    },
+    {
+      "index": 6373,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 4,
+        "source_sha256": "140fd8a99f0a91304f761154e918821badc33dddb7cdef1a30f2f9beea00af2a"
+      }
+    },
+    {
+      "index": 6374,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "7525b99c69595aa01556ee37f23ecf89c56ef344685e85d737cef0ad21de41e5"
+      }
+    },
+    {
+      "index": 6375,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "df6f5d62bc0aa3806c62fcf1baa43cb07fcded39e1a5a661d502ce8818da2aa6"
+      }
+    },
+    {
+      "index": 6376,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 4,
+        "source_sha256": "c1e750b1c1d8cd937a6697c7f30a40e891c6fbf5fa886346fcc59d5efa983fc8"
+      }
+    },
+    {
+      "index": 6377,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 4,
+        "source_sha256": "44e688113f992071fd3e0b2d0e00c56fb1033c83aa62a527ac87dd1e455edfc9"
+      }
+    },
+    {
+      "index": 6378,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 16,
+        "source_sha256": "8fbc722b00e076523f70da480594073ee570036e5287ff33e4a745bf94c690a7"
+      }
+    },
+    {
+      "index": 6379,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 16,
+        "source_sha256": "22cad582450a386767e2715d58ba13bb532ce115553044817e475482c181b8b5"
+      }
+    },
+    {
+      "index": 6380,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 4,
+        "source_sha256": "8d67a346334d24fbe76ad81913d5d772d62c52c4895d1e90a2915a72b081b7cd"
+      }
+    },
+    {
+      "index": 6381,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_miss_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "miss",
+        "checks": 4,
+        "source_sha256": "8f1ddbf006b6565e51bfd11cf12f096a4f899ce3414e8410603976e88ae580d8"
+      }
+    },
+    {
+      "index": 6382,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen_as",
+        "checks": 1,
+        "source_sha256": "6660b2eee3e4307ad7565f2ee725aaa6911d34c8a99c61a630924474cafed792"
+      }
+    },
+    {
+      "index": 6383,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen_as",
+        "checks": 1,
+        "source_sha256": "be6300f25b487be20e4796b8eeaf26a2fd32de0d9c647e67c5d87b363bb8125c"
+      }
+    },
+    {
+      "index": 6384,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "886eba87ccf87996646e20028e5fb49a7097ff845784e9f934d4076a85ba0f4a"
+      }
+    },
+    {
+      "index": 6385,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "fbae26f0c5adb096b68b2a6b7dd53f6c557fedd1ee98259b53c9f175d3b17333"
+      }
+    },
+    {
+      "index": 6386,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 16,
+        "source_sha256": "866fce172c6beb652c391d78a5750fa1a3422ec0570b339c93d6230f54b94bff"
+      }
+    },
+    {
+      "index": 6387,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 16,
+        "source_sha256": "9248d7185291977279d39de2db28d50c951ce6fa4e93f2ddf161c232ef948357"
+      }
+    },
+    {
+      "index": 6388,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "3f26e1ef597378d02839e5535c42276aa3a2bdab0e092cac4ad7fd1db3a5e44e"
+      }
+    },
+    {
+      "index": 6389,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "dacdfb235bc9cf6d1180694a820632b08136b6f5e275d040112d054d89b6b062"
+      }
+    },
+    {
+      "index": 6390,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 4,
+        "source_sha256": "626939359d06c4d2b7346c3e7a7d96e1896f8ef48764f8816dfaff5a5d724b44"
+      }
+    },
+    {
+      "index": 6391,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 4,
+        "source_sha256": "f4314499edb6d4da3606a6a61de8db22ef6afe2e0b08ef78d565e8016c53dd55"
+      }
+    },
+    {
+      "index": 6392,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "b6255478f4381413e248fc86fe4abc04118115ade953d39d4799bf98d34bf51e"
+      }
+    },
+    {
+      "index": 6393,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "243e52f29bbbb07d5c0ed5c9698e9fec8bb4e20ae1fb6e47e7d448843f1efa95"
+      }
+    },
+    {
+      "index": 6394,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 4,
+        "source_sha256": "726e71750602d7d30d977b72e9df8f36478b3d86ab84be55beff229ca3748700"
+      }
+    },
+    {
+      "index": 6395,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 4,
+        "source_sha256": "11eda890d0ee9521ec81b923f8ef714c382bcf7c868ee2c3a7f30a4e1ffd80ad"
+      }
+    },
+    {
+      "index": 6396,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 16,
+        "source_sha256": "6225d680427c866d0702cbbe7ec8d794867adfbfbc2ea43a9e3546d1137ebb6e"
+      }
+    },
+    {
+      "index": 6397,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 16,
+        "source_sha256": "6c73da2da2fb81b973700add8757cc74b6dacc83f7a6b73a1f7d2706f4f6aa61"
+      }
+    },
+    {
+      "index": 6398,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 4,
+        "source_sha256": "b7e568b799391067986c0760847f4c2cc99125077b5e6bff56f40bdc0222c0e1"
+      }
+    },
+    {
+      "index": 6399,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_rgen_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "rgen",
+        "checks": 4,
+        "source_sha256": "c8c03fd8e3380c0349608e2d25a351575844ef76c16413ab72d46ca9fe8156f3"
+      }
+    },
+    {
+      "index": 6400,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_acceleration_structure",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect_as",
+        "checks": 1,
+        "source_sha256": "e10bf0d030ce68375ea237cbf1a86cacda026c86e683f7ef748252b5bbef68b0"
+      }
+    },
+    {
+      "index": 6401,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_acceleration_structure_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect_as",
+        "checks": 1,
+        "source_sha256": "d33c0589f33ef885b880add57a16141d1a17b6584a30ec744692ab09d43830f5"
+      }
+    },
+    {
+      "index": 6402,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_combined_image_sampler",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "08e4162a7c137ed0e44656b675ea4b9b6fe421a2cedf3b4b2d037759953be750"
+      }
+    },
+    {
+      "index": 6403,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_combined_image_sampler_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "fcc461adc7d9f7d39da4304725efc3f0f9de89bdbcd5115dcf24680be82f2fcc"
+      }
+    },
+    {
+      "index": 6404,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_inline_uniform_block",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 16,
+        "source_sha256": "471649e04a5d6efdc9c4b09f32cacdaabec263249d2f249037a64af99bf927a8"
+      }
+    },
+    {
+      "index": 6405,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_inline_uniform_block_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 16,
+        "source_sha256": "6dcb7b93057b48884da2842beb1b14d3dbf428d5cb1cfc569552112cd7aa8e7c"
+      }
+    },
+    {
+      "index": 6406,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_sampled_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "d284db6471f4ae18992b7445d7845898ad382d15b9207018b6cfc978de288258"
+      }
+    },
+    {
+      "index": 6407,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_sampled_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "ff01003f5a0eb33eb6e7661455cfc2b2c1bbddbb449706d6f7bb066576e9fc71"
+      }
+    },
+    {
+      "index": 6408,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_storage_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 4,
+        "source_sha256": "0b83949aefa84d0df32ab2d1206a2e622bf4314fc877a9c2f9270082dbfe9132"
+      }
+    },
+    {
+      "index": 6409,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_storage_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 4,
+        "source_sha256": "4dca3e4ef24fe3b97bfe411b598694c4bba749dba36f4f172ac8abb33f82ba36"
+      }
+    },
+    {
+      "index": 6410,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_storage_image",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "536d87edacefebb1389b3d056046a02bdbceae27f8de0fe33e941dfa11bc6f71"
+      }
+    },
+    {
+      "index": 6411,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_storage_image_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "bee933b94063f018ca6eb1e2fa46225dc128a2fe9733119dafc6896a2b99f6ef"
+      }
+    },
+    {
+      "index": 6412,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_storage_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 4,
+        "source_sha256": "36fc4e8029ac4dd36a21063154221b976f082637a6591cee348a3b3b164c551b"
+      }
+    },
+    {
+      "index": 6413,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_storage_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 4,
+        "source_sha256": "0929f6a983c5ff23db3938a85dff3a195b4ca3b492716c3baad3d5640beca48c"
+      }
+    },
+    {
+      "index": 6414,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_uniform_buffer",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 16,
+        "source_sha256": "70714148484067b3ea968bf0c27d6c45c2d1da135635b28bed2be54cca6994bc"
+      }
+    },
+    {
+      "index": 6415,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_uniform_buffer_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 16,
+        "source_sha256": "485dc5047a56b0f8939166ab606a054147c882ec2822643433cb30cc05399041"
+      }
+    },
+    {
+      "index": 6416,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_uniform_texel_buffer",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 4,
+        "source_sha256": "24f2ecb9a55ac5612ac08e1e997e99e4aaa7e4379e571af56d4790b21a667a6e"
+      }
+    },
+    {
+      "index": 6417,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.graphics_sect_uniform_texel_buffer_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 51,
+      "vendor_recording_call": 55,
+      "shader": {
+        "stage": "sect",
+        "checks": 4,
+        "source_sha256": "aebc6f1000376a1a3d797701de47a2b17137c562c18bc67bae143d48794051f1"
+      }
+    },
+    {
+      "index": 6472,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.single.non_buffer_aligned",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 52,
+      "vendor_recording_call": 56,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "2e08725c7d6b05c7e113c93ef8fd2db6cfccd2432d9e6afe518533cabc7b6cd4"
+      }
+    },
+    {
+      "index": 6473,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.compute_comp",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "336bf4e937b6fa3cfeb5e318988f3aeda16bd79ebbfce0a6bf12ca88d692ee89"
+      }
+    },
+    {
+      "index": 6474,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.compute_comp_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "13016df64617e41cc6b5243813bdc1d85f6fbe543fa767b3a36a90adf1c02ffd"
+      }
+    },
+    {
+      "index": 6475,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.compute_comp_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "comp",
+        "checks": 3,
+        "source_sha256": "4e9dae30db17d004e3996140554db1adcf90441aabd7dfb5942993673fd4315e"
+      }
+    },
+    {
+      "index": 6476,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.compute_comp_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "comp",
+        "checks": 3,
+        "source_sha256": "c949353c3b77c34438de0cc0ffa2f1728812c63e4d49ab7456ab43f0d0cdb341"
+      }
+    },
+    {
+      "index": 6477,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_ahit",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "443ff79c47f4b654917237fb4432922fe96cc98ea0e6d5a9a3671fdf2524762b"
+      }
+    },
+    {
+      "index": 6478,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_ahit_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "ahit",
+        "checks": 1,
+        "source_sha256": "ce96ebf3398b2baad9adb4f143f6817891afad4ae6319d1f223e1311f6623f80"
+      }
+    },
+    {
+      "index": 6479,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_ahit_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "ahit",
+        "checks": 3,
+        "source_sha256": "c581c515f7846983173d5d59eafe748ff30526124057c8ce85800a020bf847bf"
+      }
+    },
+    {
+      "index": 6480,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_ahit_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "ahit",
+        "checks": 3,
+        "source_sha256": "0b655f644cfb408ee734ce3dfff05b470971a8f7eaea00d65de0286cf4b286f5"
+      }
+    },
+    {
+      "index": 6481,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_call",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "b36e68eb5de899b97f56964781e637f38d3f2bf5dbc6f64eef38979931432649"
+      }
+    },
+    {
+      "index": 6482,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_call_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "call",
+        "checks": 1,
+        "source_sha256": "3b9e867b0687fa705f77981948822d1926ee4003d5407972c497101473c8a3fe"
+      }
+    },
+    {
+      "index": 6483,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_call_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "call",
+        "checks": 3,
+        "source_sha256": "32a55d2784dd575d3f8ff9a97b0c34aa78cd2be5313826696dd2089ed80df7b8"
+      }
+    },
+    {
+      "index": 6484,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_call_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "call",
+        "checks": 3,
+        "source_sha256": "3496df6ebb8dc39315781537fb4b2d8fef7d39aca510224864116e8a4ec8439c"
+      }
+    },
+    {
+      "index": 6485,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_chit",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "2575c5a4eb3a362e5790ffac1ca69aa791830d35cbfab8414d13f59c047eb9ec"
+      }
+    },
+    {
+      "index": 6486,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_chit_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "chit",
+        "checks": 1,
+        "source_sha256": "304eb0563b7e35cb8fc98c583644303aeafd496e75166499677779d92dff9d60"
+      }
+    },
+    {
+      "index": 6487,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_chit_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "chit",
+        "checks": 3,
+        "source_sha256": "7701d10191b83ace99ef2ab9823051baa8e0b067ff7076eb68bf06be8402ac98"
+      }
+    },
+    {
+      "index": 6488,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_chit_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "chit",
+        "checks": 3,
+        "source_sha256": "663384f958615a1c921672c1148af32be002d353b7cdc5cf0561905248ef0b4e"
+      }
+    },
+    {
+      "index": 6489,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_comp",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "fc48f470842d1e0f1f12120ca405b3e078146217674381b4a98820e5baf44bef"
+      }
+    },
+    {
+      "index": 6490,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_comp_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "comp",
+        "checks": 1,
+        "source_sha256": "eaccb0b64d9a295110ec26a1b0c11811b10d09ef299eb37c72a0a524e09f3f7c"
+      }
+    },
+    {
+      "index": 6491,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_comp_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "comp",
+        "checks": 3,
+        "source_sha256": "fa5e1484e3b6ff5fc7405532bb40493a1bc6b0bb15791afdad31d7b5716cd28e"
+      }
+    },
+    {
+      "index": 6492,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_comp_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "comp",
+        "checks": 3,
+        "source_sha256": "45c2ca3317f4eee32c296c796747a5df5cde06ab09c2981cb57c7cf6a83c00f8"
+      }
+    },
+    {
+      "index": 6501,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_miss",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "b69e4fe32333d0aa5e97955ded0552f8d260773eb6fbeeca4ac7fcfa8128d32f"
+      }
+    },
+    {
+      "index": 6502,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_miss_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "miss",
+        "checks": 1,
+        "source_sha256": "90434e223f7c13e751e0f56fd2fb32ace2e85e187db69b12447172afb2795189"
+      }
+    },
+    {
+      "index": 6503,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_miss_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "miss",
+        "checks": 3,
+        "source_sha256": "4dc5ff8f6f065511687d00e177440c921f4037d4bc3dd98afff4d7ba990150ba"
+      }
+    },
+    {
+      "index": 6504,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_miss_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "miss",
+        "checks": 3,
+        "source_sha256": "28e794b5431d281a5326939dd873e55ad04675c43e8aaef16da0ec7fee194c9f"
+      }
+    },
+    {
+      "index": 6505,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_rgen",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "a08f350476d832e8e72be886a2db17c69500a1297b48a62032c9439bcda97881"
+      }
+    },
+    {
+      "index": 6506,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_rgen_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "rgen",
+        "checks": 1,
+        "source_sha256": "4dc0779352e9d3dfe2ebfe4931c153a7b8ec3a7660df83b550bd1871c0f53199"
+      }
+    },
+    {
+      "index": 6507,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_rgen_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "rgen",
+        "checks": 3,
+        "source_sha256": "edffac8295ff6cab0e6a92b21b4875d26beb9f36d6feb651cff78211f4ce5d61"
+      }
+    },
+    {
+      "index": 6508,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_rgen_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "rgen",
+        "checks": 3,
+        "source_sha256": "c1efaac994ff83060176f44c5cc284f4ecb158dab5b10e57d1fc36a957e19fe4"
+      }
+    },
+    {
+      "index": 6509,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_sect",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "69649bae39efe34c9ab2a5a047fabb5c3da881dbddbb890fd160cb8ae3b36c50"
+      }
+    },
+    {
+      "index": 6510,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_sect_3planes",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 59,
+      "shader": {
+        "stage": "sect",
+        "checks": 1,
+        "source_sha256": "cd0322369c3e12d72abdd7e58acdc5c09011a5bfebc75e78f242c9adb15f20c5"
+      }
+    },
+    {
+      "index": 6511,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_sect_array",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "sect",
+        "checks": 3,
+        "source_sha256": "507259a1e4c473f1060d6af0fc1c7f91b441804ce88f445f465b9be19a953c7c"
+      }
+    },
+    {
+      "index": 6512,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_binding_buffer.ycbcr_sampler.graphics_sect_array_3planes",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 63,
+      "shader": {
+        "stage": "sect",
+        "checks": 3,
+        "source_sha256": "2eed1b9e01dd5aa1959e99a8af0275e03016a2eb9f43e0771e6e8b1cb5a1cd4b"
+      }
+    },
+    {
+      "index": 6683,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers1",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6684,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers16",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 69,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6685,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers16_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 69,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6686,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers1_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6687,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6688,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers2_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6689,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers4",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6690,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers4_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6691,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers8",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 61,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6692,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers1_samplers8_commands_2",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 61,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6693,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers2_samplers1",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6694,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers2_samplers1_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6695,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers2_samplers2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6696,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers2_samplers2_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6697,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers3_samplers1",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6698,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers3_samplers1_commands_2",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 58,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6699,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers3_samplers3",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 64,
+      "vendor_recording_call": 67
+    },
+    {
+      "index": 6700,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.compute_comp_buffers3_samplers3_commands_2",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 64,
+      "vendor_recording_call": 67
+    },
+    {
+      "index": 6705,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers1",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6706,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers16",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 68,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6707,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers16_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 68,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6708,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers1_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6709,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6710,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers2_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6711,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers4",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6712,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers4_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6713,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers8",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 60,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6714,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers1_samplers8_commands_2",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 60,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6715,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers2_samplers1",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6716,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers2_samplers1_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6717,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers2_samplers2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6718,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers2_samplers2_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6719,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers3_samplers1",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6720,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers3_samplers1_commands_2",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6721,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers3_samplers3",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 63,
+      "vendor_recording_call": 67
+    },
+    {
+      "index": 6722,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_ahit_buffers3_samplers3_commands_2",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 63,
+      "vendor_recording_call": 67
+    },
+    {
+      "index": 6727,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers1",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6728,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers16",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 68,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6729,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers16_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 68,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6730,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers1_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6731,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6732,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers2_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6733,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers4",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6734,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers4_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6735,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers8",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 60,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6736,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers1_samplers8_commands_2",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 60,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6737,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers2_samplers1",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6738,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers2_samplers1_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6739,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers2_samplers2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6740,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers2_samplers2_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6741,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers3_samplers1",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6742,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers3_samplers1_commands_2",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6743,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers3_samplers3",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 63,
+      "vendor_recording_call": 67
+    },
+    {
+      "index": 6744,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_call_buffers3_samplers3_commands_2",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 63,
+      "vendor_recording_call": 67
+    },
+    {
+      "index": 6749,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers1",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6750,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers16",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 68,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6751,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers16_commands_2",
+      "native_sha256": "eb27f3d354581ab8a5d624ed4e1d2c35c67e965041e160650b1ee51b2a091259",
+      "mtk_recording_call": 68,
+      "vendor_recording_call": 72
+    },
+    {
+      "index": 6752,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers1_commands_2",
+      "native_sha256": "69313d54c0c69495bde85a86df5b82d43b390ee56b404f3eedb8f6464728dd94",
+      "mtk_recording_call": 53,
+      "vendor_recording_call": 57
+    },
+    {
+      "index": 6753,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6754,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers2_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 54,
+      "vendor_recording_call": 58
+    },
+    {
+      "index": 6755,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers4",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6756,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers4_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 56,
+      "vendor_recording_call": 60
+    },
+    {
+      "index": 6757,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers8",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 60,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6758,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers1_samplers8_commands_2",
+      "native_sha256": "66cc9eed00400bbede18a7a004f67a1d21252a77d9862d9e4b358c8ad91daff9",
+      "mtk_recording_call": 60,
+      "vendor_recording_call": 64
+    },
+    {
+      "index": 6759,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers2_samplers1",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6760,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers2_samplers1_commands_2",
+      "native_sha256": "9dd62dc74b07cc1dde2b90bcd5d1c9e332deca697050c5bcdcb2ad0a8bbf0f93",
+      "mtk_recording_call": 55,
+      "vendor_recording_call": 59
+    },
+    {
+      "index": 6761,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers2_samplers2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6762,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers2_samplers2_commands_2",
+      "native_sha256": "88d0cc78ab04b5ee63de41a391db39598abff3c1a480dd7d4b364b4044f6459e",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6763,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers3_samplers1",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6764,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers3_samplers1_commands_2",
+      "native_sha256": "3371d9a6e6ee1966a1f89216ab1966ca5f565e51b6d3cef303095b69894faf4d",
+      "mtk_recording_call": 57,
+      "vendor_recording_call": 61
+    },
+    {
+      "index": 6765,
+      "case": "dEQP-VK.binding_model.descriptor_buffer.sparse_residency_buffer.embedded_imm_samplers.graphics_chit_buffers3_samplers3",
+      "native_sha256": "e92bbc0c300e06ee70b09f5f492d03a7586bf4df40ea09add7db5ed9d565e83d",
+      "mtk_recording_call": 63,
+      "vendor_recording_call": 67
     }
   ],
   "driver_timing": [
@@ -7559,25 +10408,25 @@
   ],
   "pause_requested": false,
   "delta": {
-    "since_utc": "2026-12-21T12:11:23Z",
+    "since_utc": "2026-12-21T12:48:39Z",
     "totals": {
-      "processed": 7936,
-      "pass": 2105,
-      "checked": 932,
-      "both": 419
+      "processed": 8556,
+      "pass": 2640,
+      "checked": 976,
+      "both": 336
     },
     "apis": {
       "Vulkan": {
-        "processed": 7936,
-        "pass": 2105,
-        "checked": 349,
-        "both": 16
+        "processed": 8556,
+        "pass": 2640,
+        "checked": 408,
+        "both": 0
       },
       "GLES": {
         "processed": 0,
         "pass": 0,
-        "checked": 583,
-        "both": 403
+        "checked": 568,
+        "both": 336
       }
     }
   }
