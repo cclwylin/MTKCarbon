@@ -3271,11 +3271,16 @@ class Player:
             s.take(8)
         elif op == 0xFC:
             x, y, z = s.get("III")
-            # CTS inter-call synchronization dispatches 512 x 512 single-invocation
-            # groups. Bound the grid separately from the per-axis GLES minimum.
-            require(max(x, y, z) <= 65535 and 0 < x * y * z <= 512 * 512,
-                    "dispatch dimensions")
+            groups = x * y * z
+            require(max(x, y, z) <= 65535 and 0 < groups <= 1536 * 1024, "dispatch dimensions")
             require(not s.get("Q"), "recorded compute dispatch error")
+            # Large indirect meshes generate one vertex or cell per group.
+            # Check the linked shader before extending the usual group budget.
+            if groups > 512 * 512:
+                require(z == 1 and c.bound_program, "dispatch dimensions")
+                local = (I * 3)()
+                c.fn("glGetProgramiv", "uup")(c.objects[c.bound_program], 0x8267, local)
+                require(tuple(local) == (1, 1, 1), "dispatch work group size")
             self.dispatched = True
             c.fn("glDispatchCompute", "uuu")(x, y, z)
         elif op == 70:

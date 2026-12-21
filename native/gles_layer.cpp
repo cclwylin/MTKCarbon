@@ -373,6 +373,14 @@ namespace {
 constexpr uint64_t token = 0x10000;
 constexpr uint64_t noErrors = 0;
 constexpr size_t maxBuffer = 64u << 20;
+// Compute-generated meshes can use the full GLES 3.1 SSBO size without
+// embedding any data in the capture. Keep the smaller limit for uploads.
+constexpr size_t allocationLimit(GLenum target, bool upload) {
+    return target == GL_SHADER_STORAGE_BUFFER && !upload ? 128u << 20 : maxBuffer;
+}
+static_assert(allocationLimit(GL_SHADER_STORAGE_BUFFER, false) == (128u << 20));
+static_assert(allocationLimit(GL_SHADER_STORAGE_BUFFER, true) == maxBuffer);
+static_assert(allocationLimit(GL_ARRAY_BUFFER, false) == maxBuffer);
 struct Packet {
     std::vector<unsigned char> bytes;
     template <class T> void append(T value) {
@@ -973,7 +981,7 @@ extern "C" void GL_APIENTRY glBufferData(GLenum target, GLsizeiptr n, const void
     }
     if (n == 0 && !data) return;
     if ((!bufferTarget(target) && target != GL_COPY_READ_BUFFER && target != GL_COPY_WRITE_BUFFER) ||
-        n <= 0 || size_t(n) > maxBuffer) {
+        n <= 0 || size_t(n) > allocationLimit(target, data != nullptr)) {
         event(0xffffffffu);
         return;
     }

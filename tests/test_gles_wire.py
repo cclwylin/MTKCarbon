@@ -119,7 +119,8 @@ class GLESWireTests(unittest.TestCase):
         player = Player.__new__(Player)
         player.current = 1
         dispatch = Mock()
-        player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=dispatch), check=Mock())
+        player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=dispatch), check=Mock(),
+                                     bound_program=0)
         for grid in ((512, 512, 1), (65535, 1, 1), (256, 256, 4)):
             player.s = stream(words(*grid, 0, 0, 0x0200010F))
             player.gl(0xFC)
@@ -135,6 +136,33 @@ class GLESWireTests(unittest.TestCase):
                 player.gl(0xFC)
             dispatch.assert_not_called()
             self.assertFalse(player.dispatched)
+
+    def test_large_grid_requires_single_invocation_compute_program(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        dispatch = Mock()
+
+        def query(program, pname, result):
+            self.assertEqual((program, pname), (13, 0x8267))
+            result[:] = local
+
+        player.ctx = SimpleNamespace(
+            context=1, bound_program=7, objects={7: 13}, check=Mock(),
+            fn=lambda name, *_: {"glGetProgramiv": query, "glDispatchCompute": dispatch}[name],
+        )
+        local = (1, 1, 1)
+        for grid in ((1001, 1001, 1), (1201, 1201, 1), (1536, 1024, 1)):
+            player.s = stream(words(*grid, 0, 0, 0x0200010F))
+            player.gl(0xFC)
+            dispatch.assert_called_once_with(*grid)
+            self.assertEqual(player.s.get(), 0x0200010F)
+            dispatch.reset_mock()
+        for grid, local in (((1537, 1024, 1), (1, 1, 1)), ((512, 512, 2), (1, 1, 1)),
+                            ((1001, 1001, 1), (2, 1, 1)), ((1001, 1001, 1), (0, 0, 0))):
+            player.s = stream(words(*grid, 0, 0))
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                player.gl(0xFC)
+            dispatch.assert_not_called()
 
     def test_copy_image_aliases_remap_each_object_and_preserve_next_packet(self):
         player = Player.__new__(Player)

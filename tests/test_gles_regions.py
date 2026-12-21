@@ -5,10 +5,34 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from gles_coverage import cross_environment, direct_regions_match, probe_limits, replay_regions, typed_layout, vendor_ssbo
+from gles_coverage import (
+    cross_environment, direct_regions_match, invoke, probe_limits, replay_regions,
+    typed_layout, vendor_ssbo,
+)
 
 
 class ShaderEnvironmentTests(unittest.TestCase):
+    def test_large_indirect_memory_budgets_are_stage_specific(self):
+        case = ("dEQP-GLES31.functional.draw_indirect.compute_interop.large."
+                "drawelements_separate_grid_1200x1200_drawcount_1")
+        control = case.replace(".large.", ".other.")
+        with TemporaryDirectory() as tmp, patch("gles_coverage.subprocess.Popen") as launch:
+            for name in (case, control):
+                for stage in ("observed", "mtk_record", "mtk_play", "pvr_record", "pvr_play"):
+                    filename = stage + ".log"
+                    with self.subTest(name=name, stage=stage):
+                        vendor = stage == "pvr_record"
+                        rss = 1024 if name == case and vendor else 768
+                        self.assertEqual(probe_limits(name, filename), (32, rss, 128))
+                        env = {"PVRCARBON_filename": "test"} if vendor else {}
+                        invoke(Path(tmp), ["test"], env, 45, filename, case=name)
+                        args = launch.call_args.args[0]
+                        limit = 4096 if vendor else 1536
+                        if name == case and stage == "pvr_play":
+                            limit = 2048
+                        self.assertIn(f"--as={limit << 20}", args)
+                        self.assertEqual(f"--fsize={32 << 20}" in args, not vendor)
+
     def test_large_texture_budget_only_applies_to_recorders(self):
         name = "dEQP-GLES3.functional.texture.units.all_units.only_cube.8"
         default = (32, 768, 128)

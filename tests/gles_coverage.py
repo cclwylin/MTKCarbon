@@ -134,6 +134,9 @@ def rss_kib(pid):
     return int(match[1]) if match else 0
 
 
+LARGE_INDIRECT = "dEQP-GLES31.functional.draw_indirect.compute_interop.large."
+
+
 def probe_limits(name, logfile):
     """Return per-file, vendor RSS and allocated workspace limits in MiB."""
     # The all-units cube tests upload dozens of mip chains. A single
@@ -143,6 +146,10 @@ def probe_limits(name, logfile):
             return 32, 1536, 384
         if logfile == "mtk_record.log":
             return 128, 768, 128
+    # Large compute-generated meshes need additional resident memory
+    # during vendor capture even when the trace has no vertex payload.
+    if name.startswith(LARGE_INDIRECT) and logfile == "pvr_record.log":
+        return 32, 1024, 128
     return 32, 768, 128
 
 
@@ -153,7 +160,12 @@ def invoke(path, cmd, env, timeout, logfile, *, case=""):
     # for each job instead of aborting ftruncate() on its logical length.
     file_mib, rss_mib, disk_mib = probe_limits(case, logfile)
     vendor = "PVRCARBON_filename" in env
-    limits = ["--core=0", "--as=4294967296" if vendor else "--as=1610612736"]
+    # PVR playback reserves ~1.8 GiB of virtual space for a 1000x1000
+    # indexed mesh. Preserve the normal limits on all other stages.
+    address_mib = 4096 if vendor else 1536
+    if not vendor and logfile == "pvr_play.log" and case.startswith(LARGE_INDIRECT):
+        address_mib = 2048
+    limits = ["--core=0", f"--as={address_mib << 20}"]
     if not vendor:
         limits.append(f"--fsize={file_mib << 20}")
     cmd = ["prlimit", *limits, "--", *cmd]
