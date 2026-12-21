@@ -106,14 +106,17 @@ def setup(instance_extensions=(), device_extensions=()):
     return data
 
 
-def buffer(handle, size, usage=3):
+def buffer_records(device, handle, size, usage=3):
     memory = handle + 1
-    data = call(0x20000032, 'QQIQIQIIIQ', DEVICE, PTR, 12, 0, 0, size, usage, 0, 0, 0)
-    data += pack('QQIQQ', 0, PTR, 0, handle, 0)
-    data += call(0x20002, 'QQIIQQQII', DEVICE, handle, 127, 1000146003, 0, size, 64, 1, 0)
-    data += call(0x20000015, 'QQIQQIQQIQQ', DEVICE, PTR, 5, 0, size, 0, 0, PTR, 0, memory, 0)
-    data += call(29, 'QQQQI', DEVICE, handle, memory, 0, 0)
-    return data
+    data = call(0x20000032, 'QQIQIQIIIQ', device, PTR, 12, 0, 0, size, usage, 0, 0, 0)
+    yield data + pack('QQIQQ', 0, PTR, 0, handle, 0)
+    yield call(0x20002, 'QQIIQQQII', device, handle, 127, 1000146003, 0, size, 64, 1, 0)
+    yield call(0x20000015, 'QQIQQIQQIQQ', device, PTR, 5, 0, size, 0, 0, PTR, 0, memory, 0)
+    yield call(29, 'QQQQI', device, handle, memory, 0, 0)
+
+
+def buffer(handle, size, usage=3):
+    return b''.join(buffer_records(DEVICE, handle, size, usage))
 
 
 def submit(cmd, batch, handles):

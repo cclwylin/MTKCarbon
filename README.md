@@ -40,14 +40,18 @@ sha256sum blend.raw
 
 ## 統一輸出 .pvrcbn
 
-可輸入 Vulkan 的 `.gfxr`、`.rdc`、`.pvrcbn` 或支援的 GLES `.pvrcbn`。轉換使用實際 GPU 重播，裁切可指定連續幀或單一幀內的連續 draw。索引從 0 開始，包含首尾。RenderDoc 目前支援只有一次最終呈現的 Vulkan 擷取，幀內索引固定為 0。先依[安裝步驟](docs/TRIM.md)設定 RenderDoc 和 GFXReconstruct。
+可輸入 Vulkan 的 `.gfxr`、`.rdc`、`.pvrcbn` 或支援的 GLES `.pvrcbn`。轉換使用實際 GPU 重播，裁切可指定連續幀或單一幀內的連續 draw。索引從 0 開始，包含首尾。RenderDoc 目前支援只有一次最終呈現的 Vulkan 擷取，幀內索引固定為 0。原始 Aztec Normal 的 XCB 快照和 Manhattan 3.1 的多執行緒 GLES 錄檔可直接用 MTKCarbon 裁成單幀，無需 GFXReconstruct。其他格式的相依工具請見[裁切說明](docs/TRIM.md)。
 
 ```bash
+./MTKCarbon trim Aztec-Normal-1920x1080-1fps-60frames.pvrcbn --frame 30 -o aztec30.pvrcbn
+./MTKCarbon trim Manhattan-3.1-1920x1080-1fps-60frames.pvrcbn --frame 10 -o manhattan10.pvrcbn
 ./MTKCarbon convert scene.gfxr -o full.pvrcbn
 ./MTKCarbon convert all_frame2.rdc -o frame.pvrcbn
 ./MTKCarbon trim all_frame2.rdc --frame 0 --draws 1-2 -o middle.pvrcbn
 ./MTKCarbon trim full.pvrcbn --frames 1-3 -o range.pvrcbn
 ```
+
+多幀錄檔裁成單幀時會在輸出旁自動建立同名的 `.json`，標記 Init、Frame ROI、Shader ROI 和清理操作。`regions.frame_roi` 保留完整目標幀範圍，`regions.shader_roi` 從幀內第一筆 draw 或 dispatch 到最後一筆，含首尾。詳見[區段定義](docs/TRIM.md#單幀裁切的-init-與-roi)。
 
 ## 目前覆蓋
 

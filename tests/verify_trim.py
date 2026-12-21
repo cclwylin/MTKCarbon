@@ -15,6 +15,7 @@ import struct
 from pathlib import Path
 
 from bitexact import ROOT, difference, digest, fingerprint, image, run
+from verify_snapshot_trim import verify_shader_roi
 
 SCENE = ROOT / "tests/trim_scene.cpp"
 CLI = ROOT / "MTKCarbon"
@@ -217,6 +218,33 @@ def check(args, source, kind, full, control):
     expected = [[(20 + 40 * i, 30 + 6 * ((t + 2 * i) % 6)) for i in ids] for t in indexes]
     if submitted(args, folder, trace) != expected:
         raise ValueError(f"{folder.name}: wrong submitted scene sequence")
+    # Compare the emitted UIDs against the vendor dump for this fixture.
+    sidecar = trace.with_suffix(".json")
+    if len(indexes) == 1:
+        metadata = json.loads(sidecar.read_text())
+        regions = metadata["regions"]
+        calls = {}
+        for line in (folder / "calls.txt").read_text().splitlines():
+            uid, _, _, _, _, command = line.split(maxsplit=5)
+            calls[int(uid[1:])] = command.split("(", 1)[0]
+        verify_shader_roi(regions, calls)
+        roi = regions["roi"]
+        if (
+            metadata["output"]["sha256"] != fingerprint(trace)
+            or metadata["source"]["frame_index"] != first
+            or regions["init"]["last_uid"] + 1 != roi["first_uid"]
+            or roi["last_uid"] + 1 != regions["teardown"]["first_uid"]
+            or calls[roi["first_uid"]] != "vkAcquireNextImageKHR"
+            or calls[roi["last_uid"]] != "vkQueuePresentKHR"
+            or regions["teardown"]["last_uid"] != max(calls)
+            or regions["roi_submit_uids"] != [
+                uid for uid, name in calls.items()
+                if roi["first_uid"] <= uid <= roi["last_uid"] and name == "vkQueueSubmit"
+            ]
+        ):
+            raise ValueError(f"{folder.name}: sidecar disagrees with vendor UIDs")
+    elif sidecar.exists():
+        raise ValueError(f"{folder.name}: unexpected single-frame sidecar")
     outputs = replay(args, folder, trace, len(indexes))
     results = []
     for j, t in enumerate(indexes):

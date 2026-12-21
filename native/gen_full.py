@@ -462,7 +462,7 @@ def forwards(names):
     primary = {pBeginInfo->sType, pBeginInfo->pNext, pBeginInfo->flags, nullptr};
     pBeginInfo = &primary;
   }""")
-        print(f"  e.put(uint32_t({opcodes[n]:#x}));")
+        print(f"  e.opcode({opcodes[n]:#x});")
         outputs = []
         for m in ps:
             if n == "vkCmdPushDescriptorSetWithTemplate" and m.findtext("name") == "pData":

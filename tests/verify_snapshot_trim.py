@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Verify an existing single-frame Vulkan trim and its sibling JSON with PVRCarbon.
+
+Run on trusted files only. Set PVR to the vendor installation prefix and
+VK_DRIVER_FILES to the target ICD. The output directory must be new.
+"""
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+
+def metadata(source, trim):
+    info = json.loads(trim.with_suffix(".json").read_text(encoding="utf-8"))
+    require(info["schema_version"] == 1 and info["api"] == "Vulkan", "expected Vulkan sidecar v1")
+    for key, path in (("source", source), ("output", trim)):
+        entry = info[key]
+        require(entry["name"] == path.name and entry["sha256"] == digest(path),
+                f"{key} filename or SHA-256 differs from sidecar")
+    frame, count = info["source"]["frame_index"], info["source"]["frames"]
+    require(type(frame) is int and type(count) is int and count > 1 and 0 <= frame < count,
+            "invalid source frame or frame count")
+    require(info["source"]["draw_range"] is None and info["output"]["frame_index"] == 0,
+            "expected a whole-frame trim to output frame zero")
+    return info
+
+
+def run(command, log, timeout):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(
+        ("PVRCARBON_", "MTK_", "VK_INSTANCE_LAYERS", "VK_LAYER_", "VK_ADD_LAYER_", "LD_PRELOAD")
+    )}
+    env.update(LP_NUM_THREADS="1", OMP_NUM_THREADS="1")
+    with log.open("xb") as stream:
+        result = subprocess.run(command, cwd=log.parent, env=env, timeout=timeout,
+                                stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+    text = log.read_text(errors="replace")
+    require(result.returncode == 0 and "File loading has finished (0 errors" in text
+            and not re.search(r"\|(?:ERROR|CRITICAL):|\([1-9]\d* errors?\b", text),
+            f"{command[0].name} failed, see {log}")
+    return text
+
+
+def csv_calls(path):
+    previous = -1
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.reader(stream, skipinitialspace=True):
+            if not row:
+                continue
+            require(len(row) >= 6, f"invalid vendor CSV row in {path}")
+            uid = int(row[0])
+            require(uid > previous, f"repeated or unordered UID {uid} in {path}")
+            previous = uid
+            yield uid, int(row[1]), row[5].strip()
+
+
+def verify_shader_roi(regions, calls):
+    """Derive inclusive shader bounds from the vendor UID-to-command mapping."""
+    frame = regions["roi"]
+    require(regions.get("frame_roi") == frame, "frame_roi missing or differs from roi")
+    require("shader_roi" in regions, "missing shader_roi")
+    work = {uid: name for uid, name in calls.items()
+            if frame["first_uid"] <= uid <= frame["last_uid"]
+            and name.startswith(("vkCmdDraw", "vkCmdDispatch"))}
+    draws = sum(name.startswith("vkCmdDraw") for name in work.values())
+    dispatches = len(work) - draws
+    require(frame["recorded_draws"] == draws and frame["recorded_dispatches"] == dispatches,
+            "frame_roi draw or dispatch count differs from vendor calls")
+    shader = regions["shader_roi"]
+    if not work:
+        require(shader is None, "expected null shader_roi for frame without draws or dispatches")
+        return
+    first, last = min(work), max(work)
+    expected = {
+        "first_uid": first, "last_uid": last,
+        "first_record": work[first], "last_record": work[last],
+        # Internal records and non-shader commands between the endpoints count.
+        "record_count": last - first + 1,
+        "recorded_draws": draws, "recorded_dispatches": dispatches,
+    }
+    require(isinstance(shader, dict), "expected shader_roi for recorded shader work")
+    for key, value in expected.items():
+        require(type(shader.get(key)) is type(value) and shader[key] == value,
+                f"shader_roi {key} differs from vendor calls ({value})")
+
+
+def verify_regions(regions, path):
+    # CSV omits internal packets but their UIDs still occupy slots in each range.
+    rows = list(csv_calls(path))
+    present = regions["roi"]["last_uid"]
+    require([(uid, f) for uid, f, name in rows if name == "vkQueuePresentKHR"] == [(present, 0)],
+            "expected exactly one present, at the end of the ROI")
+    require(rows[0][0] == regions["init"]["first_uid"]
+            and rows[-1][0] == regions["teardown"]["last_uid"], "incomplete output UID coverage")
+    previous = rows[0][0] - 1
+    for label in ("init", "roi", "teardown"):
+        region = regions[label]
+        start, end = region["first_uid"], region["last_uid"]
+        require(previous + 1 == start <= end and region["record_count"] == end - start + 1,
+                f"{label} UID gap, overlap or wrong record count")
+        previous = end
+        calls = {uid: name for uid, _, name in rows if start <= uid <= end}
+        for uid, key in ((start, "first_record"), (end, "last_record")):
+            expected = region[key]
+            require(calls.get(uid) == (expected if expected.startswith("vk") else None),
+                    f"{label} {key} mismatch at UID {uid}")
+        submits = [uid for uid, name in calls.items()
+                   if name in {"vkQueueSubmit", "vkQueueSubmit2", "vkQueueSubmit2KHR"}]
+        counts = {
+            "api_call_count": len(calls),
+            "recorded_draws": sum(n.startswith("vkCmdDraw") for n in calls.values()),
+            "recorded_dispatches": sum(n.startswith("vkCmdDispatch") for n in calls.values()),
+            "submit_count": len(submits),
+            "first_submit_uid": submits[0] if submits else None,
+            "last_submit_uid": submits[-1] if submits else None,
+        }
+        for key, value in counts.items():
+            require(region[key] == value, f"{label} {key} differs from CSV ({value})")
+        if label == "roi":
+            require(regions["roi_submit_uids"] == submits, "ROI submit UIDs differ from CSV")
+            # Older v1 sidecars predate both explicit ROI fields.
+            if "frame_roi" in regions or "shader_roi" in regions:
+                verify_shader_roi(regions, calls)
+    return len(rows)
+
+
+def replay(args, label, trace, frame):
+    png = args.out / f"{label}_{frame}.png"
+    log = args.out / f"{label}-player.log"
+    command = [
+        args.pvr / "Player/Linux_x86_64/PVRCarbonPlayer",
+        "--offscreen", "--preserve-alpha", "--print-frames", "--capture-frames-format=png",
+        f"--capture-frames={frame}", f"--capture-frames-path={args.out}",
+        f"--capture-frames-filename-template={label}_%frame",
+    ]
+    if label == "source":
+        command.append(f"--exit-after-frame={frame}")
+    text = run([*command, trace], log, args.timeout)
+    require("PVRCarbon|Finished" in text and "Successfully saved screengrab:" in text
+            and f"PVRCarbon|Playing back frame {frame}" in text.splitlines() and png.is_file(),
+            f"missing or incomplete frame capture, see {log}")
+    driver = re.search(r"Playback driverVersion '([^']+)'", text)
+    return png, text.count("|WARNING:"), driver.group(1) if driver else None
+
+
+def image(path):
+    from PIL import Image
+
+    with Image.open(path) as im:
+        require(im.format == "PNG" and im.mode == "RGBA", f"{path} is not an RGBA PNG")
+        pixels = im.tobytes()
+        return pixels, {"file": path.name, "dimensions": list(im.size), "png_sha256": digest(path),
+                        "rgba8_sha256": hashlib.sha256(pixels).hexdigest()}
+
+
+def compare(source, trim):
+    a, original = image(source)
+    b, output = image(trim)
+    require(original["dimensions"] == output["dimensions"], "different image dimensions")
+    delta = bytes(x ^ y for x, y in zip(a, b, strict=True))
+    return {
+        "source_png": original,
+        "trim_png": output,
+        "png_files_byte_identical": original["png_sha256"] == output["png_sha256"],
+        "rgba8_bytes": len(a),
+        "different_bytes": len(delta) - delta.count(0),
+        "different_alpha_bytes": len(delta) // 4 - delta[3::4].count(0),
+        "different_pixels": sum(bool(v) for v in memoryview(delta).cast("I")),
+        "different_bits": sum(v.bit_count() for v in delta),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("source", "trim", "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--pvr", type=Path, default=os.getenv("PVR"))
+    parser.add_argument("--timeout", type=int, default=1800, help="seconds per vendor process")
+    args = parser.parse_args()
+    if not args.pvr or args.timeout <= 0:
+        parser.error("set PVR or pass --pvr, and use a positive timeout")
+    args.pvr = args.pvr.resolve(strict=True)
+    args.source, args.trim = args.source.absolute(), args.trim.absolute()
+    args.out = args.out.absolute()
+    info = metadata(args.source, args.trim)
+    args.out.mkdir(parents=True)
+    for label, path in (("source-calls", args.source), ("calls", args.trim)):
+        run([args.pvr / "CLI/Linux_x86_64/PVRCarbonToTxt", "--format=csv", "--export-arguments=0",
+             f"-o={args.out / (label + '.csv')}", path], args.out / (label + ".log"), args.timeout)
+    source_csv = args.out / "source-calls.csv"
+    frames = [f for _, f, n in csv_calls(source_csv) if n == "vkQueuePresentKHR"]
+    require(frames == list(range(len(frames))) and len(frames) == info["source"]["frames"],
+            "source presents differ from sidecar")
+    count = verify_regions(info["regions"], args.out / "calls.csv")
+    frame = info["source"]["frame_index"]
+    checked = {"matched": True, "api_calls": count, "regions": info["regions"]}
+    if "source_roi" in info["regions"]:
+        source_roi = info["regions"]["source_roi"]
+        roi = info["regions"]["roi"]
+        start, end = source_roi["first_uid"], source_roi["last_uid"]
+        require(end - start + 1 == roi["record_count"], "ROI packet span changed")
+        # ToTxt hides setup packets in the original. Every visible API must be
+        # preserved at its original relative UID, even with setup interleaving.
+        original_calls = {u - start: n for u, f, n in csv_calls(source_csv) if f == frame}
+        output_calls = {u - roi["first_uid"]: n for u, _, n in csv_calls(args.out / "calls.csv")
+                        if roi["first_uid"] <= u <= roi["last_uid"]}
+        require(original_calls.get(end - start) == "vkQueuePresentKHR"
+                and all(output_calls.get(u) == n for u, n in original_calls.items()),
+                "source ROI calls differ from output")
+        checked["source_roi_api_calls_matched"] = len(original_calls)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        source = pool.submit(replay, args, "source", args.source, frame)
+        trim = pool.submit(replay, args, "trim", args.trim, 0)
+        original, source_warnings, source_driver = source.result()
+        output, trim_warnings, trim_driver = trim.result()
+    require(source_driver == trim_driver, "vendor playback drivers differ")
+    comparison = compare(original, output)
+    passed = (comparison["different_bytes"] == 0
+              and comparison["trim_png"]["rgba8_sha256"] == info["output"]["rgba8_sha256"])
+    report = {
+        "passed": passed,
+        "source": info["source"], "output": info["output"],
+        "vendor_uid_check": checked,
+        "playback_driver_version": source_driver,
+        "player_warnings": {"source": source_warnings, "trim": trim_warnings},
+        "comparison": comparison,
+    }
+    result = args.out / "comparison.json"
+    result.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    require(passed, f"RGBA8 pixels or sidecar hash differ, see {result}")
+    print(f"Verified source frame {frame}, output frame 0 and {count} API calls. See {result}")
+
+
+if __name__ == "__main__":
+    main()
