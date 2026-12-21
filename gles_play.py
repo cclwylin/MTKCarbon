@@ -270,6 +270,7 @@ class Context:
         self.enabled = set()
         self.vao = 0
         self.vertex_state = {}
+        self.retained_elements = {}
         self.split_vaos = set()
         self.bindings = {}
         self.buffer_data = {}
@@ -560,7 +561,14 @@ def query_integer64(s, c):
         count = 1
     expected = s.blob(8, count * 8)
     require(len(expected) == count * 8, "wrong 64-bit state query length")
-    if objects:
+    if pname == 0x8895:  # GL_ELEMENT_ARRAY_BUFFER_BINDING belongs to the active VAO.
+        key = struct.unpack("<q", expected)[0]
+        require(key == c.bindings.get(0x8893, 0), "unexpected element array buffer binding")
+        if key:
+            live = c.retained_elements.get(c.vao, c.buffers.get(key))
+            require(live, "unknown element array buffer")
+            expected = struct.pack("<q", live)
+    elif objects:
         key = struct.unpack("<q", expected)[0]
         if key:
             mapping = getattr(c, objects)
@@ -1275,10 +1283,13 @@ class Player:
                 s.take(8)
                 values = (U * count)(*(c.vaos.pop(n, 0) for n in ids))
                 c.fn("glDeleteVertexArrays", "ip")(count, values)
-                if c.vao in ids:
+                if c.vao and c.vao in ids:
                     c.bind_array(0)
                 for key in ids:
+                    if not key:  # Deleting name zero must not reset the default VAO.
+                        continue
                     c.vertex_state.pop(key, None)
+                    c.retained_elements.pop(key, None)
                     c.split_vaos.discard(key)
         elif op in (
             0xDB,
@@ -4016,8 +4027,14 @@ class Player:
                     for live in values:
                         c.attachments_2d.pop(live, None)
                 if kind == "Buffers":
+                    # Deletion detaches the current VAO only. Other VAOs keep
+                    # the original GL object even if its name is later reused.
+                    deleted = {key: live for key, live in zip(ids, values) if live}
+                    for vao, (_, _, _, element) in c.vertex_state.items():
+                        if vao != c.vao and element in deleted:
+                            c.retained_elements.setdefault(vao, deleted[element])
                     for target, value in list(c.bindings.items()):
-                        if value in ids:
+                        if value in deleted and not (target == 0x8893 and c.vao in c.retained_elements):
                             c.bindings[target] = 0
                     for key in ids:
                         c.buffer_data.pop(key, None)
@@ -4098,6 +4115,8 @@ class Player:
             c.bindings[target] = ident
             if slot is None:
                 c.fn("glBindBuffer", "uu")(target, obj)
+                if target == 0x8893:
+                    c.retained_elements.pop(c.vao, None)
             else:
                 if op == 0x91:
                     c.fn("glBindBufferRange", "uuuqq")(target, slot, obj, offset, size)

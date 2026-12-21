@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from gles_play import Player, Stream
+from gles_play import Context, Player, Stream
 
 
 class GLESObjectLifetimeTests(unittest.TestCase):
@@ -144,6 +144,86 @@ class GLESObjectLifetimeTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "recorded glEndQuery error"),
             ):
                 self.end_query(errors[0], target=target, errors=errors)
+
+
+class ElementArrayBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.player = Player.__new__(Player)
+        self.player.current = 1
+        self.ctx = self.player.ctx = Context()
+        self.ctx.context = 1
+        self.ctx.vaos = {1: 81, 2: 82}
+        self.ctx.buffers = {4: 41, 5: 52}
+        self.driver = Mock()
+        self.ctx.fn = lambda name, *_: getattr(self.driver, name)
+        self.ctx.check = Mock()
+
+    def packet(self, op, fmt, *values):
+        data = struct.pack("<" + fmt + "I", *values, 0x0200003C)
+        with patch("gles_play._read", return_value=([data], {})):
+            self.player.s = Stream("binding")
+        self.player.gl(op)
+        self.assertEqual(self.player.s.get(), 0x0200003C)
+
+    def vao(self, name):
+        self.packet(0x327, "IQ", name, 0)
+
+    def bind(self, name):
+        self.packet(3, "IIQ", 0x8893, name, 0)
+
+    def delete(self, op, *names):
+        self.packet(op, "IQQ" + "I" * len(names) + "Q", len(names), 1, len(names), *names, 0)
+
+    def query(self, captured, live):
+        def read(pname, result):
+            self.assertEqual((pname, len(result)), (0x8895, 1))
+            result[0] = live
+
+        self.driver.glGetInteger64v.side_effect = read
+        self.packet(0xB8, "IQQQq", 0x8895, 1, 0, 1, captured)
+
+    def test_deletion_only_detaches_the_bound_vao(self):
+        self.vao(1)
+        self.bind(4)
+        self.vao(2)
+        self.bind(5)
+        self.vao(1)
+        self.delete(28, 4, 5)
+        self.assertEqual(self.ctx.buffers, {})
+        self.query(0, 0)
+        self.vao(2)
+        self.query(5, 52)
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.query(5, 0)
+        with self.assertRaisesRegex(ValueError, "unexpected element"):
+            self.query(4, 52)
+        self.delete(0x328, 2)
+        self.assertNotIn(2, self.ctx.retained_elements)
+        self.query(0, 0)
+
+    def test_reuse_does_not_replace_a_retained_buffer(self):
+        self.bind(4)
+        self.vao(1)
+        self.delete(28, 4)
+        self.ctx.buffers[4] = 61
+        self.bind(4)
+        self.query(4, 61)
+        self.delete(0x328, 0)
+        self.vao(2)
+        self.delete(28, 4)
+        self.ctx.buffers[4] = 71
+        self.vao(1)
+        self.query(4, 61)
+        self.vao(0)
+        self.query(4, 41)
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.query(4, 61)
+        self.delete(28, 4)
+        self.query(4, 41)
+        self.bind(5)
+        self.query(5, 52)
+        self.bind(0)
+        self.query(0, 0)
 
 
 class UngeneratedNameTests(unittest.TestCase):
