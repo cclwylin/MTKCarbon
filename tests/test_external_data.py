@@ -41,6 +41,10 @@ class ExternalDataTests(unittest.TestCase):
             with self.subTest(tail=tail), self.assertRaises(ValueError):
                 decode(first + tail)
 
+    def test_incomplete_external_flush_is_not_a_valid_payload(self):
+        with self.assertRaisesRegex(ValueError, "truncated external write"):
+            decode(struct.pack("<II", 1, 0xFFFFFFFF) + bytes(4088))
+
     def test_uid_order_and_payload_length_still_checked(self):
         first = record(21, b"a") + b"\0\0\0"
         for uid, payload in ((21, b"b"), (20, b"b"), (24, b"")):

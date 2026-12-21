@@ -1043,6 +1043,8 @@ class Player:
             self.buffers(op)
         elif op == 0x9D:
             self.copy_buffer()
+        elif op == 0xAB:
+            self.failed_flush()
         elif op in (0xF6, 0x107, 0x134, 0x135):
             self.pipeline(op)
         elif op in (0x8E, 0x92, 0x93, 0xF8, 0x327):
@@ -2283,6 +2285,35 @@ class Player:
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
 
+    def failed_flush(self):
+        # A failed flush has no committed bytes. Validate it against a live
+        # mapping and never treat a signed error argument as an upload size.
+        s, c = self.s, self.ctx
+        target, start, size, errors = s.get("IqqQ")
+        require(errors == 1 and target in (0xFFFFFFFF, 0x8892)
+                and -1 <= start <= 128 << 20 and -1 <= size <= 128 << 20,
+                "unsupported mapped flush")
+        expected = s.get()
+        key = c.bindings.get(target)
+        mapped = key and c.mapped and c.mapped[0] == target
+        if target == 0xFFFFFFFF:
+            reason = 0x500
+        elif not mapped or not c.mapped[3] & 0x10:
+            reason = 0x502
+        else:
+            require(start < 0 or size < 0 or start + size > c.mapped[2], "in-range flush")
+            reason = 0x501
+        require(reason == expected, "unexpected flush error")
+        if mapped:
+            require(c.mapped[3] in (2, 0x12) and c.mapped[1] + c.mapped[2] <= c.buffer_sizes.get(key, 0),
+                    "invalid active flush mapping")
+            require(c.fn("glMapBufferRange", "uqqu", P)(*c.mapped), "flush remap failed")
+        try:
+            self.buffer_probe_error("glFlushMappedBufferRange", "uqq", (target, start, size), reason)
+        finally:
+            if mapped:
+                require(c.fn("glUnmapBuffer", "u", B)(target), "flush unmap failed")
+
     def copy_buffer(self, mapped=None):
         s, c = self.s, self.ctx
         args = s.get("IIqqq")
@@ -2765,7 +2796,9 @@ class Player:
                 pending.unmapped = True
                 if pending.compared:
                     c.pack_read = None
-            if access & 2:
+            if target == 0x8892 and access & 0x10:
+                require(not errors and not upload and access & 2, "invalid explicit flush unmap")
+            elif access & 2:
                 require(len(upload) == length, "storage write extent mismatch")
                 c.fn("glBufferSubData", "uqqp")(target, offset, length, upload)
                 self.patch_buffer(target, offset, upload)

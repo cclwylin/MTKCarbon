@@ -33,6 +33,23 @@ class NegativeBuffers(unittest.TestCase):
         self.assertEqual(stream.get(), 0x0200003C)
         self.assertEqual(self.ctx.buffer_sizes, {1: 10})
 
+    def test_failed_flush_requires_matching_errors_and_never_commits_bytes(self):
+        self.calls["glFlushMappedBufferRange"] = Mock()
+        self.ctx.mapped = (0x8892, 0, 10, 0x12)
+        for start, size in ((0, -1), (-1, 1), (9, 2), (0, 11), (18, 1)):
+            stream = self.player.s = Stream.__new__(Stream)
+            stream.pos = 0
+            stream.data = struct.pack("<IqqQI", 0x8892, start, size, 1, 0x501)
+            self.calls["glGetError"].return_value = 0x501
+            self.player.failed_flush()
+            self.calls["glFlushMappedBufferRange"].assert_called_with(0x8892, start, size)
+        self.assertEqual(self.calls["glUnmapBuffer"].call_count, 5)
+        stream.pos = 0
+        stream.data = struct.pack("<IqqQI", 0x8892, 1, 1, 1, 0x501)
+        with self.assertRaisesRegex(ValueError, "in-range"):
+            self.player.failed_flush()
+        self.calls["glBufferSubData"].assert_not_called()
+
     def test_invalid_allocation(self):
         for target, size, usage, error in (
             (0xFFFFFFFF, 0, 0x88E0, 0x500), (0x8892, 0, 0xFFFFFFFF, 0x500),

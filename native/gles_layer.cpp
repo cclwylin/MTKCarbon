@@ -910,7 +910,7 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
             std::abort();
     }
     const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
-                                      (probe ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
+                                      (probe || target == GL_ARRAY_BUFFER ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
                                       GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
     bool writing = (access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess);
     if (!ptr || offset < 0 || length <= 0 || size_t(length) > maxBuffer ||
@@ -1683,8 +1683,34 @@ GL_EVENT(glGetBufferParameteriv, (GLenum target, GLenum pname, GLint *value),
          (target, pname, value), recordBufferQuery(0x3b, target, pname, value))
 GL_EVENT(glGetBufferParameteri64v, (GLenum target, GLenum pname, GLint64 *value),
          (target, pname, value), recordBufferQuery(0xb4, target, pname, value))
+// Only failed array-buffer flushes are supported. No client bytes are
+// committed by these calls. Do not consume the application's GL error.
+void recordFlush(GLenum target, GLintptr offset, GLsizeiptr size) {
+    if (!commands()) return;
+    GLenum error = GL_NO_ERROR;
+    if (target == 0xffffffffu) {
+        error = GL_INVALID_ENUM;
+    } else if (target == GL_ARRAY_BUFFER) {
+        GLint flags = 0;
+        GLint64 length = 0;
+        if (state(GL_ARRAY_BUFFER_BINDING)) {
+            gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
+                target, GL_BUFFER_ACCESS_FLAGS, &flags);
+            gl<decltype(&glGetBufferParameteri64v)>("glGetBufferParameteri64v")(
+                target, GL_BUFFER_MAP_LENGTH, &length);
+        }
+        if (!(flags & GL_MAP_FLUSH_EXPLICIT_BIT))
+            error = GL_INVALID_OPERATION;
+        else if (offset < 0 || size < 0 || offset > length || size > length - offset)
+            error = GL_INVALID_VALUE;
+    }
+    if (error)
+        Packet(0xab, target, int64_t(offset), int64_t(size), uint64_t(1), error);
+    else if (size && (target == GL_ARRAY_BUFFER || stateMap(target)))
+        event(0xffffffffu);
+}
 GL_EVENT(glFlushMappedBufferRange, (GLenum target, GLintptr offset, GLsizeiptr size),
-         (target, offset, size), if (stateMap(target) && size) event(0xffffffffu))
+         (target, offset, size), recordFlush(target, offset, size))
 GL_EVENT(glGenBuffers, (GLsizei n, GLuint *ids), (n, ids), names(49, n, ids, true))
 GL_EVENT(glDeleteBuffers, (GLsizei n, const GLuint *ids), (n, ids), names(28, n, ids, false))
 GL_EVENT(glBindBuffer, (GLenum target, GLuint id), (target, id),

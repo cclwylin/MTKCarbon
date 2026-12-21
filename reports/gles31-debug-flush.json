@@ -1,0 +1,21 @@
+{
+  "cohort": "Standalone MTK check only. Original vendor capture remains unresolved.",
+  "case": "dEQP-GLES31.functional.debug.negative_coverage.callbacks.buffer.flush_mapped_buffer_range",
+  "recorded_errors": [
+    1280,
+    1281,
+    1281,
+    1281,
+    1281,
+    1281,
+    1282,
+    1282,
+    1282
+  ],
+  "native": "Pass",
+  "mtk_application": "Pass",
+  "mtk_output": "NoReadback",
+  "vendor_playback": "Not verified",
+  "vendor_to_mtk": "truncated external write",
+  "mtk_event_control": "19 recorded commands through glDeleteBuffers on a fresh Mesa pbuffer, nine driver errors confirmed, no outputs"
+}
