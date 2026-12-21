@@ -468,6 +468,13 @@ def cross_environment(name):
     return env
 
 
+def flush_control(path):
+    # Compare the actual dEQP calls and messages, without timestamps or map addresses.
+    text = (path / "result.qpa").read_text(errors="replace")
+    return [line.strip() for line in text.splitlines() if "<Text>glFlushMappedBufferRange(" in line
+            or "<Text>Driver says:" in line]
+
+
 def cross(args, name):
     # An absent readback, a capability query, or a successful exit by itself
     # cannot demonstrate a matching image.
@@ -638,6 +645,10 @@ def cross(args, name):
                 ):
                     row[label + "_bytes"] = sum(n for kind, n in shapes if kind == tag)
         verified_size = count > 0
+        flush_probe = not ref and row["observed"] == "Pass" and name in {
+            f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.buffer.flush_mapped_buffer_range"
+            for mode in ("callbacks", "log", "get_error")
+        }
         official = path / "pvr.pvrcbn"
         # Preserve the host's SSBO alignment. The recorder's portable default
         # can change the application's buffer layout and readback length.
@@ -680,6 +691,11 @@ def cross(args, name):
             (proxy / "libGLESv2.so").symlink_to(lib)
             settings.update(LD_PRELOAD=str(lib), LD_LIBRARY_PATH=f"{proxy}:" + settings["LD_LIBRARY_PATH"])
             row["pvr_null_unused_draw_buffer_array"] = True
+        if flush_probe:
+            # The signed -1 argument produces an invalid vendor data sidecar.
+            # Replay only the unbundled calls under the strict no-output probe.
+            native_flush = flush_control(path)
+            settings["PVRCARBON_bundle_parts"] = "false"
         status = program("pvr_record", cmd, settings)
         if status == "Pass" and row.get("pvr_null_unused_draw_buffer_array"):
             count_null = (path / "pvr_record.log").read_text(errors="replace").count(
@@ -687,7 +703,26 @@ def cross(args, name):
             )
             if count_null != 1:
                 status = row["pvr_record"] = "UnverifiedDrawBufferProbe"
-        if status == "Pass" and official.is_file() and official.stat().st_size:
+        if flush_probe and status == "Pass":
+            calls = path / "pvr.0000.parts" / "0.calls.pvrcbn.part"
+            if (not calls.is_file() or list(path.glob("pvr.*.parts/*.calls.pvrcbn.part")) != [calls]
+                    or flush_control(path) != native_flush
+                    or sum("<Text>glFlushMappedBufferRange(" in v for v in native_flush) != 9):
+                row["pvr_to_mtk"] = "FlushControlMismatch"
+            else:
+                row["pvr_calls_bytes"] = calls.stat().st_size
+                row["pvr_calls_only"] = True
+                probe = [sys.executable, ROOT / "tests/gles_flush_probe.py", calls]
+                if ".log.buffer." in name:
+                    probe.append("--log")
+                rc = run("mtk_play", probe, env)
+                if rc == "0":
+                    row["pvr_to_mtk"] = "MissingReplayReadback"
+                    row["verified_failed_flushes"] = 9
+                else:
+                    row["pvr_to_mtk"] = "ReplayError" if rc != "Timeout" else rc
+                    row["mtk_play_reason"] = tail(path / "mtk_play.log")
+        elif status == "Pass" and official.is_file() and official.stat().st_size:
             row["pvr_bytes"] = official.stat().st_size
             command_line = [
                 tool,
@@ -817,6 +852,8 @@ def cross(args, name):
                 row["pvr_play_reason"] = tail(path / "pvr_play.log")
         else:
             row["mtk_to_pvr"] = "CaptureError"
+        if flush_probe and (status not in ("Pass", "ProcessError") or flush_control(path) != native_flush):
+            row["mtk_to_pvr"] = "FlushControlMismatch"
         if debug_map:
             controls = [path / (stage + ".map") for stage in map_stages]
             expected_size = 8 if name.endswith(".buffer.copy_buffer_sub_data") else 5

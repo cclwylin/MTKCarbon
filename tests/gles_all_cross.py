@@ -48,11 +48,13 @@ DRIVER_TIMING = frozenset(
 BUILD_FILES = (
     "MTKCarbon",
     "gles_play.py",
+    "full_stream.py",
     "gles_record.py",
     "native/libgles.so",
     "tests/gles_coverage.py",
     "tests/ssbo.c",
     "tests/gles_draw_buffers.c",
+    "tests/gles_flush_probe.py",
     "tests/gles_all_cross.py",
     "tests/regression_pause.py",
 )

@@ -605,7 +605,6 @@ SCALAR = {
     108: ("TexParameteri", "uui"),
     0x132: ("SampleMaski", "uu"),
     0x313: ("MinSampleShading", "f"),
-    0xD3: ("ReadBuffer", "u"),
     0xEF: ("VertexAttribDivisor", "uu"),
     0xF0: ("VertexAttribI4i", "uiiii"),
     0xF2: ("VertexAttribI4ui", "uuuuu"),
@@ -1041,6 +1040,21 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
+        elif op == 0xD3:  # glReadBuffer
+            src, errors = s.get("IQ")
+            if errors:
+                expected = 0x500
+                if src == 0x405:  # GL_BACK is legal only for the default framebuffer.
+                    require(c.binding(0x8CAA), "valid default read buffer")
+                    expected = 0x502
+                elif 0x8CE0 <= src <= 0x8CFF:
+                    require(not c.binding(0x8CAA) or src - 0x8CE0 >= c.binding(0x8CDF),
+                            "valid color read buffer")
+                    expected = 0x502
+                require(src and errors == 1 and s.get() == expected, "invalid read buffer error")
+                self.buffer_probe_error("glReadBuffer", "u", (src,), expected)
+            else:
+                c.fn("glReadBuffer", "u")(src)
         elif op == 0x9D:
             self.copy_buffer()
         elif op == 0xAB:
@@ -1479,9 +1493,9 @@ class Player:
             errors, returned = s.get("QI")
             require(not errors and count == returned, "unsupported debug log result")
             query = c.fn("glGetDebugMessageLog", "uipppppp", U)
-            if count == 0:
-                require(not size and not any(pointers), "invalid empty debug log query")
-                require(not query(0, 0, *([None] * 6)), "unexpected debug messages")
+            if not size and not any(pointers):
+                require(count in (0, 1) and query(count, 0, *([None] * 6)) == returned,
+                        "unexpected discarded debug messages")
             else:
                 require(count == 1 and 0 < size <= 65536 and all(pointers), "invalid debug log layout")
                 fields = [s.blob(4, 4) for _ in range(5)]
@@ -1546,7 +1560,14 @@ class Player:
             objects = {4: c.fbos, 5: c.rbos, 6: c.textures}[op]
             # GLES allows a previously unused name to be created on bind.
             # Allocate in the replay namespace just as for an explicit glGen*.
-            require(s.get("Q") == 0, "recorded GL object binding error")
+            errors = s.get("Q")
+            if errors:
+                invalid = {4: (0xFFFFFFFF, 0x8D41), 5: (0xFFFFFFFF, 0x8D40)}
+                require(not obj and target in invalid.get(op, ()) and errors == 1
+                        and s.get() == 0x500, "recorded GL object binding error")
+                name = "glBindFramebuffer" if op == 4 else "glBindRenderbuffer"
+                self.buffer_probe_error(name, "uu", (target, 0), 0x500)
+                return
             if obj and obj not in objects:
                 kind = {4: "Framebuffers", 5: "Renderbuffers", 6: "Textures"}[op]
                 live = U()
@@ -2264,9 +2285,13 @@ class Player:
                 c.attach_2d(target, attachment, live if texture and kind == 0x0DE1 else 0)
             return
         elif op == 14:
-            result = c.fn("glCheckFramebufferStatus", "u", U)(s.get())
-            s.take(8)
-            s.tag(result)
+            target, errors = s.get("IQ")
+            if errors:
+                require(target in (0xFFFFFFFF, 0x8D41) and errors == 1
+                        and s.get("II") == (0x500, 0), "invalid framebuffer status error")
+                self.buffer_probe_error("glCheckFramebufferStatus", "u", (target,), 0x500, U)
+            else:
+                s.tag(c.fn("glCheckFramebufferStatus", "u", U)(target))
             return
         s.take(8)
 
@@ -2284,6 +2309,37 @@ class Player:
             self.ctx.buffer_data[key] = data
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
+
+    def failed_map(self, target, offset, length, access):
+        # A failed map returns NULL, so the next packet follows the pointer
+        # immediately. There is no array length or readable output.
+        s, c = self.s, self.ctx
+        key = c.bindings.get(target)
+        capacity = c.buffer_sizes.get(key, 0)
+        expected, token = s.get("IQ")
+        require(target == 0x8892 and capacity and not token
+                and -1 <= offset <= 128 << 20 and -1 <= length <= 16 << 20
+                and access in (1, 2, 4, 5, 9, 0x11, 0x21, 0x1001, 0x1002),
+                "unsupported failed buffer map")
+        if offset < 0 or length < 0 or offset + length > capacity or access & 0x1000:
+            reason = 0x501
+        else:
+            require(c.mapped or not length or access not in (1, 2), "unexpected map failure")
+            reason = 0x502
+        require(expected == reason, "unexpected map error")
+        if c.mapped:
+            # Write mappings normally defer their upload to the unmap packet.
+            # Recreate the live mapping only while probing the nested map.
+            t, base, size, flags = c.mapped
+            require(t == target and flags == 2 and base + size <= capacity,
+                    "unsupported nested mapping")
+            require(c.fn("glMapBufferRange", "uqqu", P)(*c.mapped), "nested remap failed")
+        try:
+            self.buffer_probe_error("glMapBufferRange", "uqqu", (target, offset, length, access),
+                                    expected, P)
+        finally:
+            if c.mapped:
+                require(c.fn("glUnmapBuffer", "u", B)(target), "nested unmap failed")
 
     def failed_flush(self):
         # A failed flush has no committed bytes. Validate it against a live
@@ -2363,14 +2419,15 @@ class Player:
         require(errors == 1 and self.s.get() == expected, "wrong clear error")
         self.buffer_probe_error(name, fmt, args, expected)
 
-    def buffer_probe_error(self, name, fmt, args, expected):
+    def buffer_probe_error(self, name, fmt, args, expected, result=None):
         s, c = self.s, self.ctx
         if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
             require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
                     "inconsistent buffer probe error")
         c.check()
-        c.fn(name, fmt)(*args)
+        value = c.fn(name, fmt, result)(*args)
         require(c.fn("glGetError", "", U)() == expected, f"{name} error mismatch")
+        require(result is None or not value, f"{name} returned success")
 
     def buffers(self, op):
         s, c = self.s, self.ctx
@@ -2394,9 +2451,9 @@ class Player:
                 objects, kind = c.textures, "Textures"
             generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
-            if op in (28, 49) and n == 0xFFFFFFFF and not p:
+            if op in (28, 49, 29, 50, 31, 51) and n == 0xFFFFFFFF and not p:
                 require(s.get("QI") == (1, 0x501), "invalid negative buffer count error")
-                name = "glGenBuffers" if generate else "glDeleteBuffers"
+                name = ("glGen" if generate else "glDelete") + kind
                 self.buffer_probe_error(name, "ip", (-1, None), 0x501)
                 return
             require(p and 0 < n <= 64, "buffer count")
@@ -2651,7 +2708,11 @@ class Player:
                 c.buffer_data.pop(key, None)
             c.fn("glBufferData", "uqpu")(target, size, data, usage)
         elif op == 0xCF:
-            target, offset, length, access = s.get("IQQI")
+            target, offset, length, access, errors = s.get("IqqIQ")
+            if errors:
+                require(errors == 1, "invalid map error count")
+                self.failed_map(target, offset, length, access)
+                return
             require(
                 target
                 in (
@@ -2667,13 +2728,13 @@ class Player:
                     0x8F36,
                     0x8F37,
                 )
-                and offset + length <= 128 << 20
+                and 0 <= offset and offset + length <= 128 << 20
                 and 0 < length <= 16 << 20
                 and (access == 1 or access & 3 == 2)
                 and not c.mapped,
                 "unsupported storage map",
             )
-            errors, _token = s.get("QQ")
+            _token = s.get("Q")
             # The recorder may have embedded a copy of the read mapping.
             # Consume its extent only. Return bytes from the replay device.
             captured = s.blob()
@@ -2773,7 +2834,12 @@ class Player:
                         with Path(path).open("ab") as trace:
                             trace.write(struct.pack("<QQ", offset, length) + feedback)
         elif op in (0x311, 0xEE):
-            require(c.mapped, "missing mapped buffer")
+            if not c.mapped:
+                target = s.get()
+                require(target == 0x8892 and c.bindings.get(target) in c.buffer_sizes
+                        and s.get("QQII") == (0, 1, 0x502, 0), "missing mapped buffer")
+                self.buffer_probe_error("glUnmapBuffer", "u", (target,), 0x502, B)
+                return
             target, offset, length, access = c.mapped
             s.tag(target)
             upload = s.blob()

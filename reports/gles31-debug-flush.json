@@ -1,5 +1,5 @@
 {
-  "cohort": "Standalone MTK check only. Original vendor capture remains unresolved.",
+  "cohort": "Independent checks only. Original bundle still rejected. No images or match credit.",
   "case": "dEQP-GLES31.functional.debug.negative_coverage.callbacks.buffer.flush_mapped_buffer_range",
   "recorded_errors": [
     1280,
@@ -15,7 +15,149 @@
   "native": "Pass",
   "mtk_application": "Pass",
   "mtk_output": "NoReadback",
-  "vendor_playback": "Not verified",
-  "vendor_to_mtk": "truncated external write",
-  "mtk_event_control": "19 recorded commands through glDeleteBuffers on a fresh Mesa pbuffer, nine driver errors confirmed, no outputs"
+  "vendor_playback": "Not run. MTK capture has no frames.",
+  "vendor_to_mtk": "Original bundled data: truncated external write. Original calls member: all 19 buffer operations and 9 driver errors verified.",
+  "mtk_event_control": "19 recorded commands through glDeleteBuffers on a fresh Mesa pbuffer, nine driver errors confirmed, no outputs",
+  "unbundled": "PVRCARBON_bundle_parts=false for the three flush modes only. Calls replayed without accessing the invalid data sidecar. The log variant verifies two extra recorder buffer queries and nine application messages.",
+  "controls": "All 33 native and both recorder QPAs passed with identical Driver says messages per case. No outputs from MTK replay. No frames from MTK recording.",
+  "cases": [
+    {
+      "case": "callbacks.buffer.bind_framebuffer",
+      "messages": 2
+    },
+    {
+      "case": "callbacks.buffer.bind_renderbuffer",
+      "messages": 2
+    },
+    {
+      "case": "callbacks.buffer.check_framebuffer_status",
+      "messages": 2
+    },
+    {
+      "case": "callbacks.buffer.delete_framebuffers",
+      "messages": 1
+    },
+    {
+      "case": "callbacks.buffer.delete_renderbuffers",
+      "messages": 1
+    },
+    {
+      "case": "callbacks.buffer.flush_mapped_buffer_range",
+      "messages": 9,
+      "pvr_calls_bytes": 648488,
+      "verified_failed_flushes": 9
+    },
+    {
+      "case": "callbacks.buffer.gen_framebuffers",
+      "messages": 1
+    },
+    {
+      "case": "callbacks.buffer.gen_renderbuffers",
+      "messages": 1
+    },
+    {
+      "case": "callbacks.buffer.map_buffer_range",
+      "messages": 14
+    },
+    {
+      "case": "callbacks.buffer.read_buffer",
+      "messages": 13
+    },
+    {
+      "case": "callbacks.buffer.unmap_buffer",
+      "messages": 1
+    },
+    {
+      "case": "get_error.buffer.bind_framebuffer",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.bind_renderbuffer",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.check_framebuffer_status",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.delete_framebuffers",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.delete_renderbuffers",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.flush_mapped_buffer_range",
+      "messages": 0,
+      "pvr_calls_bytes": 648224,
+      "verified_failed_flushes": 9
+    },
+    {
+      "case": "get_error.buffer.gen_framebuffers",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.gen_renderbuffers",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.map_buffer_range",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.read_buffer",
+      "messages": 0
+    },
+    {
+      "case": "get_error.buffer.unmap_buffer",
+      "messages": 0
+    },
+    {
+      "case": "log.buffer.bind_framebuffer",
+      "messages": 4
+    },
+    {
+      "case": "log.buffer.bind_renderbuffer",
+      "messages": 4
+    },
+    {
+      "case": "log.buffer.check_framebuffer_status",
+      "messages": 4
+    },
+    {
+      "case": "log.buffer.delete_framebuffers",
+      "messages": 2
+    },
+    {
+      "case": "log.buffer.delete_renderbuffers",
+      "messages": 2
+    },
+    {
+      "case": "log.buffer.flush_mapped_buffer_range",
+      "messages": 18,
+      "pvr_calls_bytes": 651184,
+      "verified_failed_flushes": 9
+    },
+    {
+      "case": "log.buffer.gen_framebuffers",
+      "messages": 2
+    },
+    {
+      "case": "log.buffer.gen_renderbuffers",
+      "messages": 2
+    },
+    {
+      "case": "log.buffer.map_buffer_range",
+      "messages": 28
+    },
+    {
+      "case": "log.buffer.read_buffer",
+      "messages": 26
+    },
+    {
+      "case": "log.buffer.unmap_buffer",
+      "messages": 2
+    }
+  ]
 }

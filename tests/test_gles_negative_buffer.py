@@ -50,6 +50,64 @@ class NegativeBuffers(unittest.TestCase):
             self.player.failed_flush()
         self.calls["glBufferSubData"].assert_not_called()
 
+    def mapped_error(self, start, size, access, expected, token=0, query=None, actual=None):
+        s = self.player.s = Stream.__new__(Stream)
+        s.pos = 0
+        s.data = struct.pack("<IqqIQIQIQI", 0x8892, start, size, access, 1, expected,
+                             token, 0x0200003C, 0, expected if query is None else query)
+        self.calls["glGetError"].return_value = expected if actual is None else actual
+        self.player.buffers(0xCF)
+        self.assertEqual(s.get(), 0x0200003C)
+
+    def test_null_map_has_no_array_length(self):
+        self.calls["glMapBufferRange"].return_value = None
+        for start, size, access in ((-1, 1, 1), (1, -1, 1), (8, 3, 1), (0, 5, 0x1002)):
+            self.mapped_error(start, size, access, 0x501)
+        for access in (4, 5, 9, 0x11, 0x21):
+            self.mapped_error(0, 5, access, 0x502)
+        self.mapped_error(0, 0, 1, 0x502)
+        self.assertIsNone(self.ctx.mapped)
+
+    def test_preserve_outer_map_on_nested_error(self):
+        self.ctx.mapped = (0x8892, 0, 5, 2)
+        self.calls["glMapBufferRange"].side_effect = [1, None, 1, None]
+        self.mapped_error(5, 4, 1, 0x502)
+        with self.assertRaisesRegex(ValueError, "error mismatch"):
+            self.mapped_error(5, 4, 1, 0x502, actual=0)
+        self.assertEqual(self.calls["glUnmapBuffer"].call_count, 2)
+        self.assertEqual(self.ctx.mapped, (0x8892, 0, 5, 2))
+
+    def test_invalid_map_packets_rejected(self):
+        with self.assertRaisesRegex(ValueError, "failed buffer map"):
+            self.mapped_error(0, -1, 1, 0x501, token=1)
+        with self.assertRaisesRegex(ValueError, "unexpected map failure"):
+            self.mapped_error(0, 1, 1, 0x502)
+        with self.assertRaisesRegex(ValueError, "unexpected map error"):
+            self.mapped_error(0, -1, 1, 0x502)
+        with self.assertRaisesRegex(ValueError, "inconsistent buffer probe error"):
+            self.mapped_error(0, -1, 1, 0x501, query=0x502)
+        self.calls["glMapBufferRange"].assert_not_called()
+        self.calls["glMapBufferRange"].return_value = 1
+        with self.assertRaisesRegex(ValueError, "returned success"):
+            self.mapped_error(0, -1, 1, 0x501)
+
+    def test_unmap_requires_false_and_invalid_operation(self):
+        s = self.player.s = Stream.__new__(Stream)
+        s.data = struct.pack("<IQQIIIQI", 0x8892, 0, 1, 0x502, 0, 0x0200003C, 0, 0x502)
+        s.pos = 0
+        self.calls["glGetError"].return_value = 0x502
+        self.calls["glUnmapBuffer"].return_value = 0
+        self.player.buffers(0x311)
+        self.assertEqual(s.get(), 0x0200003C)
+        s.pos = 0
+        self.calls["glUnmapBuffer"].return_value = 1
+        with self.assertRaisesRegex(ValueError, "returned success"):
+            self.player.buffers(0x311)
+        s.pos = 0
+        s.data = struct.pack("<IQQII", 0x8892, 0, 1, 0x502, 1)
+        with self.assertRaisesRegex(ValueError, "missing mapped buffer"):
+            self.player.buffers(0x311)
+
     def test_invalid_allocation(self):
         for target, size, usage, error in (
             (0xFFFFFFFF, 0, 0x88E0, 0x500), (0x8892, 0, 0xFFFFFFFF, 0x500),

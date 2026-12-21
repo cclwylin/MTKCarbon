@@ -1,6 +1,8 @@
 """Mapped writes in a PVRCarbon 2026 R2 data part use aligned UID headers."""
 
+import io
 import struct
+from unittest.mock import patch
 import unittest
 
 import full_stream
@@ -21,6 +23,21 @@ def decode(body):
 
 
 class ExternalDataTests(unittest.TestCase):
+    def test_raw_part_read_is_bounded_by_its_actual_size(self):
+        class SmallFile(io.BytesIO):
+            def read(self, n=-1):
+                if n > 17:
+                    raise MemoryError
+                return super().read(n)
+
+        data = b"PVRT.SLE" + bytes(8)
+        with patch("builtins.open", return_value=SmallFile(data)), \
+                patch.object(full_stream, "_calls", return_value=(THREAD, b"calls")):
+            self.assertEqual(full_stream._read("sample"), ([b"calls"], {}))
+        with patch("builtins.open", return_value=SmallFile(data)), \
+                patch.object(full_stream, "_MAX_CALLS", 15), self.assertRaisesRegex(ValueError, "raw part limit"):
+            full_stream._read("sample")
+
     def test_only_intervening_headers_are_aligned(self):
         body = (
             record(21, b"a") + b"\0\0\0"

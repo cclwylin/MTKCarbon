@@ -438,7 +438,9 @@ void clearDepthStencil(GLenum buffer, GLint slot, GLfloat depth, GLint stencil) 
 void names(uint32_t code, GLsizei n, const GLuint *ids, bool create) {
     if (!commands() || !n)
         return;
-    if ((code == 28 || code == 49) && n == -1 && !ids) {
+    const bool bufferNames = code == 28 || code == 49 || code == 29 || code == 50 ||
+                             code == 31 || code == 51;
+    if (bufferNames && n == -1 && !ids) {
         Packet(code, n, uint64_t(0), uint64_t(1), uint32_t(GL_INVALID_VALUE));
         return;
     }
@@ -900,6 +902,31 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
             event(0xffffffffu);
         return ptr;
     }
+    if (!ptr && target == GL_ARRAY_BUFFER && commands()) {
+        // Derive the error without clearing the application's error flag.
+        GLint bound = 0, capacity = 0, active = 0;
+        gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_ARRAY_BUFFER_BINDING, &bound);
+        if (bound) {
+            auto get = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
+            get(target, GL_BUFFER_SIZE, &capacity);
+            get(target, GL_BUFFER_MAPPED, &active);
+        }
+        GLenum error = GL_NO_ERROR;
+        if (offset < 0 || length < 0 || offset > capacity || length > capacity - offset ||
+            access == 0x1001 || access == 0x1002)
+            error = GL_INVALID_VALUE;
+        else if (active || !length || access == GL_MAP_INVALIDATE_RANGE_BIT ||
+                 access == (GL_MAP_READ_BIT | GL_MAP_INVALIDATE_RANGE_BIT) ||
+                 access == (GL_MAP_READ_BIT | GL_MAP_INVALIDATE_BUFFER_BIT) ||
+                 access == (GL_MAP_READ_BIT | GL_MAP_UNSYNCHRONIZED_BIT) ||
+                 access == (GL_MAP_READ_BIT | GL_MAP_FLUSH_EXPLICIT_BIT))
+            error = GL_INVALID_OPERATION;
+        if (bound && error) {
+            Packet(0xcf, target, int64_t(offset), int64_t(length), access, uint64_t(1), error,
+                   uint64_t(0));
+            return nullptr;
+        }
+    }
     const bool probe = stateMap(target);
     if (probe && ptr) {
         GLint actual = -1;
@@ -953,6 +980,19 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     return ptr;
 }
 extern "C" GLboolean GL_APIENTRY glUnmapBuffer(GLenum target) {
+    if (target == GL_ARRAY_BUFFER && !mapped.address && commands()) {
+        GLint bound = 0, active = 0;
+        gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_ARRAY_BUFFER_BINDING, &bound);
+        if (bound)
+            gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
+                target, GL_BUFFER_MAPPED, &active);
+        GLboolean ok = gl<decltype(&glUnmapBuffer)>("glUnmapBuffer")(target);
+        if (bound && !active && !ok)
+            Packet(0x311, target, uint64_t(0), uint64_t(1), uint32_t(GL_INVALID_OPERATION), 0u);
+        else
+            event(0xffffffffu);
+        return ok;
+    }
     if (bufferTarget(target)) {
         if (mapped.target != target || !mapped.address)
             event(0xffffffffu);
@@ -1624,7 +1664,10 @@ extern "C" void GL_APIENTRY glTexImage2D(GLenum target, GLint level, GLint inter
 GL_EVENT(glGenRenderbuffers, (GLsizei n, GLuint *ids), (n, ids), names(0x33, n, ids, true))
 GL_EVENT(glDeleteRenderbuffers, (GLsizei n, const GLuint *ids), (n, ids),
          names(0x1f, n, ids, false))
-GL_EVENT(glBindRenderbuffer, (GLenum t, GLuint id), (t, id), if (id || graphics) recordGL(5, t, id))
+GL_EVENT(glBindRenderbuffer, (GLenum t, GLuint id), (t, id),
+         if (!id && (t == GL_INVALID_INDEX || t == GL_FRAMEBUFFER))
+             Packet(5, t, id, uint64_t(1), uint32_t(GL_INVALID_ENUM));
+         else if (id || graphics) recordGL(5, t, id))
 GL_EVENT(glRenderbufferStorage, (GLenum t, GLenum fmt, GLsizei w, GLsizei h), (t, fmt, w, h),
          recordGL(0x5e, t, fmt, w, h))
 GL_EVENT(glFramebufferRenderbuffer, (GLenum t, GLenum attach, GLenum target, GLuint id),
@@ -1834,12 +1877,43 @@ GL_EVENT(glDeleteFramebuffers, (GLsizei n, const GLuint *ids), (n, ids),
          for (GLsizei i = 0; ids && i < n; ++i) attachments2D.erase(ids[i]);
          names(0x1d, n, ids, false))
 GL_EVENT(glBindFramebuffer, (GLenum t, GLuint id), (t, id),
+         if (!id && (t == GL_INVALID_INDEX || t == GL_RENDERBUFFER)) {
+             Packet(4, t, id, uint64_t(1), uint32_t(GL_INVALID_ENUM));
+             return;
+         }
          if (id || framebufferBound || graphics) recordGL(4, t, id);
          framebufferBound = id != 0)
+extern "C" GLenum GL_APIENTRY glCheckFramebufferStatus(GLenum target) {
+    GLenum result = gl<decltype(&glCheckFramebufferStatus)>("glCheckFramebufferStatus")(target);
+    if (commands() && !result && (target == GL_INVALID_INDEX || target == GL_RENDERBUFFER))
+        Packet(14, target, uint64_t(1), uint32_t(GL_INVALID_ENUM), result);
+    return result;
+}
 GL_EVENT(glFramebufferTexture2D, (GLenum t, GLenum attach, GLenum tgt, GLuint tex, GLint level),
          (t, attach, tgt, tex, level), attach2D(t, attach, tgt == GL_TEXTURE_2D ? tex : 0);
          recordGL(0x2f, t, attach, tgt, tex, level))
-GL_EVENT(glReadBuffer, (GLenum src), (src), if (graphics || src == GL_COLOR_ATTACHMENT0) recordGL(0xd3, src))
+void recordReadBuffer(GLenum src) {
+    if (!commands())
+        return;
+    // Keep the application's GL error pending. The read and draw bindings
+    // may differ, and an out-of-range attachment is still a valid enum.
+    GLenum error = GL_NO_ERROR;
+    if (src == GL_BACK) {
+        if (state(GL_READ_FRAMEBUFFER_BINDING))
+            error = GL_INVALID_OPERATION;
+    } else if (src >= GL_COLOR_ATTACHMENT0 && src <= GL_COLOR_ATTACHMENT31) {
+        if (!state(GL_READ_FRAMEBUFFER_BINDING) ||
+            GLint(src - GL_COLOR_ATTACHMENT0) >= state(GL_MAX_COLOR_ATTACHMENTS))
+            error = GL_INVALID_OPERATION;
+    } else if (src != GL_NONE) {
+        error = GL_INVALID_ENUM;
+    }
+    if (error)
+        Packet(0xd3, src, uint64_t(1), error);
+    else if (graphics || src == GL_COLOR_ATTACHMENT0)
+        recordGL(0xd3, src);
+}
+GL_EVENT(glReadBuffer, (GLenum src), (src), recordReadBuffer(src))
 GL_EVENT(glReadPixels, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *dst),
          (x, y, w, h, fmt, type, dst), recordRead(x, y, w, h, fmt, type, dst))
 GL_EVENT(glBlendColor, (GLfloat a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(7, a, b, c, d))
@@ -2321,6 +2395,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glGenFramebuffers);
     HOOK(glDeleteFramebuffers);
     HOOK(glBindFramebuffer);
+    HOOK(glCheckFramebufferStatus);
     HOOK(glFramebufferTexture2D);
     HOOK(glReadBuffer);
     HOOK(glReadPixels);

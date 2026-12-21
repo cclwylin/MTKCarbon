@@ -197,9 +197,12 @@ def _external(data, thread, records, *, owners=None, thread_index=None):
 def _read(trace, *, external_threads=None):
     with open(trace, "rb") as source:
         if source.read(8) == b"PVRT.SLE":
+            # read(n) can reserve n bytes even for a small raw calls part.
+            size = source.seek(0, 2)
+            _require(size <= _MAX_CALLS, "raw part limit")
             source.seek(0)
-            part = source.read(_MAX_CALLS + 1)
-            _require(len(part) <= _MAX_CALLS, "raw part limit")
+            part = source.read(size + 1)
+            _require(len(part) == size, "raw part size changed")
             return [_calls(part, True)[1]], {}
         bundle._check_directory(source, max_archive=4 << 30)
         with ZipFile(source) as archive:
