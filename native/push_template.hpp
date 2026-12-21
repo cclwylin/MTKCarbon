@@ -1,7 +1,8 @@
-// Carbon 0.17 describes push data as (type, count) pairs followed by packed
+// Carbon 0.17 describes template data as (type, count) pairs followed by packed
 // values. Offsets and strides are host-side metadata, not wire padding.
 #pragma once
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <vulkan/vulkan.h>
 
@@ -43,8 +44,16 @@ struct PushTemplates {
     static bool supported(const VkDescriptorUpdateTemplateCreateInfo *ci) {
         if (!ci || ci->sType != VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO ||
             ci->pNext || ci->flags || !ci->descriptorUpdateEntryCount ||
-            ci->descriptorUpdateEntryCount > 32 || !ci->pDescriptorUpdateEntries ||
-            ci->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS ||
+            ci->descriptorUpdateEntryCount > 32 || !ci->pDescriptorUpdateEntries)
+            return false;
+        if (ci->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET) {
+            // This wire layout has been verified for a single AS handle.
+            const auto &entry = ci->pDescriptorUpdateEntries[0];
+            if (!ci->descriptorSetLayout || ci->descriptorUpdateEntryCount != 1 ||
+                entry.descriptorType != VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR ||
+                entry.descriptorCount != 1 || entry.offset)
+                return false;
+        } else if (ci->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS ||
             !ci->pipelineLayout || ci->set >= 32 ||
             (ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE &&
              ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS &&
@@ -57,7 +66,8 @@ struct PushTemplates {
         for (uint32_t i = 0; i < ci->descriptorUpdateEntryCount; ++i) {
             const auto &e = ci->pDescriptorUpdateEntries[i];
             auto size = elementSize(e.descriptorType);
-            if (!size || e.stride != size || e.dstBinding != i || e.dstArrayElement ||
+            if (!size || (e.stride != size && !(e.descriptorCount == 1 && !e.stride)) ||
+                e.dstBinding != i || e.dstArrayElement ||
                 !e.descriptorCount || e.descriptorCount > 32 - count || e.offset < end ||
                 e.offset % 8 || e.offset > 65536 - size * e.descriptorCount)
                 return false;
@@ -69,11 +79,24 @@ struct PushTemplates {
 
     void remember(VkDescriptorUpdateTemplate handle, const VkDescriptorUpdateTemplateCreateInfo *ci) {
         auto first = ci->pDescriptorUpdateEntries;
-        layouts[handle] = {ci->pipelineLayout, ci->set, {first, first + ci->descriptorUpdateEntryCount}};
+        const bool push = ci->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS;
+        // For a descriptor-set update the pipeline and set fields are ignored.
+        Layout info{push ? ci->pipelineLayout : VK_NULL_HANDLE, push ? ci->set : 0,
+                    {first, first + ci->descriptorUpdateEntryCount}};
+        // Zero stride is valid for a singleton. Keep the original creation
+        // record intact but use its actual element width for packing and replay.
+        for (auto &entry : info.entries)
+            if (!entry.stride)
+                entry.stride = elementSize(entry.descriptorType);
+        layouts[handle] = std::move(info);
+    }
+    const Layout *findSet(VkDescriptorUpdateTemplate handle) const {
+        auto it = layouts.find(handle);
+        return it == layouts.end() || it->second.pipeline ? nullptr : &it->second;
     }
     const Layout *find(VkDescriptorUpdateTemplate handle, VkPipelineLayout layout, uint32_t set) const {
         auto it = layouts.find(handle);
-        if (it == layouts.end() || it->second.pipeline != layout || it->second.set != set)
+        if (!layout || it == layouts.end() || it->second.pipeline != layout || it->second.set != set)
             return nullptr;
         return &it->second;
     }

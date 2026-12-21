@@ -222,7 +222,7 @@ def probe(args, names, amber, allowance):
             return vk.probe(
                 args, work, names, force_amber=amber, check_vendor_binary=True,
                 bda_placement=names[0].startswith(vk.BDA_PREFIX),
-                initialize_host=initialize,
+                initialize_host=initialize, mtk_only=args.mtk_only_unimplemented,
                 disable_tcache=initialize and ".image_to_image" in names[0],
             )
         finally:
@@ -443,7 +443,8 @@ def run(args, manifest, pool=None):
                                 for row in result:
                                     if (row["status"] not in ("pass", "no_readback")
                                             and current_verdict(row) not in (
-                                                "vendor_fd_play_unimplemented", "vendor_layout_play_unimplemented"
+                                                "vendor_fd_play_unimplemented", "vendor_layout_play_unimplemented",
+                                                "mtk_only",
                                             )):
                                         request_pause(row["case"], row["status"])
                             if not args.retry_only and paused():
@@ -468,6 +469,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=1,
                         help="concurrent Vulkan cross-play probes per checkpoint (default: 1)")
+    parser.add_argument("--mtk-only-unimplemented", action="store_true",
+                        help="verify MTK capture and self-play for confirmed unsupported vendor calls")
     parser.add_argument("--batch", type=int, default=48)
     parser.add_argument("--timeout", type=int, default=360)
     parser.add_argument("--follow", action="store_true")

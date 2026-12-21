@@ -20,9 +20,9 @@ native/full.cpp: native/gen_full.py native/opcodes.json $(VK_XML)
 native/play_full.cpp: native/gen_player.py native/gen_full.py native/opcodes.json $(VK_XML)
 	@test -n "$(VK_XML)" || { echo "Set VK_XML to a Vulkan SDK vk.xml"; exit 1; }
 	python3 $< "$(VK_XML)" > $@.tmp && mv $@.tmp $@
-native/mtk-full: native/play_full.cpp native/stream.hpp native/unpack.hpp native/play_main.hpp native/addresses.hpp native/push_template.hpp
+native/mtk-full: native/play_full.cpp native/immutable_samplers.hpp native/stream.hpp native/unpack.hpp native/play_main.hpp native/addresses.hpp native/push_template.hpp
 	$(CXX) $(CXXFLAGS) -O1 $< -lvulkan -o $@
-native/libfull.so: native/full.cpp native/full_layer.hpp native/dgc_vertex.hpp native/pack.hpp native/push_template.hpp
+native/libfull.so: native/full.cpp native/immutable_samplers.hpp native/full_layer.hpp native/dgc_vertex.hpp native/pack.hpp native/push_template.hpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
 tests/aster_readback/libcheck.so: tests/aster_readback/check.cpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
@@ -57,6 +57,8 @@ test: all
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/memory_fd.cpp -o "$$test_bin"; \
 	    "$$test_bin"; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/descriptor_replay.cpp -o "$$test_bin"; \
+	    "$$test_bin"; \
+	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/immutable_samplers.cpp -o "$$test_bin"; \
 	    "$$test_bin"; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/dgc_vertex.cpp -o "$$test_bin"; \
 	    "$$test_bin"; \

@@ -315,6 +315,18 @@ def special(m):
     return ""
 
 
+# The same successful Vulkan operations update capture and replay lifetimes.
+sampler_ops = {
+    "vkCreateDescriptorSetLayout": "devices[device].create(*pSetLayout, *pCreateInfo);",
+    "vkDestroyDescriptorSetLayout": "devices[device].layouts.erase(descriptorSetLayout);",
+    "vkAllocateDescriptorSets": "devices[device].allocate(*pAllocateInfo, pDescriptorSets);",
+    "vkFreeDescriptorSets": "devices[device].free(descriptorSetCount, pDescriptorSets);",
+    "vkResetDescriptorPool": "devices[device].reset(descriptorPool);",
+    "vkDestroyDescriptorPool": "devices[device].reset(descriptorPool);",
+    "vkDestroyDevice": "devices.erase(device);",
+}
+
+
 def write_member(m, prefix="", out=False, owner=None):
     n, t = m.findtext("name"), m.findtext("type")
     v = prefix + n
@@ -378,6 +390,15 @@ def write_member(m, prefix="", out=False, owner=None):
         return f'if ({v}) {{e.fail("shaderGroupCaptureReplayHandle");}} e.put(uint64_t(0));'
     if n == "ppBuildRangeInfos":
         return "ranges(e,infoCount,pInfos,ppBuildRangeInfos);"
+    if owner == "VkWriteDescriptorSet" and n == "pImageInfo":
+        return """if (a.pImageInfo && samplerBindings.ignoresSampler(a)) {
+    token(e, a.pImageInfo);
+    e.put(uint64_t(a.descriptorCount));
+    for (uint32_t i = 0; i < a.descriptorCount; ++i) {
+      const auto &src = a.pImageInfo[i];
+      pack(e, VkDescriptorImageInfo{VK_NULL_HANDLE, src.imageView, src.imageLayout});
+    }
+  } else """ + f"pointer(e,a.pImageInfo,{length(m, prefix)});"
     if owner == "VkBufferCreateInfo" and n == "pQueueFamilyIndices":
         # An exclusive buffer ignores this array even with a nonzero count.
         # Carbon keeps the pointer token but serializes no indices.
@@ -552,11 +573,15 @@ def forwards(names):
     primary = {pBeginInfo->sType, pBeginInfo->pNext, pBeginInfo->flags, nullptr};
     pBeginInfo = &primary;
   }""")
+        if n == "vkUpdateDescriptorSets":
+            print("  samplerBindings.updating = &samplerBindings.devices[device];")
         print(f"  e.opcode({opcodes[n]:#x});")
         outputs = []
         for m in ps:
             if n == "vkCmdPushDescriptorSetWithTemplate" and m.findtext("name") == "pData":
                 print("  pack_push(e,descriptorUpdateTemplate,layout,set,pData);")
+            elif n == "vkUpdateDescriptorSetWithTemplate" and m.findtext("name") == "pData":
+                print("  pack_template(e,pushTemplates.findSet(descriptorUpdateTemplate),pData);")
             elif "*" in decl(m) and "const" not in decl(m):
                 if n == "vkGetDescriptorEXT":
                     print("  descriptor_output(e,device,pDescriptor,dataSize);")
@@ -569,6 +594,11 @@ def forwards(names):
             print("  e.put(result);")
         for m in outputs:
             print("  " + write_member(m, out=True))
+        if n == "vkUpdateDescriptorSets":
+            print("  samplerBindings.updating = nullptr;")
+        if n in sampler_ops:
+            guard = "if (result == VK_SUCCESS) " if ret == "VkResult" else ""
+            print("  " + guard + "samplerBindings." + sampler_ops[n])
         if n == "vkCreateInstance":
             print("  if (result == VK_SUCCESS) device_manifest(e, *pInstance, manifest);")
         elif n in (
@@ -620,6 +650,8 @@ def writer():
     for t in structures:
         print(f"static void pack(Event&, const {t}&);")
     print('#include "pack.hpp"')
+    print('#include "immutable_samplers.hpp"')
+    print("static SamplerBindings samplerBindings;")
     for t in structures:
         print(f"static void pack(Event& e, const {t}& a) {{")
         for m in fields(types[t]):

@@ -274,9 +274,7 @@ static void ranges(Event &e, uint32_t count, const VkAccelerationStructureBuildG
 #include "push_template.hpp"
 // The Event lock serializes updates to this registry.
 static PushTemplates pushTemplates;
-static void pack_push(Event &e, VkDescriptorUpdateTemplate handle, VkPipelineLayout layout,
-                      uint32_t set, const void *data) {
-    const auto *info = pushTemplates.find(handle, layout, set);
+static void pack_template(Event &e, const PushTemplates::Layout *info, const void *data) {
     if (!data || !info) {
         e.fail("unknown push descriptor template");
         return;
@@ -312,4 +310,10 @@ static void pack_push(Event &e, VkDescriptorUpdateTemplate handle, VkPipelineLay
             }
         }
     }
+}
+
+static void pack_push(Event &e, VkDescriptorUpdateTemplate handle, VkPipelineLayout layout,
+                      uint32_t set, const void *data) {
+    const auto *info = pushTemplates.find(handle, layout, set);
+    pack_template(e, info, data);
 }

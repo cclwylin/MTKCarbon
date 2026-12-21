@@ -66,6 +66,26 @@ static void pushLayouts() {
     assert(registry.find(handle, layout, 0)->size() == 48);
     ci.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
     assert(!PushTemplates::supported(&ci));
+    // CTS descriptor_update.acceleration_structure uses zero stride for one
+    // handle. The wire entry is unchanged. Host storage must still be 8 bytes.
+    ci.descriptorSetLayout = reinterpret_cast<VkDescriptorSetLayout>(3);
+    entries[0] = {0, 0, 1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 0, 0};
+    assert(PushTemplates::supported(&ci));
+    registry.remember(handle, &ci);
+    assert(!registry.find(handle, layout, 0));
+    assert(!registry.find(handle, VK_NULL_HANDLE, 0));
+    assert(registry.findSet(handle) && registry.findSet(handle)->size() == 8);
+    assert(entries[0].stride == 0 && registry.findSet(handle)->entries[0].stride == 8);
+    entries[0].descriptorCount = 2;
+    assert(!PushTemplates::supported(&ci));
+    ci.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS;
+    assert(!PushTemplates::supported(&ci));
+    entries[0].descriptorCount = 1;
+    assert(PushTemplates::supported(&ci));
+    registry.remember(handle, &ci);
+    assert(!registry.findSet(handle) && registry.find(handle, layout, 0)->size() == 8);
+    registry.layouts.erase(handle);
+    assert(!registry.findSet(handle));
 }
 
 // Use a format count different from the plane count. The replay device's

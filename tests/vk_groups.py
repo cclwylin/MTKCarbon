@@ -239,8 +239,27 @@ def bda_layout(log):
                 layout_sha256=sha256(json.dumps(events).encode()).hexdigest())
 
 
+def known_vendor_gap(name):
+    if name in FD_CASES:
+        return "vkGetMemoryFdKHR"
+    if descriptor_layout_readback(name) or descriptor_shader_stage(name):
+        return "vkGetDescriptorSetLayoutSizeEXT"
+    return None
+
+
+def replayed_command(log, command):
+    """Match actual decoded MTK calls, never coincidental bytes inside a blob."""
+    opcodes = json.loads((ROOT / "native/opcodes.json").read_text())
+    opcode = f"{opcodes[command]:08x}"
+    calls = re.findall(r"^(\d+) @\d+ ([a-f0-9]{8})$", log, re.M)
+    end = re.findall(r"^MTKCarbon: replayed (\d+) records, 0 presents$", log, re.M)
+    if not calls or end != [str(len(calls))] or any(str(i) != n for i, (n, _) in enumerate(calls)):
+        raise ValueError("incomplete MTK self replay")
+    return any(op == opcode for _, op in calls)
+
+
 def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
-          initialize_host=False, disable_tcache=False, bda_placement=False):
+          initialize_host=False, disable_tcache=False, bda_placement=False, mtk_only=False):
     use_amber = force_amber or all(n.startswith("dEQP-VK.graphicsfuzz.") for n in names)
     kind = "amber" if use_amber else "observer"
     rows = {name: dict(case=name, status="not_run", observer=kind) for name in names}
@@ -394,8 +413,32 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
     if mode != "compare":
         for name in selected:
             rows[name]["pvr_memory_tracking"] = mode
+
+    def verify_mtk(trace, capture, nr, command):
+        # Only a singleton can attribute this call and all output ranges to
+        # one case. A successful self replay is never a cross-play match.
+        name, = names
+        row = rows[name]
+        code, data = full_stream.prepare(trace, work)
+        log = invoke("mtkself", [ROOT / "native/mtk-full", code, data, "--offscreen"], MTK_VERBOSE="1")
+        _, (replay,) = readbacks(work, "mtkself", selected, nr)
+        if replay != capture or capture != native[name] or nr != [row["readbacks"]]:
+            raise ValueError("MTK capture or self replay differs from native")
+        if not replayed_command(log, command):
+            return False
+        row.pop("pvr_to_mtk", None)
+        row.update(status="mtk_only", vendor_unimplemented=command,
+                   mtk_capture_sha256=sha256(capture).hexdigest(),
+                   mtk_self=dict(match=True, batch_size=1, replay_sha256=sha256(replay).hexdigest()))
+        return True
+
     check_binary = check_vendor_binary and all(".shader_object_binary." in n for n in selected)
-    for tag, direction in [("pvr", "pvr_to_mtk"), ("mtk", "mtk_to_pvr")]:
+    singleton = mtk_only and len(names) == 1
+    expected = known_vendor_gap(names[0]) if singleton else None
+    directions = [("pvr", "pvr_to_mtk"), ("mtk", "mtk_to_pvr")]
+    if expected:
+        directions.reverse()
+    for tag, direction in directions:
         trace = work / (tag + ".pvrcbn")
         try:
             extra = (
@@ -435,9 +478,24 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, "--offscreen"],
                        **({"MTK_VERBOSE": "1"} if template2 else {}))
             else:
+                if expected and verify_mtk(trace, frames[0], nr, expected):
+                    return list(rows.values())
                 try:
                     diagnostics = vendor_play("pvrplay", trace, check_binary)
                 except ValueError as exc:
+                    # A new singleton may encounter a known unsupported API.
+                    # Require the exact vendor diagnostic and a successful
+                    # first direction before accepting the MTK-only result.
+                    if singleton:
+                        command = ("vkGetMemoryFdKHR" if FD_PLAY_ERROR.fullmatch(str(exc)) else
+                                   "vkGetDescriptorSetLayoutSizeEXT" if LAYOUT_PLAY_ERROR.fullmatch(str(exc))
+                                   else None)
+                        partial = work / "pvrplay.raw"
+                        if (command and not expected and rows[names[0]]["pvr_to_mtk"]["match"]
+                                and (not partial.exists() or not partial.stat().st_size)
+                                and verify_mtk(trace, frames[0], nr, command)):
+                            return list(rows.values())
+                        raise
                     # A missing vendor command must never turn into a pass.
                     # Compare with the vendor's own capture of this same case.
                     stage = descriptor_shader_stage(selected[0])
@@ -501,6 +559,9 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                     replay_sha256=sha256(b).hexdigest(),
                 )
         except Exception as exc:
+            if expected and tag == "mtk":
+                fail(selected, "cross_error", exc)
+                return list(rows.values())
             for name in selected:
                 rows[name][direction] = dict(match=False, error=str(exc)[:300])
     for name in selected:

@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <vector>
 #include "addresses.hpp"
+#include "immutable_samplers.hpp"
 #include "push_template.hpp"
 
 struct Stream {
@@ -138,6 +139,7 @@ struct Stream {
         }
     }
     Addresses addresses;
+    SamplerBindings samplerBindings;
     PushTemplates pushTemplates;
     std::unordered_map<VkPipelineLayout, VkPushConstantRange> singlePushRange;
     void saveRange(VkPipelineLayout layout, const VkPipelineLayoutCreateInfo *info) {

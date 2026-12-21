@@ -138,6 +138,8 @@ python3 tests/progress.py --scratch "$WORK" --write
 
 若要加快 Vulkan 交叉錄放，在同一個 `tests/vk_all_cross.py` 命令加上 `--jobs 2`（預設為 1）。每個子程序在獨立的暫存目錄執行原生觀測、兩種錄製及兩向播放。父程序持有唯一的輸出鎖，依序寫入同一個檢查點。設定 `MTK_DEQP_PAUSE` 後，若第一批觸發暫停，第二批的結果不會提前寫入。修復後以同一命令續跑，未寫入的測項會重新驗證。重試、大型影像複製及空間不足以容納兩個暫存目錄時，維持序列執行。每批記錄的 `seconds` 是個別錄放作業時間的總和，測量平行加速請比較實際經過時間。
 
+同一命令加上 `--mtk-only-unimplemented` 可單獨驗證原廠未實作的 Vulkan 呼叫。原生通過且有讀回時，逐例檢查 MTK 錄製與自播的全部位元組，並核對完整播放紀錄裡的 `vkGetMemoryFdKHR` 或 `vkGetDescriptorSetLayoutSizeEXT`。三者相同才列入 `mtk_only`，另外統計，不增加雙向相同或單向數字。未出現指定呼叫的案例仍做雙向驗證。舊批次維持原判定，另行抽測不回填。
+
 `binding_model.descriptor_copy.compute.*` 的結果緩衝區有 256 位元組，著色器只寫入第一個 32 位元整數。合批時會重用未寫入的尾端。這組案例每例獨立啟動 dEQP，保留完整讀回比對。另將 `descriptor_combination.basic.descriptor_buffer_and_legacy_descriptor_in_command_buffer` 獨立錄放，核對三段各 64 位元組的結果與原廠自播，避免原廠中止播放時影響相鄰案例。
 
 上述命令可續跑。每批保留壓縮後的結果，最後一行產生本機進度報告 `reports/progress.md`。驅動、壓力等排除類別與數量見該報告。原生非 Pass 或沒有可比較輸出的項目不能列為 bit-exact。修正 Vulkan 錄放後可用 `--retry-errors` 重跑錯誤。Mesa 原生 shader binary 可能使原廠播放器回報無法解析 SPIR-V，只有在原廠自錄自播出現相同訊息、讀回正確且無其他錯誤時才另外標記為已確認的原廠診斷。

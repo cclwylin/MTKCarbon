@@ -69,6 +69,7 @@ def cross(eligible, counts, both_key, no_data_key):
     return {
         "checked": attempted,
         "both": counts.get(both_key, 0),
+        "mtk_only": counts.get("mtk_only", 0) if both_key == "pass" else 0,
         "no_reference": counts.get(no_data_key, 0),
         "pending_native_pass": eligible - attempted,
     }
@@ -119,7 +120,7 @@ def snapshot(folder):
             raise ValueError(f"{label} worker backlog does not balance")
         fwd, rev = forward.get(ok, 0), reverse.get(ok, 0)
         one = fwd + rev - 2 * c["both"]
-        neither = c["checked"] - c["both"] - one
+        neither = c["checked"] - c["both"] - one - c["mtk_only"]
         if min(fwd, rev) < c["both"] or neither < c["no_reference"]:
             raise ValueError(f"{label} inconsistent directional matches")
         c.update(
@@ -215,6 +216,7 @@ def markdown(report):
                 "MTK → PVR",
                 "雙向相同",
                 "僅單向",
+                "僅 MTK 自播相同",
                 "皆未驗證相同",
                 "其中無參考值",
                 "Pass 待驗",
@@ -226,6 +228,7 @@ def markdown(report):
                 "mtk_to_pvr",
                 "both",
                 "one_direction",
+                "mtk_only",
                 "neither",
                 "no_reference",
                 "pending_native_pass",
@@ -235,8 +238,13 @@ def markdown(report):
 
     def totals(index):
         labels, category, keys = groups[index]
-        rows = [[name, *(apis[name][category][k] for k in keys)] for name in API]
-        rows.append(["合計", *(report["totals"][category][key] for key in keys)])
+        def summary(label, entry):
+            # Older snapshots predate the optional MTK-only mode.
+            values = {"mtk_only": 0, **entry[category]}
+            return [label, *(values[k] for k in keys)]
+
+        rows = [summary(name, apis[name]) for name in API]
+        rows.append(summary("合計", report["totals"]))
         return table(["API", *labels], rows)
 
     def cs_row(label):
@@ -251,6 +259,7 @@ def markdown(report):
             n["pending"],
             c["checked"],
             c["both"],
+            c.get("mtk_only", 0),
             c["no_reference"],
             c["pending_native_pass"],
         ]
@@ -279,13 +288,13 @@ def markdown(report):
 
 {totals(1)}
 
-原生 Pass 才進入交叉測試。方向欄代表該方向的讀回與原生資料逐位元相同，兩欄都包含雙向成功的測項。雙向相同、僅單向、皆未驗證相同三欄互斥。無可比較的參考值不算成功。技術錯誤與資料差異分開列於下方。
+原生 Pass 才進入交叉測試。方向欄代表該方向的讀回與原生資料逐位元相同，兩欄都包含雙向成功的測項。雙向相同、僅單向、僅 MTK 自播相同、皆未驗證相同四欄互斥。遇原廠未實作的 Vulkan 呼叫，MTK 錄製與自播讀回均符合原生才列入「僅 MTK 自播相同」。無可比較的參考值不算成功。技術錯誤與資料差異分開列於下方。
 
 Pass 待驗採最新原生 Pass 減去交叉工作已檢查數。交叉工作上次取得原生清單時，Vulkan 尚有 {vc["pending"]:,} 項、GLES 尚有 {gc["pending"]:,} 項待驗。之後原生摘要分別新增 {apis["Vulkan"]["cross"]["new_native_pass"]:,} 和 {apis["GLES"]["cross"]["new_native_pass"]:,} 項 Pass。
 
 ## 計算著色器（CS）
 
-{table(["範圍", "符合條件", "已處理", "Pass", "不支援", "單次繪製逾 5 秒", "原生待處理", "交叉已查", "雙向相同", "無參考值", "Pass 待驗"], rows)}
+{table(["範圍", "符合條件", "已處理", "Pass", "不支援", "單次繪製逾 5 秒", "原生待處理", "交叉已查", "雙向相同", "僅 MTK 自播相同", "無參考值", "Pass 待驗"], rows)}
 
 Vulkan 第一列只取 `dEQP-VK.compute.*`，第二列依名稱比對完整的 `compute` 或 `cs` 分段，包含第一列。GLES 只取 `dEQP-GLES31.functional.compute.*`。各列已包含於上方整體統計，不能再加總。
 

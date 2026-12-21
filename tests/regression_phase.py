@@ -9,7 +9,7 @@ from repair_status import MovingFamily, audit, current_api, current_family
 from gles_all_cross import DRIVER_TIMING
 
 
-def phase(report, repairs, binding=None):
+def phase(report, repairs, binding=None, *, other_mtk_only=0):
     if not repairs["ready"] or (binding is not None and not binding["ready"]):
         return "repair"
     total = report["totals"]
@@ -24,7 +24,12 @@ def phase(report, repairs, binding=None):
         vendor_errors += binding["counts"].get("cross_error", {}).get("vendor_layout_play_unimplemented", 0)
     if vk["status"].get("cross_error", 0) != vendor_errors:
         return "repair"
-    if any(n for s, n in vk["status"].items() if s not in {"pass", "no_readback", "cross_error"}):
+    # Every self-play success must have passed the independent journal audit.
+    verified = sum(a["counts"].get("mtk_only", {}).get("mtk_only", 0)
+                   for a in (repairs, binding) if a is not None)
+    if vk["status"].get("mtk_only", 0) != verified + other_mtk_only:
+        return "repair"
+    if any(n for s, n in vk["status"].items() if s not in {"pass", "no_readback", "cross_error", "mtk_only"}):
         return "repair"
     results = gl["results"]["total"]
     if any(n for s, n in results["cross"].items() if s not in {"Both", "NoReference", "DriverTiming"}):
@@ -63,8 +68,16 @@ def current_phase(scratch):
             # Read the growing binding journal before the large, completed API
             # family. A worker can replace a batch between summary and audit.
             controls = (current_family(cross, binding, "binding_model")
-                        if binding and binding["status"].get("cross_error") else None)
-            return phase(report, current_api(cross, families["api"]), controls)
+                        if binding and any(binding["status"].get(k) for k in ("cross_error", "mtk_only")) else None)
+            other_mtk_only = 0
+            for group, expected in families.items():
+                if group in ("api", "binding_model") or not expected["status"].get("mtk_only"):
+                    continue
+                checked = current_family(cross, expected, group)
+                if not checked["ready"]:
+                    return "repair"
+                other_mtk_only += checked["counts"]["mtk_only"]["mtk_only"]
+            return phase(report, current_api(cross, families["api"]), controls, other_mtk_only=other_mtk_only)
         except MovingFamily:
             if attempt == 4:
                 raise

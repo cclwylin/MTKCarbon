@@ -14,6 +14,7 @@ from pathlib import Path
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
 BASELINE = REPORTS / "vk-repair-baseline.json.gz"
 DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
+MTK_ONLY_COMMANDS = frozenset({"vkGetDescriptorSetLayoutSizeEXT", "vkGetMemoryFdKHR"})
 BDA_PREFIX = "dEQP-VK.binding_model.buffer_device_address."
 # These CTS driver tests deliberately pass garbage pointers in ignored fields.
 # Keep the vendor error AND every independent result in the audit trail.
@@ -218,6 +219,23 @@ def verdict(row, before):
 
 def current_verdict(row):
     """Evaluate actual readbacks without requiring a historical failure."""
+    if row["status"] == "mtk_only":
+        # The recorder detected an unsupported command in a singleton trace.
+        # No cross-play result or failed control can qualify for self-play credit.
+        native = row.get("native_sha256")
+        control = row.get("mtk_self")
+        command = row.get("vendor_unimplemented")
+        if (isinstance(command, str) and command in MTK_ONLY_COMMANDS
+                and not any(k in row for k in (*DIRECTIONS, "vendor_self", "error"))
+                and row.get("native") == "Pass"
+                and type(row.get("readbacks")) is int and row["readbacks"] > 0
+                and isinstance(native, str) and re.fullmatch("[a-f0-9]{64}", native)
+                and row.get("mtk_capture_sha256") == native
+                and isinstance(control, dict) and type(control.get("batch_size")) is int
+                and control.get("match") is True
+                and control == dict(match=True, batch_size=1, replay_sha256=native)):
+            return "mtk_only"
+        return "unresolved"
     if row["status"] == "pass" and all(exact(row, d) for d in DIRECTIONS):
         return "both"
     error = row.get("pvr_to_mtk", {}).get("error", "")

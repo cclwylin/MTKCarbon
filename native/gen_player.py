@@ -10,6 +10,7 @@ from gen_full import (
     length,
     opcodes,
     shapes,
+    sampler_ops,
     skip_record,
     special,
     types,
@@ -146,8 +147,17 @@ def command(n):
     for m in params:
         d = decl(m)
         key = m.findtext("name")
+        if n == "vkUpdateDescriptorSetWithTemplate" and key == "pData":
+            print('  s.require(descriptorSet, "missing template destination set");')
+            print("  auto pData=read_template(s,s.pushTemplates.findSet(descriptorUpdateTemplate));")
+            continue
         if n == "vkCmdPushDescriptorSetWithTemplate" and key == "pData":
             print("  auto pData=read_push(s,descriptorUpdateTemplate,layout,set);")
+            continue
+        if n == "vkUpdateDescriptorSets" and key == "pDescriptorWrites":
+            print("  s.samplerBindings.updating = &s.samplerBindings.devices[device];")
+            print(f"  {d}{{}}; " + read_member(m))
+            print("  s.samplerBindings.updating = nullptr;")
             continue
         if n == "vkBeginCommandBuffer" and key == "pBeginInfo":
             print("  auto pBeginInfo=read_begin(s,commandBuffer);")
@@ -331,6 +341,8 @@ def command(n):
         "vkUnmapMemory": "s.unmap(memory);",
         "vkFreeMemory": "s.unmap(memory); s.forgetExports(device,memory);",
     }
+    if n in sampler_ops:
+        print("  s.samplerBindings." + sampler_ops[n])
     if n in post:
         print("  " + post[n])
     print("  break; }")
@@ -346,6 +358,19 @@ for t in structures:
         if t == "VkPushDescriptorSetWithTemplateInfo" and m.findtext("name") == "pData":
             print('  s.require(a.sType==VK_STRUCTURE_TYPE_PUSH_DESCRIPTOR_SET_WITH_TEMPLATE_INFO && !a.pNext, "invalid push template info");')
             print('  a.pData=read_push(s,a.descriptorUpdateTemplate,a.layout,a.set,true);')
+        elif t == "VkWriteDescriptorSet" and m.findtext("name") == "pImageInfo":
+            print("""  if (s.samplerBindings.ignoresSampler(a)) {
+    s.require(s.get<uint64_t>(), "missing descriptor image data");
+    s.count(a.descriptorCount);
+    auto images = s.alloc<VkDescriptorImageInfo>(a.descriptorCount);
+    for (uint32_t i = 0; i < a.descriptorCount; ++i) {
+      s.skip(sizeof(uint64_t));
+      images[i].sampler = VK_NULL_HANDLE;
+      unpack(s, images[i].imageView);
+      unpack(s, images[i].imageLayout);
+    }
+    a.pImageInfo = images;
+  } else """ + read_member(m, "a."))
         else:
             print("  " + read_member(m, "a."))
     if t == "VkMutableDescriptorTypeCreateInfoEXT":

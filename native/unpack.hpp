@@ -98,9 +98,7 @@ static auto read_ranges(Stream &s, uint32_t count,
     return p;
 }
 
-static const void *read_push(Stream &s, VkDescriptorUpdateTemplate handle, VkPipelineLayout layout,
-                             uint32_t set, bool repeatedToken = false) {
-    const auto *info = s.pushTemplates.find(handle, layout, set);
+static const void *read_template(Stream &s, const PushTemplates::Layout *info, bool repeatedToken = false) {
     auto token = s.get<uint64_t>();
     s.require(info && token && (!repeatedToken || s.get<uint64_t>() == token),
               "invalid push descriptor template arguments");
@@ -144,4 +142,10 @@ static const void *read_push(Stream &s, VkDescriptorUpdateTemplate handle, VkPip
         }
     }
     return data;
+}
+
+static const void *read_push(Stream &s, VkDescriptorUpdateTemplate handle, VkPipelineLayout layout,
+                             uint32_t set, bool repeatedToken = false) {
+    const auto *info = s.pushTemplates.find(handle, layout, set);
+    return read_template(s, info, repeatedToken);
 }

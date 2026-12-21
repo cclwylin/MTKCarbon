@@ -45,6 +45,11 @@ def verify_vk(folder, expected, outputs, issues):
                 seen.add(name)
                 indices.add(index)
                 statuses[status] += 1
+                if status == "mtk_only":
+                    if current_verdict(row) != "mtk_only":
+                        raise ValueError(f"unverified MTK self-play {name}")
+                    outputs["Vulkan_mtk_only_readbacks"] += row["readbacks"]
+                    continue
                 for side in DIRECTIONS:
                     if row.get(side, {}).get("match") is True:
                         matches[side] += 1
@@ -167,9 +172,11 @@ def active_workers(scratch):
 
 def delta(report, previous):
     def difference(new, old):
-        return {key: new[section][key] - old[section][key] for section, key in (
+        diff = {key: new[section][key] - old[section][key] for section, key in (
             ("native", "processed"), ("native", "pass"), ("cross", "checked"), ("cross", "both")
         )}
+        diff["mtk_only"] = new["cross"].get("mtk_only", 0) - old["cross"].get("mtk_only", 0)
+        return diff
 
     return {
         "since_utc": previous["updated_utc"],
@@ -217,10 +224,10 @@ def render(report):
     for label, data in [*report["apis"].items(), ("合計", report["totals"])]:
         n, c = data["native"], data["cross"]
         lines.append([label, f"{n['processed']:,} / {n['eligible']:,}", n["pass"], n["fail"],
-                      c["checked"], c["both"], c["one_direction"], c["no_reference"],
+                      c["checked"], c["both"], c["one_direction"], c.get("mtk_only", 0), c["no_reference"],
                       0 if label == "Vulkan" else timing, c["pending_native_pass"]])
     counts = table(["API", "原生已處理 / 符合條件", "原生 Pass", "原生 Fail", "交叉已查",
-                    "雙向相同", "僅單向", "無可比讀回", "DriverTiming", "Pass 待驗"], lines)
+                    "雙向相同", "僅單向", "僅 MTK 自播相同", "無可比讀回", "DriverTiming", "Pass 待驗"], lines)
     taipei = datetime.fromisoformat(report["updated_taipei"]).strftime("%Y-%m-%d %H:%M:%S")
     active = len(report["active_workers"])
     pause = "有暫停記號，請核對本輪檢查點。" if report["pause_requested"] else ""
@@ -229,7 +236,8 @@ def render(report):
         diff = report["delta"]["totals"]
         before = datetime.fromisoformat(report["delta"]["since_utc"]).astimezone(ZoneInfo("Asia/Taipei"))
         change = (f"相較台灣時間 {before:%Y-%m-%d %H:%M:%S} 的快照，原生已處理 {diff['processed']:+,} 例，"
-                  f"交叉已查 {diff['checked']:+,} 例，雙向相同 {diff['both']:+,} 例。\n\n")
+                  f"交叉已查 {diff['checked']:+,} 例，雙向相同 {diff['both']:+,} 例，"
+                  f"僅 MTK 自播相同 {diff.get('mtk_only', 0):+,} 例。\n\n")
     errors = len(report["unresolved"])
     vendor = len(report["vendor_recording_failures"])
     playback = len(report["vendor_playback_failures"])
@@ -249,6 +257,7 @@ def render(report):
         f"## 全量進度\n\n{counts}\n\n{change}"
         f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作 `vkGetMemoryFdKHR`。"
         f"{layout_note}所有單向案例均保留 `cross_error` 及另一方向的讀回結果。"
+        "「僅 MTK 自播相同」指原廠未實作該 Vulkan 呼叫，MTK 錄製與自播的讀回均符合原生。這些案例計入已查，單獨列計。"
         f"{bda}"
         f"原生單次繪製逾 5 秒共 {slow} 例，未列入 Pass 或交叉檢查。"
         f"GLES 有 {timing} 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。"
