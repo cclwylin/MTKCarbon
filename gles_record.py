@@ -50,6 +50,8 @@ def environment(proxy, rgba=None):
         env["MTK_GLES_DEBUG_MAP"] = os.environ["MTK_GLES_DEBUG_MAP"]
     if os.environ.get("MTK_GLES_STATE_MAPS") == "1":
         env["MTK_GLES_STATE_MAPS"] = "1"
+    if os.environ.get("MTK_GLES_BLIT_PROBE") == "1":
+        env["MTK_GLES_BLIT_PROBE"] = "1"
     if rgba and "MTK_GLES_RECTS" in os.environ:
         env["MTK_GLES_RECTS"] = os.environ["MTK_GLES_RECTS"]
     if rgba:
@@ -156,6 +158,18 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
+        if code == 0x109:
+            # A delayed or absent error query cannot be attributed to a blit.
+            if offset + 52 > len(log):
+                raise ValueError("short GLES blit probe")
+            marker, error = struct.unpack_from("<II", log, offset + 44)
+            if marker != 0x10A or error not in (0, 0x500, 0x501, 0x502, 0x506):
+                raise ValueError("unverified GLES blit error")
+            commands += pack("I", 0x02000095) + log[offset + 4:offset + 44]
+            commands += pack("QI", 1, error) if error else pack("Q", 0)
+            commands += pack("IQI", 0x0200003C, 0, error)
+            offset += 52
+            continue
         if code == 0x102:
             # The native layer serialized an input GLES call.
             if offset + 8 > len(log):

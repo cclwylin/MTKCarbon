@@ -4,6 +4,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl32.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,6 +87,7 @@ bool configured = false;
 using Levels2D = std::map<GLint, std::pair<GLsizei, GLsizei>>;
 using Texture2D = std::shared_ptr<Levels2D>;
 std::map<GLuint, Texture2D> textures2D;
+std::map<GLuint, GLenum> textureTargets;
 std::map<GLuint, std::map<GLenum, Texture2D>> attachments2D;
 Texture2D texture2D(GLuint id) {
     auto &obj = textures2D[id];
@@ -1668,11 +1670,48 @@ GL_EVENT(glBindRenderbuffer, (GLenum t, GLuint id), (t, id),
          if (!id && (t == GL_INVALID_INDEX || t == GL_FRAMEBUFFER))
              Packet(5, t, id, uint64_t(1), uint32_t(GL_INVALID_ENUM));
          else if (id || graphics) recordGL(5, t, id))
+void recordRenderbufferStorage(GLenum target, GLenum fmt, GLsizei w, GLsizei h) {
+    if (!commands()) return;
+    GLenum error = GL_NO_ERROR;
+    if (target != GL_RENDERBUFFER || fmt == GL_INVALID_INDEX)
+        error = GL_INVALID_ENUM;
+    else if (w < 0 || h < 0 || std::max(w, h) > state(GL_MAX_RENDERBUFFER_SIZE))
+        error = GL_INVALID_VALUE;
+    if (error)
+        Packet(0x5e, target, fmt, w, h, uint64_t(1), error);
+    else
+        recordGL(0x5e, target, fmt, w, h);
+}
 GL_EVENT(glRenderbufferStorage, (GLenum t, GLenum fmt, GLsizei w, GLsizei h), (t, fmt, w, h),
-         recordGL(0x5e, t, fmt, w, h))
+         recordRenderbufferStorage(t, fmt, w, h))
+
+// Infer rejected attachments without consuming the application's GL error.
+// A rejected call must not replace the tracked readback attachment.
+GLenum attachmentError(GLenum target, GLenum slot) {
+    if (target == GL_INVALID_INDEX || slot == GL_INVALID_INDEX)
+        return GL_INVALID_ENUM;
+    return state(target == GL_READ_FRAMEBUFFER ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING)
+            ? GL_NO_ERROR : GL_INVALID_OPERATION;
+}
+void recordRenderbufferAttachment(GLenum target, GLenum slot, GLenum kind, GLuint id) {
+    if (!commands()) {
+        attach2D(target, slot, 0);
+        return;
+    }
+    GLenum error = attachmentError(target, slot);
+    if (!error && id && kind != GL_RENDERBUFFER)
+        error = GL_INVALID_ENUM;
+    if (!error && id && !gl<decltype(&glIsRenderbuffer)>("glIsRenderbuffer")(id))
+        error = GL_INVALID_OPERATION;
+    if (error)
+        Packet(0x2e, target, slot, kind, id, uint64_t(1), error);
+    else {
+        attach2D(target, slot, 0);
+        recordGL(0x2e, target, slot, kind, id);
+    }
+}
 GL_EVENT(glFramebufferRenderbuffer, (GLenum t, GLenum attach, GLenum target, GLuint id),
-         (t, attach, target, id), attach2D(t, attach, 0);
-         recordGL(0x2e, t, attach, target, id))
+         (t, attach, target, id), recordRenderbufferAttachment(t, attach, target, id))
 
 GL_EVENT(glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a), (r, g, b, a),
          event(16, r, g, b, a))
@@ -1846,10 +1885,14 @@ GL_EVENT(glUniformBlockBinding, (GLuint program, GLuint index, GLuint slot), (pr
 GL_EVENT(glMemoryBarrier, (GLbitfield flags), (flags), recordGL(0x10f, flags))
 GL_EVENT(glGenTextures, (GLsizei n, GLuint *ids), (n, ids), names(0x34, n, ids, true))
 GL_EVENT(glDeleteTextures, (GLsizei n, const GLuint *ids), (n, ids),
-         for (GLsizei i = 0; ids && i < n; ++i) textures2D.erase(ids[i]);
+         for (GLsizei i = 0; ids && i < n; ++i) {
+             textures2D.erase(ids[i]);
+             textureTargets.erase(ids[i]);
+         }
          names(0x21, n, ids, false))
 GL_EVENT(
     glBindTexture, (GLenum t, GLuint id), (t, id),
+    if (commands() && id) textureTargets.emplace(id, t);
     if (commands() && (id || graphics)) {
         GLint unit = state(GL_ACTIVE_TEXTURE);
         if (unit != activeTexture) {
@@ -1891,9 +1934,44 @@ extern "C" GLenum GL_APIENTRY glCheckFramebufferStatus(GLenum target) {
         Packet(14, target, noErrors, result);
     return result;
 }
+void recordTextureAttachment(GLenum target, GLenum slot, GLuint tex, GLint level,
+                             const GLenum *kind = nullptr) {
+    const GLuint tracked = kind && *kind != GL_TEXTURE_2D ? 0 : tex;
+    if (!commands()) {
+        attach2D(target, slot, tracked);
+        return;
+    }
+    GLenum error = attachmentError(target, slot);
+    if (!error && tex) {
+        const bool face = kind && *kind >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+                          *kind <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+        const auto bound = textureTargets.find(tex);
+        if (kind && (*kind == GL_INVALID_INDEX || *kind == GL_NONE))
+            error = GL_INVALID_ENUM;
+        else if (!gl<decltype(&glIsTexture)>("glIsTexture")(tex))
+            error = kind ? GL_INVALID_OPERATION : GL_INVALID_VALUE;
+        else if (bound != textureTargets.end() &&
+                 (kind ? bound->second != (face ? GL_TEXTURE_CUBE_MAP : *kind)
+                       : bound->second == GL_TEXTURE_BUFFER))
+            error = GL_INVALID_OPERATION;
+        else if (level < 0)
+            error = GL_INVALID_VALUE;
+        else if (kind && level > 0) {
+            const int limit = state(face ? GL_MAX_CUBE_MAP_TEXTURE_SIZE : GL_MAX_TEXTURE_SIZE);
+            if (*kind == GL_TEXTURE_2D_MULTISAMPLE || level >= 31 || !(limit >> level))
+                error = GL_INVALID_VALUE;
+        }
+    }
+    Packet packet(kind ? 0x2f : 0x1af, target, slot);
+    if (kind) packet.append(*kind);
+    packet.fields(tex, level, uint64_t(error != GL_NO_ERROR));
+    if (error)
+        packet.append(error);
+    else
+        attach2D(target, slot, tracked);
+}
 GL_EVENT(glFramebufferTexture2D, (GLenum t, GLenum attach, GLenum tgt, GLuint tex, GLint level),
-         (t, attach, tgt, tex, level), attach2D(t, attach, tgt == GL_TEXTURE_2D ? tex : 0);
-         recordGL(0x2f, t, attach, tgt, tex, level))
+         (t, attach, tgt, tex, level), recordTextureAttachment(t, attach, tex, level, &tgt))
 void recordReadBuffer(GLenum src) {
     if (!commands())
         return;
@@ -2008,11 +2086,11 @@ GL_EVENT(glSamplerParameterf, (GLuint id, GLenum key, GLfloat value), (id,key,va
 GL_EVENT(glFramebufferParameteri, (GLenum target, GLenum pname, GLint param),
          (target, pname, param), recordGL(0x100, target, pname, param))
 GL_EVENT(glFramebufferTexture, (GLenum t, GLenum a, GLuint tex, GLint level),
-         (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
+         (t, a, tex, level), recordTextureAttachment(t, a, tex, level))
 GL_EVENT(glFramebufferTextureEXT, (GLenum t, GLenum a, GLuint tex, GLint level),
-         (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
+         (t, a, tex, level), recordTextureAttachment(t, a, tex, level))
 GL_EVENT(glFramebufferTextureOES, (GLenum t, GLenum a, GLuint tex, GLint level),
-         (t, a, tex, level), attach2D(t, a, tex); recordGL(0x1af, t, a, tex, level))
+         (t, a, tex, level), recordTextureAttachment(t, a, tex, level))
 GL_EVENT(glFramebufferTextureLayer, (GLenum t, GLenum a, GLuint tex, GLint level, GLint layer),
          (t,a,tex,level,layer), attach2D(t, a, tex); recordGL(172,t,a,tex,level,layer))
 GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
@@ -2081,10 +2159,25 @@ GL_EVENT(glDrawBuffers, (GLsizei n, const GLenum *p), (n, p), if (commands()) {
     if (error) rec.fields(uint64_t(1), error);
     else rec.append(noErrors);
 })
+// The negative blit probes call glGetError immediately after every blit.
+// Preserve that result without guessing attachment formats or consuming
+// the application error. Other workloads still record blits immediately.
+static bool awaitingBlitError = false;
+static GLenum GL_APIENTRY probeGetError() {
+    GLenum error = gl<decltype(&glGetError)>("glGetError")();
+    if (awaitingBlitError) {
+        event(0x10au, error);
+        awaitingBlitError = false;
+    }
+    return error;
+}
 GL_EVENT(glBlitFramebuffer,(GLint ax,GLint ay,GLint bx,GLint by,GLint cx,GLint cy,GLint dx,GLint dy,
                             GLbitfield mask, GLenum filter),
          (ax,ay,bx,by,cx,cy,dx,dy,mask,filter),
-         recordGL(149,ax,ay,bx,by,cx,cy,dx,dy,mask,filter))
+         if (commands() && std::getenv("MTK_GLES_BLIT_PROBE")) {
+             event(0x109u, ax,ay,bx,by,cx,cy,dx,dy,mask,filter);
+             awaitingBlitError = true;
+         } else recordGL(149,ax,ay,bx,by,cx,cy,dx,dy,mask,filter))
 GL_EVENT(glRenderbufferStorageMultisample,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h),
          (t,samples,fmt,w,h),recordGL(212,t,samples,fmt,w,h))
@@ -2242,6 +2335,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glTransformFeedbackVaryings);
     HOOK(glDrawBuffers);
     HOOK(glBlitFramebuffer);
+    if (!std::strcmp(name, "glGetError") && std::getenv("MTK_GLES_BLIT_PROBE"))
+        return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
     HOOK(glTexImage3D);

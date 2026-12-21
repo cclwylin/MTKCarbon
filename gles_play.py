@@ -565,7 +565,6 @@ DRAW_APIS = {
 SCALAR = {
     0: ("ActiveTexture", "u"),
     0x35: ("GenerateMipmap", "u"),
-    0x95: ("BlitFramebuffer", "iiiiiiiiuu"),
     0xA8: ("EndQuery", "u"),
     0x8F: ("BeginTransformFeedback", "u"),
     0xA9: ("EndTransformFeedback", ""),
@@ -899,6 +898,7 @@ class Player:
             0x6E,
             0x2F,
             0x2E,
+            0x1AF,
             0x5E,
             14,
             0xDA,
@@ -1049,6 +1049,20 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
+        elif op == 0x95:  # glBlitFramebuffer
+            args = s.get("8i2I")
+            errors = s.get("Q")
+            if errors:
+                mask, filt = args[-2:]
+                expected = s.get()
+                # Format, sample-count and completeness failures depend on
+                # actual FBO state. Execute the call and check the GL error.
+                allowed = ((0x501,) if mask & ~0x4500 else
+                           (0x500,) if filt not in (0x2600, 0x2601) else (0x502, 0x506))
+                require(errors == 1 and expected in allowed, "invalid blit error")
+                self.buffer_probe_error("glBlitFramebuffer", "iiiiiiiiuu", args, expected)
+            else:
+                c.fn("glBlitFramebuffer", "iiiiiiiiuu")(*args)
         elif op == 0xD3:  # glReadBuffer
             src, errors = s.get("IQ")
             if errors:
@@ -1088,12 +1102,6 @@ class Player:
             s.take(8 + 8 * bool(out))
         elif op == 0x41:
             self.program_query()
-        elif op == 0x1AF:  # glFramebufferTextureEXT
-            target, slot, tex, level, errors = s.get("IIIiQ")
-            require(not errors and (not tex or tex in c.textures), "invalid framebuffer texture")
-            live = c.textures.get(tex, 0)
-            c.fn("glFramebufferTexture", "uuui")(target, slot, live, level)
-            c.attach_2d(target, slot, live if live in c.levels_2d else 0)
         elif op == 0x100:
             target, pname, param, errors = s.get("IIiQ")
             # Width, height, layers, samples and fixed sample locations for
@@ -1531,9 +1539,13 @@ class Player:
             c.fn("glGetPointerv", "up")(pname, C.byref(actual))
             require(actual.value == (local if expected else None), "debug pointer differs")
         elif op == 0x23E:
-            s.take(12)
+            source, kind, severity = s.get("3I")
             require(s.get("IQ") == (0, 0), "debug message IDs")
-            s.take(12)
+            enabled, errors = s.get("IQ")
+            require(not errors and enabled in (0, 1), "invalid debug message filter")
+            # dEQP filters out non-error diagnostics such as the Mesa warning
+            # emitted by glCheckFramebufferStatus on an incomplete framebuffer.
+            c.fn("glDebugMessageControl", "uuuipb")(source, kind, severity, 0, None, enabled)
         elif op in (0xF9, 0x136, 0x137, 0x138, 0x139):
             self.vertex_binding(op)
         elif op in (140, 0xF4):
@@ -2248,8 +2260,7 @@ class Player:
             c.attach_2d(target, slot, c.textures.get(tex, 0))
         elif op in (0x5E, 0xD4):
             if op == 0x5E:
-                args = s.get("4I")
-                require(0 < args[2] <= 4096 and 0 < args[3] <= 4096, "renderbuffer extent")
+                args = s.get("IIii")
                 name, fmt = "glRenderbufferStorage", "uuii"
             else:
                 args = s.get("5I")
@@ -2261,38 +2272,54 @@ class Player:
             require(errors <= 1, "multiple renderbuffer storage errors")
             expected = s.get() if errors else 0
             require(not errors or expected, "empty renderbuffer storage error")
+            if op == 0x5E and not all(0 < n <= 4096 for n in args[2:]):
+                # Never permit a recorded error to authorize a large allocation.
+                # The live driver must also reject this signed extent.
+                require(expected == 0x501 and args[0] == 0x8D41, "renderbuffer extent")
+                limit = c.binding(0x84E8)  # GL_MAX_RENDERBUFFER_SIZE
+                require(limit and any(n < 0 or n > limit for n in args[2:]), "renderbuffer extent")
+                self.buffer_probe_error(name, fmt, args, expected)
+                return
             c.fn(name, fmt)(*args)
             require(
                 c.fn("glGetError", "", U)() == expected,
                 "renderbuffer storage error differs from capture",
             )
             return
-        elif op in (0x2E, 0x2F):
-            target, attachment, kind, obj = s.get("4I")
-            texture = op == 0x2F
+        elif op in (0x2E, 0x2F, 0x1AF):
+            target, attachment = s.get("II")
+            kind = s.get() if op != 0x1AF else None
+            obj = s.get()
+            texture = op != 0x2E
             level = s.get("i") if texture else None
             errors = s.get("Q")
             require(errors <= 1, "multiple framebuffer attachment errors")
             expected = s.get() if errors else 0
+            require(not errors or expected in (0x500, 0x501, 0x502), "invalid attachment error")
             objects = c.textures if texture else c.rbos
             if obj and obj not in objects:
-                # A negative API probe can deliberately reference a nonexistent
-                # object. Reproduce that only if the packet recorded an error.
+                # Replay a nonexistent name only for an explicitly rejected attachment.
                 live = 0xFFFFFFFF
                 query = "glIsTexture" if texture else "glIsRenderbuffer"
-                require(expected and not c.fn(query, "u", B)(live), "unknown attachment")
+                require(expected and live not in objects.values() and not c.fn(query, "u", B)(live),
+                        "unknown attachment")
             else:
                 live = objects.get(obj, 0)
-            if texture:
-                c.fn("glFramebufferTexture2D", "uuuui")(target, attachment, kind, live, level)
+            if op == 0x1AF:
+                name, fmt, args = "glFramebufferTexture", "uuui", (target, attachment, live, level)
+            elif texture:
+                name, fmt = "glFramebufferTexture2D", "uuuui"
+                args = (target, attachment, kind, live, level)
             else:
-                c.fn("glFramebufferRenderbuffer", "uuuu")(target, attachment, kind, live)
-            require(
-                c.fn("glGetError", "", U)() == expected,
-                "framebuffer attachment error differs from capture",
-            )
-            if not expected:
-                c.attach_2d(target, attachment, live if texture and kind == 0x0DE1 else 0)
+                name, fmt = "glFramebufferRenderbuffer", "uuuu"
+                args = (target, attachment, kind, live)
+            if expected:
+                self.buffer_probe_error(name, fmt, args, expected)
+                return
+            c.fn(name, fmt)(*args)
+            c.check()
+            tracked = live in c.levels_2d if op == 0x1AF else texture and kind == 0x0DE1
+            c.attach_2d(target, attachment, live if tracked else 0)
             return
         elif op == 14:
             target, errors = s.get("IQ")

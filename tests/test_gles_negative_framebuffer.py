@@ -73,3 +73,39 @@ class NegativeFramebuffer(unittest.TestCase):
             self.probe(0xD3, struct.pack("<I", 0x405), 0x502)
         with self.assertRaisesRegex(ValueError, "error mismatch"):
             self.probe(0xD3, struct.pack("<I", 0x8CE0), 0x502, actual=0)
+
+    def test_failed_attachments_preserve_tracked_images(self):
+        self.ctx.attach_2d = Mock()
+        self.ctx.textures = {1: 51}
+        self.probe(0x1AF, struct.pack("<IIIi", 0xFFFFFFFF, 0x8CE0, 1, 0), 0x500)
+        self.driver["glFramebufferTexture"].assert_called_once_with(0xFFFFFFFF, 0x8CE0, 51, 0)
+        self.probe(0x2F, struct.pack("<IIIIi", 0x8D40, 0x8CE0, 0xDE1, 1, -1), 0x501)
+        self.driver["glFramebufferTexture2D"].assert_called_once_with(0x8D40, 0x8CE0, 0xDE1, 51, -1)
+        self.probe(0x2E, struct.pack("<IIII", 0x8D40, 0x8CE0, 0xFFFFFFFF, 2), 0x500)
+        self.driver["glFramebufferRenderbuffer"].assert_called_once_with(0x8D40, 0x8CE0, 0xFFFFFFFF, 43)
+        self.ctx.attach_2d.assert_not_called()
+
+    def test_missing_texture_requires_unused_live_name_and_matching_error(self):
+        args = struct.pack("<IIIi", 0x8D40, 0x8CE0, 29, 0)
+        self.driver["glIsTexture"].return_value = 0
+        self.probe(0x1AF, args, 0x501)
+        self.driver["glFramebufferTexture"].assert_called_once_with(0x8D40, 0x8CE0, 0xFFFFFFFF, 0)
+        with self.assertRaisesRegex(ValueError, "error mismatch"):
+            self.probe(0x1AF, args, 0x501, actual=0)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            self.probe(0x1AF, args, 0x501, query=0x502)
+        self.driver["glIsTexture"].return_value = 1
+        with self.assertRaisesRegex(ValueError, "unknown attachment"):
+            self.probe(0x1AF, args, 0x501)
+
+    def test_rejected_renderbuffer_extent_requires_live_limit(self):
+        self.bindings[0x84E8] = 16384
+        storage = self.driver["glRenderbufferStorage"]
+        for w, h in ((-1, 1), (1, -1), (16385, 16385)):
+            self.probe(0x5E, struct.pack("<IIii", 0x8D41, 0x8056, w, h), 0x501)
+            storage.assert_called_with(0x8D41, 0x8056, w, h)
+        storage.reset_mock()
+        for width, error in ((16384, 0x501), (0, 0x501), (-1, 0x500)):
+            with self.assertRaisesRegex(ValueError, "renderbuffer extent"):
+                self.probe(0x5E, struct.pack("<IIii", 0x8D41, 0x8056, width, 1), error)
+        storage.assert_not_called()

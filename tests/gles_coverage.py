@@ -466,6 +466,9 @@ def cross_environment(name):
         )
     if name.startswith("dEQP-GLES31.functional.compute."):
         env["MESA_GLES_VERSION_OVERRIDE"] = "3.1"
+    if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
+            and name.endswith((".buffer.blit_framebuffer", ".buffer.blit_framebuffer_multisample"))):
+        env["MTK_GLES_BLIT_PROBE"] = "1"
     return env
 
 
