@@ -586,10 +586,16 @@ def cross_environment(name):
     if re.fullmatch(r"dEQP-GLES2\.functional\.state_query\.shader\.current_vertex_attrib_"
                     r"(initial|float|float_to_int)", name):
         env["MTK_GLES_ATTRIB_QUERY"] = "1"
+    # GLES3 indexed blend and color-mask tests check EXT_draw_buffers_indexed
+    # before querying state, even when the entry points are available in core.
+    indexed_draw_buffer = re.fullmatch(
+        r"dEQP-GLES3\.functional\.state_query\.indexed\.(?:blend_isenabledi|"
+        r"(?:color_mask|blend_func|blend_equation(?:_advanced)?)_getinteger(?:64)?i_v)", name
+    )
     # Hiding either extension family lowers Mesa to GLSL ES 3.10.
     # These groups compile #version 320 es shaders or check the actual
     # Android Extension Pack, including both of the hidden EXT names.
-    if not name.startswith((
+    if not indexed_draw_buffer and not name.startswith((
         "dEQP-GLES31.functional.shaders.", "dEQP-GLES31.functional.tessellation.",
         "dEQP-GLES31.functional.image_load_store.",
         "dEQP-GLES31.functional.synchronization.",
@@ -1387,7 +1393,7 @@ def describe(summary, totals, stages):
             "",
             (
                 "交叉測試會停用 Mesa 的 OES/EXT draw_buffers_indexed 及 primitive_bounding_box 擴充，以避開原廠播放器不支援的狀態重設。"
-                "primitive_bounding_box、draw_buffers_indexed 和 GLES31 的 shaders、tessellation、image_load_store、synchronization、geometry_shading、tessellation_geometry_interaction、sample_shading、separate_shader.validation.es32、texture.format、texture.texture_buffer、blend_equation_advanced 保留原設定。compute 組另指定 GLES 3.1。"
+                "primitive_bounding_box、draw_buffers_indexed、GLES3 的索引混色與色彩遮罩查詢，以及 GLES31 的 shaders、tessellation、image_load_store、synchronization、geometry_shading、tessellation_geometry_interaction、sample_shading、separate_shader.validation.es32、texture.format、texture.texture_buffer、blend_equation_advanced 保留原設定。compute 組另指定 GLES 3.1。"
                 "GLES31 的 `debug.negative_coverage` 在三種模式下測試 `shader.link_compute_shader`、"
                 "`fragment.blend_funci`、`fragment.blend_func_separatei` 和 `vertex_array.draw_*` 時均保留原生擴充。"
                 "同一案例的原生讀回與兩次錄製使用相同覆寫。原廠圖像播放透過 `MTK_GLES_RGBA8=1`、`MTK_GLES_D24S8=1` 選用相同格式，避免預設選中 RGB10_A2 或無深度緩衝的設定。"

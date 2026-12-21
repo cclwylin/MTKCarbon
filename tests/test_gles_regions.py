@@ -109,6 +109,23 @@ class ShaderEnvironmentTests(unittest.TestCase):
                 self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "validation.es31." + case))
         self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "pipeline.same_uniform_single_program"))
 
+    def test_gles3_indexed_draw_buffer_queries_keep_native_extensions(self):
+        prefix = "dEQP-GLES3.functional.state_query.indexed."
+        cases = ["blend_isenabledi"] + [
+            f"{state}_get{getter}i_v"
+            for state in ("blend_func", "blend_equation", "blend_equation_advanced", "color_mask")
+            for getter in ("integer", "integer64")
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                env = cross_environment(prefix + case)
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+                self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + case + "_other"))
+        for case in ("uniform_buffer_binding", "transform_feedback_buffer_start_size",
+                     "color_mask_getbooleani_v", "blend_getintegeri_v"):
+            self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + case))
+
     def test_indexed_blend_needs_draw_buffer_extensions(self):
         prefix = "dEQP-GLES31.functional.state_query.indexed."
         for pname in ("blend_func", "blend_equation", "blend_equation_advanced"):
