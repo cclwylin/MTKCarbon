@@ -57,7 +57,7 @@ def environment(proxy, rgba=None):
     for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
                   "MTK_GLES_TEXPARAM_PROBE",
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE",
-                  "MTK_GLES_INDIRECT_PROBE"):
+                  "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if "MTK_GLES_BUFFER_READ" in env:
@@ -210,7 +210,42 @@ def indirect_draw_probe(payload, error):
     return packet + pack("Q", offset)
 
 
+def shader_error_packet(op, a, b, c, error, binary=None):
+    """Preserve a rejected call followed by the application's glGetError."""
+    if not a or (c and op not in (0xD1, 0xD2)):
+        raise ValueError("invalid GLES shader probe arguments")
+    if op == 0xBB and b <= 16 << 20 and error == 0x502:
+        # Rejected exports have pointer tokens but no outputs.
+        args = pack("IIQQQ", a, b, PTR, PTR, PTR)
+    elif op == 0xD1 and binary and c == len(binary) and (b, error) in (
+            (0x875F, 0x502), (0xFFFFFFFF, 0x500)):
+        args = pack("IIQQ", a, b, PTR, c) + binary + bytes(-c & 3) + pack("I", c)
+    elif op == 26 and a == 0xFFFFFFFF and not b and error == 0x500:
+        args = pack("I", a)
+    elif op == 98 and ((b == 0 and error in (0x501, 0x502)) or (b == 0xFFFFFFFF and error == 0x501)):
+        args = pack("IIQQ", a, b, 0, 0)
+    elif op in (20, 30, 32, 89, 130, 131) and not b and error in (0x501, 0x502):
+        args = pack("I", a)
+    elif op in (1, 37) and b and (error in (0x501, 0x502) or (op == 1 and not error)):
+        # The first valid attach precedes the duplicate-attachment error.
+        args = pack("II", a, b)
+    elif op == 0xD2 and ((b == 0x8257 and c == 1 and error in (0x501, 0x502))
+                         or (b == 0xFFFFFFFF and c == 1 and error == 0x500)
+                         or (b == 0x8257 and c == 2 and error == 0x501)):
+        args = pack("III", a, b, c)
+    elif op == 97 and b == 0xFFFFFFFF and error == 0x500:
+        # The only supported binary probe passes one shader and no binary.
+        args = pack("IQQIIQI", 1, PTR, 1, a, b, 0, 0)
+    else:
+        raise ValueError("unverified GLES shader probe error")
+    result = pack("I", 0) if op == 26 else b""
+    errors = pack("QI", 1, error) if error else pack("Q", 0)
+    return (pack("I", 0x02000000 | op) + args + errors
+            + result + pack("IQI", 0x0200003C, 0, error))
+
+
 def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
+           shader_probe=False,
            buffer_upload="sub_data", buffer_usage=0x88E5):
     if buffer_read:
         # GL_STREAM, STATIC and DYNAMIC, each with DRAW, READ or COPY.
@@ -242,6 +277,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
     swap = egl(20, "QQII", DISPLAY, SURFACE, OK, 1)
     presented = False
     rejected_indirect = False
+    rejected_shader = False
+    shader_binary = None
     commands = bytearray()
     map_reads = []
     map_queries = []
@@ -264,6 +301,16 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
+        if code == 0x112:
+            if not shader_probe or offset + 28 > len(log):
+                raise ValueError("unexpected or truncated GLES shader probe")
+            op, a, b, c, marker, error = struct.unpack_from("<6I", log, offset + 4)
+            if marker != 0x10A:
+                raise ValueError("missing GLES shader probe error")
+            commands += shader_error_packet(op, a, b, c, error, shader_binary)
+            rejected_shader |= bool(error)
+            offset += 28
+            continue
         if code == 0x110:
             packet, offset = texture_upload_probe(log, offset)
             commands += packet
@@ -312,6 +359,14 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             if length < 12 or length % 4 or end > len(log) or log[offset + 11] != 2:
                 raise ValueError("invalid GLES packet")
             op = struct.unpack_from("<I", log, offset + 8)[0] & 0xFFFFFF
+            if op == 0xBB:
+                if not shader_probe or length < 60:
+                    raise ValueError("unexpected GLES program binary export")
+                key, cap, lp, fp, ptr, errs, size, fmt, n = struct.unpack_from("<II4QIIQ", log, offset + 12)
+                if (not key or not lp or not fp or not ptr or errs or fmt != 0x875F or
+                        not 0 < cap == size == n <= 16 << 20 or length != 60 + ((n + 3) & ~3)):
+                    raise ValueError("invalid GLES program binary export")
+                shader_binary = log[offset + 68:offset + 68 + n]
             if op in (0x21B, 0x21C):
                 if length != (24 if op == 0x21B else 40) or any(log[end-8:end]):
                     raise ValueError("invalid texture buffer packet")
@@ -500,6 +555,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             commands += pack("I", 0x02000000 | code) + payload + bytes(8)
     if indirect_probe and not rejected_indirect:
         raise ValueError("missing GLES indirect draw probe")
+    if shader_probe and not rejected_shader:
+        raise ValueError("missing GLES shader probe")
     if dispatched and drawn and (typed or not seen):
         raise ValueError("mixed graphics and compute workloads are unsupported")
     if buffer_read:
@@ -553,6 +610,7 @@ def record(command, out, rgba=None, frames=1):
             buffer_usage=int(env.get("MTK_GLES_BUFFER_USAGE", str(0x88E5))),
             format_probe=os.getenv("MTK_GLES_FORMAT_PROBE") == "1",
             indirect_probe=env.get("MTK_GLES_INDIRECT_PROBE") == "1",
+            shader_probe=env.get("MTK_GLES_SHADER_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
             raise ValueError("incomplete GLES live output")

@@ -903,6 +903,8 @@ class Player:
             s.manifest(True)
             return
         require(self.current and c.context, "GLES command outside context")
+        if op in (1, 20, 26, 30, 32, 37, 89, 97, 98, 130, 131, 0xD2) and self.rejected_shader_call(op):
+            return
         if op in SCALAR:
             name, fmt = SCALAR[op]
             if fmt.startswith("b"):
@@ -2280,12 +2282,33 @@ class Player:
         s, c = self.s, self.ctx
         key = s.get()
         program = c.objects.get(key)
-        require(
-            program and c.fn("glIsProgram", "u", B)(program),
-            "unknown GLES binary program",
-        )
+        require(program, "unknown GLES binary program")
+        is_program = c.fn("glIsProgram", "u", B)(program)
+
+        def reject(name, fmt, args, expected):
+            require(s.get() == expected and
+                    s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
+                    "missing or inconsistent program binary error")
+            self.buffer_probe_error(name, fmt, args, expected)
+
         if op == 0xBB:  # glGetProgramBinary
+            require(is_program, "unknown GLES binary program")
             capacity, length_ptr, format_ptr, data_ptr, errors = s.get("I4Q")
+            if errors:
+                require(errors == 1 and length_ptr and format_ptr and data_ptr and capacity <= 16 << 20,
+                        "invalid rejected program binary export")
+                size, linked = I(-1), I(-1)
+                query = c.fn("glGetProgramiv", "uup")
+                query(program, 0x8B82, C.byref(linked))
+                query(program, 0x8741, C.byref(size))
+                # PVR can report a zero length even for a linked Mesa program.
+                # Validate each call actually present against the live size.
+                require((linked.value == 0 and not capacity) or
+                        (linked.value == 1 and size.value > 0 and capacity in (0, size.value - 1)),
+                        "unexpected program binary capacity")
+                args = (program, capacity, C.byref(I()), C.byref(U()), C.create_string_buffer(max(1, capacity)))
+                reject("glGetProgramBinary", "uippp", args, 0x502)
+                return
             require(
                 length_ptr
                 and format_ptr
@@ -2322,8 +2345,20 @@ class Player:
         recorded = s.blob()
         length, errors = s.get("IQ")
         origin, local_format, data = c.program_binary
+        if errors:
+            require(errors == 1 and length == len(data) and recorded == data,
+                    "rejected program binary differs from local export")
+            if fmt == 0xFFFFFFFF:
+                require(is_program, "invalid binary format probe target")
+                expected = 0x500
+            else:
+                require(not is_program and fmt == local_format and c.fn("glIsShader", "u", B)(program),
+                        "invalid binary shader probe target")
+                expected = 0x502
+            reject("glProgramBinary", "uupi", (program, fmt, data, length), expected)
+            return
         require(
-            not errors
+            is_program
             and program == origin
             and fmt == local_format
             and length == len(data)
@@ -3799,6 +3834,83 @@ class Player:
         require(c.fn("glGetError", "", U)() == expected, "glGetProgramiv error mismatch")
         if not errors:
             require(value.value == recorded, "glGetProgramiv result mismatch")
+
+    def rejected_shader_call(self, op):
+        """Replay a recorded failure without publishing an object or a successful state change."""
+        s, c = self.s, self.ctx
+        if op == 98 and s.data[s.pos + 8:s.pos + 16] != bytes(8):
+            return False  # normal glShaderSource has a non-null string array
+        size = {1: 8, 37: 8, 97: 40, 98: 24, 0xD2: 12}.get(op, 4)
+        if s.data[s.pos + size:s.pos + size + 8] != struct.pack("<Q", 1):
+            return False
+        offset = s.pos + size + 8
+        require(len(s.data) >= offset + 4, "truncated shader error")
+        recorded = struct.unpack_from("<I", s.data, offset)[0]
+        following = offset + 4 + (4 if op == 26 else 0)
+        require(recorded in (0x500, 0x501, 0x502)
+                and s.data[following:following + 16] == struct.pack("<IQI", 0x0200003C, 0, recorded),
+                "missing or inconsistent shader error query")
+
+        def live(key):
+            require(key and key in c.objects, "unknown shader probe name")
+            obj = c.objects[key]
+            # A deleted name can be reused as a different object type.
+            shader = c.fn("glIsShader", "u", B)(obj)
+            program = c.fn("glIsProgram", "u", B)(obj)
+            require(not (shader and program), "ambiguous shader probe name")
+            return obj, "shader" if shader else "program" if program else None
+
+        result = None
+        if op == 26:
+            stage = s.get()
+            require(stage == 0xFFFFFFFF, "invalid rejected shader stage")
+            name, fmt, args, expected, result = "glCreateShader", "u", (stage,), 0x500, U
+        elif op == 97:
+            count, token, n, key, fmt_id, data, length = s.get("iQQIIQi")
+            require(count == n == 1 and token and fmt_id == 0xFFFFFFFF and not data and not length,
+                    "invalid shader binary probe")
+            obj, kind = live(key)
+            require(kind == "shader" and not c.binding(0x8DF9), "unexpected shader binary formats")
+            name, fmt, args, expected = "glShaderBinary", "ipupi", (1, (U * 1)(obj), fmt_id, None, 0), 0x500
+        elif op == 98:
+            key, count, strings, lengths = s.get("IiQQ")
+            require(count in (-1, 0) and not strings and not lengths, "invalid shader source probe")
+            obj, kind = live(key)
+            require((kind == "shader") == (count == -1), "unexpected shader source object")
+            name, fmt, args = "glShaderSource", "uipp", (obj, count, None, None)
+            expected = 0x502 if kind == "program" else 0x501
+        elif op in (1, 37):
+            program, ptype = live(s.get())
+            shader, stype = live(s.get())
+            if ptype == "program" and stype == "shader":
+                attached = c.program_shaders.get(program, set())
+                require(bool(attached) if op == 1 else shader not in attached,
+                        "unexpected shader attachment state")
+            name = "glAttachShader" if op == 1 else "glDetachShader"
+            fmt, args, expected = "uu", (program, shader), 0x501 if not ptype or not stype else 0x502
+        elif op == 0xD2:
+            key, param, value = s.get("IIi")
+            obj, kind = live(key)
+            if kind == "program":
+                require((param, value) in ((0xFFFFFFFF, 1), (0x8257, 2)), "unexpected program parameter")
+                expected = 0x500 if param == 0xFFFFFFFF else 0x501
+            else:
+                require((param, value) == (0x8257, 1), "invalid program parameter probe")
+                expected = 0x502 if kind else 0x501
+            name, fmt, args = "glProgramParameteri", "uui", (obj, param, value)
+        else:
+            obj, kind = live(s.get())
+            name = {20: "glCompileShader", 30: "glDeleteProgram", 32: "glDeleteShader",
+                    89: "glLinkProgram", 130: "glUseProgram", 131: "glValidateProgram"}[op]
+            if kind == ("shader" if op in (20, 32) else "program"):
+                require(op in (89, 130) and c.binding(0x8E24) and not c.binding(0x8E23),
+                        "unexpected live shader or program")
+            fmt, args, expected = "u", (obj,), 0x502 if kind else 0x501
+        require(s.get("QI") == (1, expected), "invalid recorded shader error")
+        if op == 26:
+            require(not s.get(), "failed shader creation returned a name")
+        self.buffer_probe_error(name, fmt, args, expected, result)
+        return True
 
     def shader(self, op):
         s, c = self.s, self.ctx

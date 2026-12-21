@@ -15,6 +15,7 @@
 #include <string>
 
 namespace {
+GLint state(GLenum key);
 using Proc = __eglMustCastToProperFunctionPointerType;
 void *eglLibrary() {
     static void *handle = [] {
@@ -699,11 +700,23 @@ static bool shaderStage(GLenum type) {
         return false;
     return true;
 }
+// Negative probes defer their error field until the application's own glGetError.
+static bool awaitingProbeError = false;
+static bool shaderProbe() {
+    return commands() && std::getenv("MTK_GLES_SHADER_PROBE");
+}
+static void rejectShaderCall(uint32_t op, GLuint a, GLuint b = 0, GLuint c = 0) {
+    event(0x112u, op, a, b, c);
+    awaitingProbeError = true;
+}
 extern "C" GLuint GL_APIENTRY glCreateShader(GLenum type) {
     GLuint id = gl<decltype(&glCreateShader)>("glCreateShader")(type);
     if (commands()) {
         if (!shaderStage(type)) {
-            event(0x105u);
+            if (shaderProbe() && type == 0xffffffffu && !id)
+                rejectShaderCall(26, type);
+            else
+                event(0x105u);
             return id;
         }
         Packet(26, type, noErrors, id);
@@ -735,6 +748,10 @@ extern "C" void GL_APIENTRY glShaderSource(GLuint shader, GLsizei count, const G
     gl<decltype(&glShaderSource)>("glShaderSource")(shader, count, src, lengths);
     if (!commands())
         return;
+    if (shaderProbe() && (count == 0 || count == -1) && !src && !lengths) {
+        rejectShaderCall(98, shader, uint32_t(count));
+        return;
+    }
     Packet packet(98, shader, count);
     if (!shaderSources(packet, count, src, lengths)) {
         event(0xffffffffu);
@@ -749,6 +766,11 @@ extern "C" void GL_APIENTRY glCompileShader(GLuint shader) {
     gl<decltype(&glCompileShader)>("glCompileShader")(shader);
     if (!commands())
         return;
+    if (shaderProbe() && !gl<decltype(&glIsShader)>("glIsShader")(shader)) {
+        // Do not emit an additional error by querying a nonexistent object.
+        rejectShaderCall(20, shader);
+        return;
+    }
     GLint success = 0;
     gl<decltype(&glGetShaderiv)>("glGetShaderiv")(shader, GL_COMPILE_STATUS, &success);
     // A failed compile can be the expected result of a preprocessor test.
@@ -922,6 +944,13 @@ extern "C" void GL_APIENTRY glLinkProgram(GLuint program) {
     gl<decltype(&glLinkProgram)>("glLinkProgram")(program);
     if (!commands())
         return;
+    if (shaderProbe() && (!gl<decltype(&glIsProgram)>("glIsProgram")(program) ||
+                          (state(GL_TRANSFORM_FEEDBACK_ACTIVE) &&
+                           GLuint(state(GL_CURRENT_PROGRAM)) == program))) {
+        // An invalid operation has no linker output to query or reflect.
+        rejectShaderCall(89, program);
+        return;
+    }
     const auto info = gl<decltype(&glGetProgramiv)>("glGetProgramiv");
     GLint success = -1;
     info(program, GL_LINK_STATUS, &success);
@@ -1197,7 +1226,6 @@ static size_t pixelBytes(GLsizei w, GLsizei h, GLenum fmt, GLenum type, GLsizei 
     return total <= maxBuffer ? total : 0;
 }
 namespace {
-GLint state(GLenum key);
 
 // Preserve the application's error flag. Classify only rejected transfers
 // whose arguments or current texture / unpack state establish the failure.
@@ -1518,8 +1546,6 @@ bool supportedDrawMode(GLenum mode) {
     return mode <= GL_TRIANGLE_FAN || mode == GL_PATCHES ||
            (mode >= GL_LINES_ADJACENCY && mode <= GL_TRIANGLE_STRIP_ADJACENCY);
 }
-// Negative probes defer their error field until the application's own glGetError.
-bool awaitingProbeError = false;
 void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
     dirty = true;
     if (!commands())
@@ -2028,12 +2054,22 @@ GL_EVENT(glDisable, (GLenum x), (x), if (cap(x)) event(38, x))
 GL_EVENT(glScissor, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h), event(96, x, y, w, h))
 GL_EVENT(glViewport, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h), event(141, x, y, w, h))
 GL_EVENT(glAttachShader, (GLuint program, GLuint shader), (program, shader),
-         recordGL(1, program, shader))
+         if (shaderProbe()) rejectShaderCall(1, program, shader);
+         else recordGL(1, program, shader))
 GL_EVENT(glDetachShader, (GLuint program, GLuint shader), (program, shader),
-         recordGL(37, program, shader))
+         if (shaderProbe()) rejectShaderCall(37, program, shader);
+         else recordGL(37, program, shader))
 GL_EVENT(glProgramParameteri, (GLuint program, GLenum pname, GLint value), (program, pname, value),
-         recordGL(0xd2, program, pname, value))
-GL_EVENT(glUseProgram, (GLuint id), (id), if (id || compute || graphics) recordGL(130, id))
+         if (shaderProbe() && (!gl<decltype(&glIsProgram)>("glIsProgram")(program) ||
+                               pname == 0xffffffffu || (value != 0 && value != 1)))
+             rejectShaderCall(0xd2, program, pname, value);
+         else recordGL(0xd2, program, pname, value))
+GL_EVENT(glUseProgram, (GLuint id), (id),
+         if (shaderProbe() && id && (!gl<decltype(&glIsProgram)>("glIsProgram")(id) ||
+                                     (state(GL_TRANSFORM_FEEDBACK_ACTIVE) &&
+                                      !state(GL_TRANSFORM_FEEDBACK_PAUSED))))
+             rejectShaderCall(130, id);
+         else if (id || compute || graphics) recordGL(130, id))
 GL_EVENT(glGenProgramPipelines, (GLsizei n, GLuint *ids), (n, ids), names(0x101, n, ids, true))
 GL_EVENT(glDeleteProgramPipelines, (GLsizei n, const GLuint *ids), (n, ids),
          names(0xfb, n, ids, false))
@@ -2043,8 +2079,72 @@ GL_EVENT(glUseProgramStages, (GLuint pipeline, GLbitfield stages, GLuint program
 GL_EVENT(glActiveShaderProgram, (GLuint pipeline, GLuint program), (pipeline, program),
          usedActiveShaderProgram = true; recordGL(0xf6, pipeline, program))
 GL_EVENT(glValidateProgramPipeline, (GLuint pipeline), (pipeline), recordGL(0x135, pipeline))
-GL_EVENT(glDeleteShader, (GLuint id), (id), recordGL(32, id))
-GL_EVENT(glDeleteProgram, (GLuint id), (id), recordGL(30, id))
+extern "C" void GL_APIENTRY glDeleteShader(GLuint id) {
+    const bool rejected = shaderProbe() && id && !gl<decltype(&glIsShader)>("glIsShader")(id);
+    gl<decltype(&glDeleteShader)>("glDeleteShader")(id);
+    if (rejected)
+        rejectShaderCall(32, id);
+    else
+        recordGL(32, id);
+}
+GL_EVENT(glShaderBinary, (GLsizei count, const GLuint *ids, GLenum format, const void *data, GLsizei length),
+         (count, ids, format, data, length),
+         if (shaderProbe() && count == 1 && ids && format == 0xffffffffu && !data && !length)
+             rejectShaderCall(97, ids[0], format);
+         else event(0xffffffffu))
+// Only the negative shader probes use these hooks. Keep a verified export
+// for both rejected imports. Never read undefined outputs after an error.
+static std::vector<unsigned char> shaderExport;
+extern "C" void GL_APIENTRY glGetProgramBinary(GLuint program, GLsizei capacity, GLsizei *length,
+                                                GLenum *format, void *data) {
+    gl<decltype(&glGetProgramBinary)>("glGetProgramBinary")(program, capacity, length, format, data);
+    if (!shaderProbe()) return;
+    shaderExport.clear();
+    if (!length || !format || !data || capacity < 0 || capacity > (16 << 20) ||
+        !gl<decltype(&glIsProgram)>("glIsProgram")(program)) {
+        event(0xffffffffu);
+        return;
+    }
+    GLint size = -1, linked = -1;
+    auto query = gl<decltype(&glGetProgramiv)>("glGetProgramiv");
+    query(program, GL_LINK_STATUS, &linked);
+    query(program, GL_PROGRAM_BINARY_LENGTH, &size);
+    if (!capacity || (linked == GL_TRUE && capacity == size - 1)) {
+        rejectShaderCall(0xbb, program, capacity);
+        return;
+    }
+    if (linked != GL_TRUE || capacity != size || *length != capacity || *format != 0x875f) {
+        event(0xffffffffu);
+        return;
+    }
+    auto first = static_cast<const unsigned char *>(data);
+    shaderExport.assign(first, first + capacity);
+    Packet packet(0xbb, program, capacity, token, token, token, noErrors, *length, *format);
+    packet.blob(data, capacity);
+}
+extern "C" void GL_APIENTRY glProgramBinary(GLuint id, GLenum format, const void *data, GLsizei length) {
+    gl<decltype(&glProgramBinary)>("glProgramBinary")(id, format, data, length);
+    if (!shaderProbe()) return;
+    if (length > 0 && data && shaderExport.size() == size_t(length) &&
+        ((format == 0x875f && gl<decltype(&glIsShader)>("glIsShader")(id)) ||
+         (format == 0xffffffffu && gl<decltype(&glIsProgram)>("glIsProgram")(id))) &&
+        !std::memcmp(shaderExport.data(), data, length))
+        rejectShaderCall(0xd1, id, format, length);
+    else
+        event(0xffffffffu);
+}
+extern "C" void GL_APIENTRY glDeleteProgram(GLuint id) {
+    const bool rejected = shaderProbe() && id && !gl<decltype(&glIsProgram)>("glIsProgram")(id);
+    gl<decltype(&glDeleteProgram)>("glDeleteProgram")(id);
+    if (rejected)
+        rejectShaderCall(30, id);
+    else
+        recordGL(30, id);
+}
+GL_EVENT(glValidateProgram, (GLuint id), (id),
+         if (shaderProbe() && !gl<decltype(&glIsProgram)>("glIsProgram")(id))
+             rejectShaderCall(131, id);
+         else recordGL(131, id))
 template <typename T>
 static void recordBufferQuery(uint32_t opcode, GLenum target, GLenum pname, const T *value) {
     if (!commands() || !stateMap(target))
@@ -2947,7 +3047,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
         (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE") ||
          std::getenv("MTK_GLES_TEXPARAM_PROBE") || std::getenv("MTK_GLES_TEXTURE_PROBE") ||
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
-         std::getenv("MTK_GLES_INDIRECT_PROBE")))
+         std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
@@ -3039,6 +3139,12 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glCreateProgram);
     HOOK(glCreateShader);
     HOOK(glShaderSource);
+    if (std::getenv("MTK_GLES_SHADER_PROBE")) {
+        HOOK(glShaderBinary);
+        HOOK(glGetProgramBinary);
+        HOOK(glProgramBinary);
+        HOOK(glValidateProgram);
+    }
     HOOK(glCompileShader);
     HOOK(glProgramParameteri);
     HOOK(glCreateShaderProgramv);
