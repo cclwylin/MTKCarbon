@@ -126,6 +126,12 @@ python3 tests/vk_groups.py run "$WORK/catalog" --data "$VK_DATA" --deqp "$DEQP" 
 
 ### 全量 dEQP 執行
 
+本輪自台灣時間 2026-12-22 05:42:46 起使用 Mesa 26.2.2（llvmpipe / lavapipe，LLVM 21.1.8）。[版本切換紀錄](../reports/deqp-mesa-transition.json) 列出 25.0.7 已完成的原生與交叉數量、批次數和驅動雜湊。總表包含兩個版本。舊版已通過原生、尚未做交叉驗證的案例，在交叉測試時使用新版原生觀測作為兩向讀回基準。
+
+新版 lavapipe 會在 `vkCreateDevice` 啟用更多裝置功能。這輪使用 [Vulkan-Headers 1.4.355](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.355) 的 `include` 和同版 `registry/vk.xml` 產生錄製與播放程式。更換版本後請重新產生兩份 C++ 檔再編譯。僅升級執行時驅動會讓舊版產生器缺少部分 `pNext` 結構。
+
+一般 MTK 錄製保留完整欄位。Vulkan 交叉測試使用 `MTK_FULL_PVR_2026_R2=1`，對原廠 2026 R2 無法載入的五種功能結構，沿用原廠只保留型別與後續鏈結的格式。這五種功能為 descriptor heap、device address commands、maintenance 11、multisampled render to swapchain 和 primitive restart index。讀回一致只驗證該案例的輸出，無法證明被省略的功能值一致。其他未知結構仍會中止錄放。
+
 四個工作分開執行。先建立前述 Vulkan 清單，並以 [GLES 測試環境](../reports/gles-coverage.md)準備 `GLES_SUITE`。先啟動各 API 的原生工作，第一批摘要寫入後再啟動對應的跟隨程序。下列前四行各在一個終端執行，使用相同的絕對路徑及各自需要的 Vulkan 或 GLES 環境。
 
 ```bash

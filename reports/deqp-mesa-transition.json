@@ -1,0 +1,49 @@
+{
+  "switched_at_taipei": "2026-12-22T05:42:46+08:00",
+  "previous_mesa": "25.0.7-2+deb13u1",
+  "mesa": "26.2.2-2",
+  "llvm": "21.1.8",
+  "vulkan_headers": "1.4.355",
+  "driver_sha256": {
+    "libvulkan_lvp.so": "bacbc3abd34e784c84dfafa805b9da7b43b440e926dcd6193e93ed55682484ec",
+    "libEGL_mesa.so.0": "6992218dfe1ee566747f3a6a21cef09a99e1a0c343a5e2bbeea68fe70a843736",
+    "libgallium-26.2.2-2.so": "1e38d8e7483ed8bd7c8b61fce1af9ed37cf89731d6b02846cfa5f68b5f8120fa"
+  },
+  "direct_draw_timeout_seconds": 5,
+  "previous_results": {
+    "Vulkan": {
+      "native_processed": 1451086,
+      "native_pass": 566331,
+      "cross_checked": 100925,
+      "both": 91128,
+      "one_direction": 2572,
+      "mtk_only": 1030,
+      "no_reference": 6195,
+      "driver_timing": 0
+    },
+    "GLES": {
+      "native_processed": 100708,
+      "native_pass": 94942,
+      "cross_checked": 20964,
+      "both": 13993,
+      "one_direction": 0,
+      "mtk_only": 0,
+      "no_reference": 6962,
+      "driver_timing": 9
+    }
+  },
+  "legacy_batch_counts": {
+    "fullvk": 7340,
+    "fullgles": 2596,
+    "fullvk-cross": 2415,
+    "fullgles-cross": 328
+  },
+  "vk_native_index_sha256": {
+    "before": "39787fe1e74a73f713e35d42f13cec175e3d3e24ec0415b64fd40b5e8fb4417e",
+    "after": "52b93b394ccdda3e18ddb566de2886b9fb880bbf1284df018931a6b9475c2429"
+  },
+  "vk_cross_index_sha256": {
+    "before": "a43b382da6bd7f2a1d6f190f682d4e8967b5ca511f91cc62b0817350a34b1458",
+    "after": "50d36c3c2f3687ad1930a6067c5149fd00359df532fd2407cc627ad3ff16d31f"
+  }
+}
