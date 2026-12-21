@@ -32,7 +32,7 @@ def packet_layout(fmt):
 class Stream:
     def __init__(self, path):
         self.external_threads = {}
-        threads, external = _read(Path(path), external_threads=self.external_threads)
+        threads, external = _read(Path(path), external_threads=self.external_threads, gles=True)
         require(threads, "missing GLES calls")
         self.data = threads[0]
         # A context can move between EGL threads. Queue the first run of

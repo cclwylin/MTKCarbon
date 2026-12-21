@@ -24,6 +24,50 @@ _COPY_READ = 0x8F36
 _GPU_WRITABLE = (0x8C8E, 0x90D2, 0x92C0)  # feedback, shader storage, atomic counter
 _DISPATCH_APIS = {0xFC: "glDispatchCompute", 0xFD: "glDispatchComputeIndirect"}
 _WORK_APIS = DRAW_APIS | _DISPATCH_APIS
+_ANY_SAMPLES_PASSED = 0x8C2F
+_QUERY_RESULT = 0x8866
+
+
+def _empty_occlusion_results(packets, start, finish):
+    """Find positive results of queries made empty by dropping prefix draws.
+
+    An application may read a result several frames after ending its query.
+    Track the most recent use of each name through the selected frame. Never
+    change availability, other query types or results of retained draws.
+    """
+    empty = set()
+    active = None
+    changed = set()
+    for uid, (data, a, b, kind) in enumerate(packets):
+        if uid > finish:
+            break
+        if kind == _DRAW:
+            if active is not None:
+                if uid < start:
+                    empty.add(active)
+                else:
+                    empty.discard(active)
+            continue
+        op, = struct.unpack_from("<I", data, a)
+        if op == 0x0200008E:  # glBeginQuery
+            target, name, errors = struct.unpack_from("<IIQ", data, a + 4)
+            if not errors:
+                empty.discard(name)
+                if target == _ANY_SAMPLES_PASSED:
+                    active = name
+        elif op == 0x020000A8:  # glEndQuery
+            target, errors = struct.unpack_from("<IQ", data, a + 4)
+            if target == _ANY_SAMPLES_PASSED and not errors:
+                active = None
+        elif op == 0x0200009F:  # glDeleteQueries can end an active query.
+            empty.clear()
+            active = None
+        elif op == 0x020000BC and b - a == 40:  # glGetQueryObjectuiv, inline GLuint
+            name, param, out, errors, count, value = struct.unpack_from("<IIQQQI", data, a + 4)
+            if (name in empty and name != active and param == _QUERY_RESULT and out
+                    and not errors and count == 1 and value == 1):
+                changed.add(uid)
+    return changed
 
 
 def _checkpoint(ctx, targets, budget):
@@ -160,6 +204,7 @@ class FrameIndex(Player):
         data_size = 0
         prefix_draws = prefix_dispatches = included = total_draws = dispatches = 0
         checkpoint = self.checkpoints.get(first) if compact else None
+        empty_results = _empty_occlusion_results(self.packets, start, finish) if compact else set()
         work = []
         count = roi_start = roi_stop = 0
         for uid, (stream, a, b, kind) in enumerate(self.packets):
@@ -190,7 +235,12 @@ class FrameIndex(Player):
                 # prefix packets and any draw selection, before this emission.
                 op = struct.unpack_from("<I", stream, a)[0] & 0xFFFFFF
                 work.append((count, _WORK_APIS[op]))
-            if kind == _READBACK and _READ.unpack_from(stream, a)[-1]:
+            if uid in empty_results:
+                # With no draws the occlusion result must be GL_FALSE. Keep
+                # the call and its UID so the player still checks the driver.
+                calls.extend(stream[a:b - 4])
+                calls.extend(bytes(4))
+            elif kind == _READBACK and _READ.unpack_from(stream, a)[-1]:
                 # Host-only readback bytes cannot be consumed by later GL calls.
                 calls.extend(stream[a:a + _READ.size])
                 calls.extend(bytes(8))
@@ -227,6 +277,8 @@ class FrameIndex(Player):
         if checkpoint:
             regions["checkpoint_bytes"] = checkpoint[2]
             regions["checkpoint_buffers"] = (checkpoint[1] - 1) // 2
+        if empty_results:
+            regions["empty_occlusion_results"] = len(empty_results)
         return regions, (0 if compact else prefix_draws), included, total_draws, (
             0 if compact else prefix_dispatches), dispatches
 

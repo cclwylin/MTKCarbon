@@ -65,6 +65,31 @@ def block(data):
     return pack("I", len(data)) + data
 
 
+class GLESWorkerBlockTests(unittest.TestCase):
+    header = metadata()[:12] + field(2, field(1, pack("Q", 42)))
+    prefix = bytes((2 << 20) - 20) + pack("4I", 0x0200008C, 13, 4, 0x1406)
+    suffix = pack("IQQ", 128, 32, 0)
+
+    def test_split_vertex_normalized_preserves_stride_and_following_packet(self):
+        for value in (b"\0", b"\1"):
+            first = self.prefix + value
+            part = self.header + block(first) + block(self.suffix + SWAP)
+            tid, code = full_stream._calls(part, False, gles=True)
+            self.assertEqual(tid, pack("Q", 42))
+            self.assertEqual(code, first + bytes(3) + self.suffix + SWAP)
+            with self.assertRaisesRegex(ValueError, "invalid worker thread block"):
+                full_stream._calls(part, False)
+
+    def test_reject_unrelated_or_truncated_unaligned_workers(self):
+        first = self.prefix + b"\0"
+        for payload in (block(first), block(first) + block(self.suffix[:-4]),
+                        block(first[4:]) + block(self.suffix),
+                        block(self.prefix + b"\2") + block(self.suffix),
+                        block(bytes(len(first))) + block(self.suffix)):
+            with self.assertRaisesRegex(ValueError, "invalid worker thread block"):
+                full_stream._calls(self.header + payload, False, gles=True)
+
+
 COPY_READ = 0x8F36
 FEEDBACK = 0x8C8E
 STORAGE = 0x90D2

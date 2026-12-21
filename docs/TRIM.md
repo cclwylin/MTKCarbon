@@ -87,7 +87,7 @@ python3 tests/verify_ray_trim.py --source "$src" --trim solar10.pvrcbn \
 
 核對程式會檢查來源與輸出的 UID 及所有可見的幀內指令。它將原廠原檔和 MTKCarbon 裁切檔、MTKCarbon 原檔和原廠裁切檔交叉比對，並各自比較兩套播放器的裁切前後結果。每幀含兩層各 33,177,600 bytes 的資料，依序為 binding 1 的直接光與 binding 5 的間接光。比較包含每層第 4 分量。PNG 僅供檢視，沿用 `tests/sequences.py` 的預覽，將兩層 RGB 加總、負值截為 0，套用 `x / (1 + x)` 和 1/2.2 次方後輸出 RGB8。
 
-## 直接裁切 Manhattan 3.1
+## 直接裁切 Manhattan 3.0 與 3.1
 
 在 Linux x86-64 使用 Mesa 26.2.2 llvmpipe、surfaceless EGL 及 Python 的 `zstandard`。GLES 從原始 Carbon 0.17 錄檔直接裁切。可以先用以下步驟產生一份單幀錄檔與同名 JSON。
 
@@ -103,7 +103,11 @@ MTKCarbon 依全域 UID 合併同一 context 跨執行緒的呼叫，重編外�
 
 `regions.init` 含前置狀態和還原指令，`regions.roi` 從目標幀第一筆封包至唯一的 swap，`regions.source_roi` 使用原錄檔 UID。第 0 幀以首次成功綁定 context 後為 ROI 起點。可查看各段的 `recorded_draws`、`recorded_dispatches` 以及有還原時的 `regions.checkpoint_buffers` 和 `regions.checkpoint_bytes`。即使 Init 沒有 draw 和 dispatch，仍可能包含 shader 連結、清除和產生 mipmap 等呼叫。
 
-這份 Manhattan 原檔記錄 RGB10、深度 24。原廠 PVRCarbonPlayer 0.17 在本次 Mesa 環境選用 RGB565。若要交叉比對原廠 RGB PNG，可另用下列環境設定重播原檔和裁切檔。此選項檢查實際色彩格式為 RGB565，沿用錄檔的深度需求。MTKCarbon 的 `glReadPixels` 結果是由下到上的 RGBA8，原廠 PNG 由上到下且沒有 alpha，請按相同列序比較 RGB。一般裁切時不需要設定此選項。
+Manhattan 3.0 可將上例來源換成 `Manhattan-3.0-1920x1080-1fps-60frames.pvrcbn`。這份錄檔的 GLES 工作執行緒有一筆 `glVertexAttribPointer` 的 `normalized` 參數落在 2 MiB 區塊尾端。解碼器只在符合此封包格式時補回三個對齊位元組，原檔維持不變。
+
+兩個版本都可能跨幀讀取遮蔽查詢結果。若裁切時移除了某次 `GL_ANY_SAMPLES_PASSED` 查詢的全部繪製，MTKCarbon 將該次查詢原先為真的內嵌 `GL_QUERY_RESULT` 改成假。保留查詢指令和驅動結果檢查，並在 JSON 的 `regions.empty_occlusion_results` 記下改寫筆數。讀取可能落在目標幀。若查詢仍包含保留的繪製，就不改寫結果。
+
+Manhattan 3.1 原檔記錄 RGB10、深度 24。原廠 PVRCarbonPlayer 0.17 在本次 Mesa 環境選用 RGB565。若要交叉比對原廠 RGB PNG，可另用下列環境設定重播原檔和裁切檔。此選項檢查實際色彩格式為 RGB565，沿用錄檔的深度需求。MTKCarbon 的 `glReadPixels` 結果是由下到上的 RGBA8，原廠 PNG 由上到下且沒有 alpha，請按相同列序比較 RGB。一般裁切時不需要設定此選項。
 
 ```bash
 MTK_GLES_RGB565=1 ./MTKCarbon play manhattan10.pvrcbn --profile gles --frames 1 -o manhattan10-565.rgba

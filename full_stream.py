@@ -131,14 +131,19 @@ def _initialization(code):
     return struct.pack("<QQI", instance, physical, version), device
 
 
-def _calls(part, primary):
-    spans = blocks(part)[1] if primary else worker_spans(part)
+def _calls(part, primary, *, gles=False):
+    spans = blocks(part)[1] if primary else worker_spans(part, gles=gles)
     header = fields(part[16 : spans[0][0] - 4])
     if primary:
         header = fields(header.get(6, b""))
     tid = header.get(1, b"")
     _require(len(tid) == 8, "thread ID")
-    return tid, b"".join(memoryview(part)[a:b] for a, b in spans)
+    chunks = []
+    for a, b in spans:
+        chunks.append(memoryview(part)[a:b])
+        if (b - a) % 4:  # Validated split GLES scalar, see worker_spans.
+            chunks.append(bytes(3))
+    return tid, b"".join(chunks)
 
 
 def _runs(threads, device):
@@ -194,7 +199,7 @@ def _external(data, thread, records, *, owners=None, thread_index=None):
         previous, pos = uid, end
 
 
-def _read(trace, *, external_threads=None):
+def _read(trace, *, external_threads=None, gles=False):
     with open(trace, "rb") as source:
         if source.read(8) == b"PVRT.SLE":
             # read(n) can reserve n bytes even for a small raw calls part.
@@ -213,7 +218,7 @@ def _read(trace, *, external_threads=None):
             for i, (member, boundary) in enumerate(calls):
                 _require(member.filename == f"{i}.calls.pvrcbn.part", "calls part numbering")
                 part = bundle._member(source, archive, member, boundary)
-                tid, code = _calls(part, i == 0)
+                tid, code = _calls(part, i == 0, gles=gles)
                 _require(tid not in ids, "duplicate thread")
                 threads.append(code)
                 ids.append(tid)

@@ -50,7 +50,7 @@ def blocks(part):
     return meta, spans
 
 
-def worker_spans(part):
+def worker_spans(part, *, gles=False):
     # Secondary thread parts have tag 2 (thread ID and name), not a global
     # version. Only accept them alongside a checked tag 1 primary stream.
     if part[:13] != b'PVRT.SLE\xff\x00\x01\x00\x02':
@@ -62,8 +62,17 @@ def worker_spans(part):
     while pos < len(part):
         size = u32(part, pos)
         pos += 4
-        if not size or size % 4 or pos + size > len(part) or len(spans) >= 65536:
+        if not size or pos + size > len(part) or len(spans) >= 65536:
             raise ValueError('invalid worker thread block')
+        if size % 4:
+            # In a 0.17 GLES worker, a glVertexAttribPointer GLboolean
+            # can end the block just before the aligned stride. The three
+            # padding bytes are absent on disk. Keep spans in file offsets.
+            end = pos + size
+            if not (gles and size == (2 << 20) - 3 and end + 24 <= len(part)
+                    and u32(part, end - 17) == 0x0200008C
+                    and part[end - 1] in (0, 1) and u32(part, end) >= 20):
+                raise ValueError('invalid worker thread block')
         spans.append((pos, pos + size))
         pos += size
     return spans
