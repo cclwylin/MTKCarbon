@@ -140,6 +140,8 @@ python3 tests/progress.py --scratch "$WORK" --write
 
 同一命令加上 `--mtk-only-unimplemented` 可單獨驗證原廠未實作的 Vulkan 呼叫。原生通過且有讀回時，逐例檢查 MTK 錄製與自播的全部位元組，並核對完整播放紀錄裡的 `vkGetMemoryFdKHR` 或 `vkGetDescriptorSetLayoutSizeEXT`。三者相同才列入 `mtk_only`，另外統計，不增加雙向相同或單向數字。未出現指定呼叫的案例仍做雙向驗證。舊批次維持原判定，另行抽測不回填。
 
+`binding_model.descriptorset_random.*` 會讀回整個配置區，包含測試未寫入的間隔。每例獨立啟動，以免重用記憶體使讀回不同。PVRCarbon 2026 R2 錄製 `vkUpdateDescriptorSetWithTemplate` 時，部分 inline uniform 資料缺失，三個[單例對照](../reports/vk-inline-templates.json.gz)的原廠自播皆因 SIGSEGV 中止。啟用上述選項時，只有實際播放該呼叫並確認解碼 inline uniform 資料的對應案例才列入 MTK 自播。一般範本及未使用範本的案例仍須雙向相同。
+
 `binding_model.descriptor_copy.compute.*` 的結果緩衝區有 256 位元組，著色器只寫入第一個 32 位元整數。合批時會重用未寫入的尾端。這組案例每例獨立啟動 dEQP，保留完整讀回比對。另將 `descriptor_combination.basic.descriptor_buffer_and_legacy_descriptor_in_command_buffer` 獨立錄放，核對三段各 64 位元組的結果與原廠自播，避免原廠中止播放時影響相鄰案例。
 
 上述命令可續跑。每批保留壓縮後的結果，最後一行產生本機進度報告 `reports/progress.md`。驅動、壓力等排除類別與數量見該報告。原生非 Pass 或沒有可比較輸出的項目不能列為 bit-exact。修正 Vulkan 錄放後可用 `--retry-errors` 重跑錯誤。Mesa 原生 shader binary 可能使原廠播放器回報無法解析 SPIR-V，只有在原廠自錄自播出現相同訊息、讀回正確且無其他錯誤時才另外標記為已確認的原廠診斷。

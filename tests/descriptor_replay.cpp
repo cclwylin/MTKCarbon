@@ -78,6 +78,31 @@ static void pushLayouts() {
     assert(entries[0].stride == 0 && registry.findSet(handle)->entries[0].stride == 8);
     entries[0].descriptorCount = 2;
     assert(!PushTemplates::supported(&ci));
+    // Sparse descriptor arrays and byte-sized inline uniform entries can
+    // start at a nonzero binding. Never round the last four bytes down.
+    entries[0] = {5, 4, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 24, 0};
+    entries[1] = {5, 7, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 48, 0};
+    entries[2] = {8, 16, 4, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 80, 0};
+    ci.descriptorUpdateEntryCount = 3;
+    assert(PushTemplates::supported(&ci));
+    registry.remember(handle, &ci);
+    assert(registry.findSet(handle)->size() == 84 && registry.findSet(handle)->entries[2].stride == 1);
+    for (size_t off : {size_t(68), size_t(75), SIZE_MAX - 3}) {
+        entries[2].offset = off;
+        assert(!PushTemplates::supported(&ci));
+    }
+    entries[2].offset = 80;
+    entries[2].descriptorCount = 3;
+    assert(!PushTemplates::supported(&ci));
+    entries[2].descriptorCount = 4;
+    entries[2].dstArrayElement = UINT32_MAX - 3;
+    assert(!PushTemplates::supported(&ci));
+    entries[2].dstArrayElement = 2;
+    assert(!PushTemplates::supported(&ci));
+    ci.descriptorUpdateEntryCount = 4097;
+    assert(!PushTemplates::supported(&ci));
+    ci.descriptorUpdateEntryCount = 1;
+    entries[0] = {0, 0, 2, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 0, 0};
     ci.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS;
     assert(!PushTemplates::supported(&ci));
     entries[0].descriptorCount = 1;

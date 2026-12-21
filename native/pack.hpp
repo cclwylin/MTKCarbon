@@ -287,6 +287,10 @@ static void pack_template(Event &e, const PushTemplates::Layout *info, const voi
     }
     for (const auto &entry : info->entries) {
         auto type = entry.descriptorType;
+        if (type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+            e.bytes(static_cast<const uint8_t *>(data) + entry.offset, entry.descriptorCount);
+            continue;
+        }
         for (uint32_t i = 0; i < entry.descriptorCount; ++i) {
             const auto *src = static_cast<const uint8_t *>(data) + entry.offset + i * entry.stride;
             if (entry.stride == sizeof(uint64_t)) {
@@ -294,7 +298,7 @@ static void pack_template(Event &e, const PushTemplates::Layout *info, const voi
                 uint64_t value;
                 std::memcpy(&value, src, sizeof value);
                 e.put(value);
-            } else if (type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+            } else if (PushTemplates::buffer(type)) {
                 VkDescriptorBufferInfo value;
                 std::memcpy(&value, src, sizeof value);
                 pack(e, value);

@@ -257,7 +257,7 @@ def render(report):
         f"## 全量進度\n\n{counts}\n\n{change}"
         f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作 `vkGetMemoryFdKHR`。"
         f"{layout_note}所有單向案例均保留 `cross_error` 及另一方向的讀回結果。"
-        "「僅 MTK 自播相同」指原廠未實作該 Vulkan 呼叫，MTK 錄製與自播的讀回均符合原生。這些案例計入已查，單獨列計。"
+        "「僅 MTK 自播相同」指原廠未實作該 Vulkan 呼叫或未記錄該類範本資料，MTK 錄製與自播的讀回均符合原生。這些案例計入已查，單獨列計。"
         f"{bda}"
         f"原生單次繪製逾 5 秒共 {slow} 例，未列入 Pass 或交叉檢查。"
         f"GLES 有 {timing} 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。"

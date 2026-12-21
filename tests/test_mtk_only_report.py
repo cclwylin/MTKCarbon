@@ -37,6 +37,23 @@ class SelfPlayReportTests(unittest.TestCase):
             r["native_sha256"] = r["mtk_capture_sha256"] = r["mtk_self"]["replay_sha256"] = bad
             self.assertEqual(current_verdict(r), "unresolved")
 
+    def test_inline_template_needs_exact_command_family_and_verified_payload(self):
+        case = "dEQP-VK.binding_model.descriptorset_random.sets4.iublimitlow.comp.1"
+        r = dict(row(command="vkUpdateDescriptorSetWithTemplate"), case=case)
+        self.assertEqual(current_verdict(r), "unresolved")
+        r["inline_template"] = True
+        self.assertEqual(current_verdict(r), "mtk_only")
+        for change in (
+            dict(case=case.replace(".iublimit", ".noiublimit")),
+            dict(case=case.replace("descriptorset_random.", "descriptorset_random_other.")),
+            dict(case=case.replace("binding_model.", "api.")),
+            dict(inline_template=1), dict(inline_template=False), dict(case=None),
+            dict(vendor_unimplemented="vkUpdateDescriptorSetWithTemplateKHR"),
+            dict(mtk_capture_sha256="b" * 64), dict(pvr_to_mtk={}),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(current_verdict(dict(r, **change)), "unresolved")
+
     def test_control_must_be_a_successful_singleton(self):
         for change in (dict(batch_size=2), dict(batch_size=True), dict(match=False), dict(match=1),
                        dict(error="incomplete"), dict(replay_sha256="b" * 64)):

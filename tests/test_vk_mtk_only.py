@@ -7,17 +7,20 @@ import unittest
 from unittest.mock import patch
 
 import vk_groups as vk
+from vk_all_cross import isolated
 
 
 LAYOUT = ("dEQP-VK.binding_model.descriptor_combination.basic."
           "descriptor_buffer_and_legacy_descriptor_in_command_buffer")
 FD = "dEQP-VK.api.external.memory.opaque_fd.dedicated.host_visible.dup"
 CONTROL = "dEQP-VK.binding_model.descriptor_buffer.traditional_buffer.push_descriptor.compute_comp_sets1_push_set0"
+INLINE = "dEQP-VK.binding_model.descriptorset_random.sets4.dynindexed.iublimitlow.comp.1"
+MARKER = "MTKCarbon: inline uniform template payload\n"
 PAYLOAD = struct.pack("<QI", 4, 17)
 
 
 class LocalProbe(unittest.TestCase):
-    def simulate(self, names, *, opcode="0400021d", outputs=None, error="", extra="", enabled=True):
+    def simulate(self, names, *, opcode="0400021d", marker="", outputs=None, error="", extra="", enabled=True):
         """Exercise real QPA parsing, range comparisons and direction decisions."""
         tags = []
         with TemporaryDirectory() as tmp:
@@ -41,7 +44,7 @@ class LocalProbe(unittest.TestCase):
                     Path(env["MTK_CS_OFFSETS"]).write_text("\n".join(idx))
                 if tag == "mtkself":
                     self.assertEqual(env["MTK_VERBOSE"], "1")
-                    stdout.write(f"0 @0 {opcode}\nMTKCarbon: replayed 1 records, 0 presents\n".encode())
+                    stdout.write(f"0 @0 {opcode}\n{marker}MTKCarbon: replayed 1 records, 0 presents\n".encode())
                 if tag == "pvrplay":
                     stdout.write(b"File loading has finished (0 errors, 0 warnings)\nPVRCarbon|Finished\n")
                     if error:
@@ -67,6 +70,38 @@ class LocalProbe(unittest.TestCase):
             self.assertEqual(row["native_sha256"], row["mtk_self"]["replay_sha256"])
             self.assertNotIn("pvr_to_mtk", row)
             self.assertNotIn("mtk_to_pvr", row)
+
+    def test_inline_uniform_template_marker_must_belong_to_update(self):
+        self.assertTrue(isolated(INLINE))
+        (row,), tags = self.simulate([INLINE], opcode="04000120", marker=MARKER)
+        self.assertEqual(tags, ["native", "mtk", "mtkself"])
+        self.assertEqual(row["vendor_unimplemented"], "vkUpdateDescriptorSetWithTemplate")
+        self.assertEqual(row["status"], "mtk_only")
+        self.assertIs(row["inline_template"], True)
+        self.assertEqual(row["native_sha256"], row["mtk_capture_sha256"])
+        self.assertEqual(row["native_sha256"], row["mtk_self"]["replay_sha256"])
+        for op, marker in (("04000120", ""), ("04000120", "prefix " + MARKER), ("04000001", MARKER)):
+            (row,), tags = self.simulate([INLINE], opcode=op, marker=marker)
+            self.assertEqual(row["status"], "pass")
+            self.assertNotIn("inline_template", row)
+            self.assertIn("pvrplay", tags)
+            self.assertIn("mtkplay", tags)
+        text = "0 @0 04000120\n1 @4 04000001\n" + MARKER + "MTKCarbon: replayed 2 records, 0 presents\n"
+        self.assertFalse(vk.replayed_command(text, "vkUpdateDescriptorSetWithTemplate"))
+
+    def test_inline_routing_is_scoped_and_preserves_errors(self):
+        for case in (INLINE.replace(".iublimitlow", ".noiub"), INLINE.replace("descriptorset_random", "other"),
+                     INLINE.replace(".comp.", ".ahit."), INLINE.replace(".iublimitlow.", ".iublimitbad.")):
+            self.assertEqual(isolated(case), ".descriptorset_random." in case)
+            (row,), tags = self.simulate([case], opcode="04000120", marker=MARKER)
+            self.assertEqual(row["status"], "pass")
+            self.assertNotIn("mtkself", tags)
+        (row,), _ = self.simulate([INLINE], opcode="04000120", marker=MARKER, outputs={"mtkself": b""})
+        self.assertEqual(row["status"], "cross_error")
+        self.assertNotIn("inline_template", row)
+        (row,), _ = self.simulate([INLINE], opcode="04000120", error="vkUpdateDescriptorSetWithTemplate")
+        self.assertEqual(row["status"], "cross_error")
+        self.assertNotIn("mtk_self", row)
 
     def test_missing_command_still_requires_both_directions(self):
         (row,), tags = self.simulate([LAYOUT], opcode="04000001")

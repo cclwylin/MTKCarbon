@@ -20,11 +20,17 @@ struct PushTemplates {
     };
     std::unordered_map<VkDescriptorUpdateTemplate, Layout> layouts;
 
+    static bool buffer(VkDescriptorType type) {
+        return type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+               type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+    }
+
     static size_t elementSize(VkDescriptorType type) {
-        switch (type) {
-        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
-        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        if (buffer(type))
             return sizeof(VkDescriptorBufferInfo);
+        switch (type) {
+        case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
+            return 1;
         case VK_DESCRIPTOR_TYPE_SAMPLER:
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
@@ -44,16 +50,16 @@ struct PushTemplates {
     static bool supported(const VkDescriptorUpdateTemplateCreateInfo *ci) {
         if (!ci || ci->sType != VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO ||
             ci->pNext || ci->flags || !ci->descriptorUpdateEntryCount ||
-            ci->descriptorUpdateEntryCount > 32 || !ci->pDescriptorUpdateEntries)
+            !ci->pDescriptorUpdateEntries)
             return false;
-        if (ci->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET) {
-            // This wire layout has been verified for a single AS handle.
-            const auto &entry = ci->pDescriptorUpdateEntries[0];
-            if (!ci->descriptorSetLayout || ci->descriptorUpdateEntryCount != 1 ||
-                entry.descriptorType != VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR ||
-                entry.descriptorCount != 1 || entry.offset)
+        // Descriptor-set templates can address individual array elements in
+        // sparse bindings. Push templates retain the stricter original limits.
+        const bool set = ci->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
+        if (set) {
+            if (!ci->descriptorSetLayout || ci->descriptorUpdateEntryCount > 4096)
                 return false;
         } else if (ci->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS ||
+            ci->descriptorUpdateEntryCount > 32 ||
             !ci->pipelineLayout || ci->set >= 32 ||
             (ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE &&
              ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS &&
@@ -66,10 +72,23 @@ struct PushTemplates {
         for (uint32_t i = 0; i < ci->descriptorUpdateEntryCount; ++i) {
             const auto &e = ci->pDescriptorUpdateEntries[i];
             auto size = elementSize(e.descriptorType);
-            if (!size || (e.stride != size && !(e.descriptorCount == 1 && !e.stride)) ||
-                e.dstBinding != i || e.dstArrayElement ||
-                !e.descriptorCount || e.descriptorCount > 32 - count || e.offset < end ||
-                e.offset % 8 || e.offset > 65536 - size * e.descriptorCount)
+            const bool bytes = e.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK;
+            if (!size || !e.descriptorCount || e.offset < end ||
+                e.dstArrayElement > UINT32_MAX - e.descriptorCount)
+                return false;
+            if (!set && (bytes || e.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
+                         e.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ||
+                         e.dstBinding != i || e.dstArrayElement || e.descriptorCount > 32 - count))
+                return false;
+            if (bytes) {
+                // Inline offsets, destinations and lengths are all in bytes.
+                if ((e.offset | e.dstArrayElement | e.descriptorCount) % 4 || e.stride > 1)
+                    return false;
+            } else if (e.offset % 8 || (e.stride != size && !(e.descriptorCount == 1 && !e.stride))) {
+                return false;
+            }
+            const size_t limit = set ? (4u << 20) : 65536;
+            if (e.offset >= limit || e.descriptorCount > (limit - e.offset) / size)
                 return false;
             count += e.descriptorCount;
             end = e.offset + size * e.descriptorCount;
@@ -83,7 +102,7 @@ struct PushTemplates {
         // For a descriptor-set update the pipeline and set fields are ignored.
         Layout info{push ? ci->pipelineLayout : VK_NULL_HANDLE, push ? ci->set : 0,
                     {first, first + ci->descriptorUpdateEntryCount}};
-        // Zero stride is valid for a singleton. Keep the original creation
+        // Zero stride is valid for singleton and inline data. Keep the original creation
         // record intact but use its actual element width for packing and replay.
         for (auto &entry : info.entries)
             if (!entry.stride)

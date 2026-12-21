@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 import full
 import full_stream
 from repair_status import (
-    BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
+    BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR, inline_template_candidate,
     LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_readback, descriptor_shader_stage,
     fixed_descriptor_program, template2_case,
 )
@@ -240,6 +240,8 @@ def bda_layout(log):
 
 
 def known_vendor_gap(name):
+    if inline_template_candidate(name):
+        return "vkUpdateDescriptorSetWithTemplate"
     if name in FD_CASES:
         return "vkGetMemoryFdKHR"
     if descriptor_layout_readback(name) or descriptor_shader_stage(name):
@@ -255,6 +257,10 @@ def replayed_command(log, command):
     end = re.findall(r"^MTKCarbon: replayed (\d+) records, 0 presents$", log, re.M)
     if not calls or end != [str(len(calls))] or any(str(i) != n for i, (n, _) in enumerate(calls)):
         raise ValueError("incomplete MTK self replay")
+    if command == "vkUpdateDescriptorSetWithTemplate":
+        # Ordinary templates remain bidirectional. The replay marker must
+        # belong to this opcode, not to an unrelated command in the trace.
+        return bool(re.search(rf"^\d+ @\d+ {opcode}\nMTKCarbon: inline uniform template payload$", log, re.M))
     return any(op == opcode for _, op in calls)
 
 
@@ -426,6 +432,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
             raise ValueError("MTK capture or self replay differs from native")
         if not replayed_command(log, command):
             return False
+        if command == "vkUpdateDescriptorSetWithTemplate":
+            row["inline_template"] = True
         row.pop("pvr_to_mtk", None)
         row.update(status="mtk_only", vendor_unimplemented=command,
                    mtk_capture_sha256=sha256(capture).hexdigest(),

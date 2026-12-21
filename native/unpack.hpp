@@ -108,16 +108,25 @@ static const void *read_template(Stream &s, const PushTemplates::Layout *info, b
                   s.get<uint32_t>() == entry.descriptorCount, "invalid push template payload");
 
     // Reconstruct the original sparse layout in aligned, zeroed storage.
-    auto data = reinterpret_cast<uint8_t *>(s.alloc<uint64_t>(info->size() / 8));
+    auto data = reinterpret_cast<uint8_t *>(s.alloc<uint64_t>((info->size() + 7) / 8));
     for (const auto &entry : info->entries) {
         auto type = entry.descriptorType;
+        if (type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+            for (uint32_t i = 0; i < entry.descriptorCount; i += 4) {
+                auto word = s.get<uint32_t>();
+                std::memcpy(data + entry.offset + i, &word, sizeof word);
+            }
+            if (&entry == &info->entries.front() && std::getenv("MTK_VERBOSE"))
+                std::fprintf(stderr, "MTKCarbon: inline uniform template payload\n");
+            continue;
+        }
         for (uint32_t i = 0; i < entry.descriptorCount; ++i) {
             auto dst = data + entry.offset + i * entry.stride;
             if (entry.stride == sizeof(uint64_t)) {
                 auto value = s.lookup(s.get<uint64_t>());
                 s.require(value, "missing push descriptor handle");
                 std::memcpy(dst, &value, sizeof value);
-            } else if (type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+            } else if (PushTemplates::buffer(type)) {
                 VkDescriptorBufferInfo buffer;
                 unpack(s, buffer);
                 auto it = s.sizes.find(uint64_t(buffer.buffer));

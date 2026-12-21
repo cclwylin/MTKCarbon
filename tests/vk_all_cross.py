@@ -83,6 +83,10 @@ def isolated(name):
     if (large_copy(name) or name in FD_CASES or descriptor_layout_readback(name) or descriptor_shader_stage(name)
             or name.startswith("dEQP-VK.api.command_buffers.")):
         return True
+    # The random layout invalidates the whole allocation but writes only
+    # selected words. Isolate even ordinary updates to avoid recycled padding.
+    if name.startswith("dEQP-VK.binding_model.descriptorset_random."):
+        return True
     # The compute shader writes one word of a mapped 256-byte allocation.
     # Reuse within a process can change untouched bytes. Compare them all.
     if name.startswith("dEQP-VK.binding_model.descriptor_copy.compute."):

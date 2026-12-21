@@ -217,6 +217,14 @@ def verdict(row, before):
     return current_verdict(row)
 
 
+def inline_template_candidate(name):
+    # CTS uses ordinary descriptor writes for stages with an acceleration
+    # structure. Those still require both cross-play directions.
+    return (isinstance(name, str) and name.startswith("dEQP-VK.binding_model.descriptorset_random.")
+            and (".iublimitlow." in name or ".iublimithigh." in name)
+            and not any(stage in name for stage in (".ahit.", ".chit.", ".miss.", ".sect.")))
+
+
 def current_verdict(row):
     """Evaluate actual readbacks without requiring a historical failure."""
     if row["status"] == "mtk_only":
@@ -225,7 +233,12 @@ def current_verdict(row):
         native = row.get("native_sha256")
         control = row.get("mtk_self")
         command = row.get("vendor_unimplemented")
-        if (isinstance(command, str) and command in MTK_ONLY_COMMANDS
+        allowed = isinstance(command, str) and command in MTK_ONLY_COMMANDS
+        if command == "vkUpdateDescriptorSetWithTemplate":
+            # Other template payloads remain eligible for cross-play.
+            case = row.get("case")
+            allowed = inline_template_candidate(case) and row.get("inline_template") is True
+        if (allowed
                 and not any(k in row for k in (*DIRECTIONS, "vendor_self", "error"))
                 and row.get("native") == "Pass"
                 and type(row.get("readbacks")) is int and row["readbacks"] > 0
