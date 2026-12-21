@@ -520,6 +520,9 @@ def cross_environment(name):
     if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
             and name.endswith((".buffer.blit_framebuffer", ".buffer.blit_framebuffer_multisample"))):
         env["MTK_GLES_BLIT_PROBE"] = "1"
+    if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
+            and name.endswith(".buffer.copy_image_sub_data")):
+        env["MTK_GLES_COPY_PROBE"] = "1"
     return env
 
 
@@ -738,8 +741,14 @@ def cross(args, name):
             # Mesa's binary format. Keep both queries consistent with native.
             settings["PVRCARBON_disable_binary_shaders"] = "false"
             row["pvr_disable_binary_shaders"] = False
-        if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
-                and name.endswith(".buffer.draw_buffers")):
+        null_probe = None
+        if name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and ".buffer." in name:
+            null_probe = {
+                "draw_buffers": ("glDrawBuffers", 1),
+                "invalidate_framebuffer": ("glInvalidateFramebuffer", 1),
+                "invalidate_sub_framebuffer": ("glInvalidateSubFramebuffer", 4),
+            }.get(name.rsplit(".", 1)[-1])
+        if null_probe:
             # PVRCarbon 2026 R2 cannot finish recording with a non-null array
             # for n=-1. Preserve every call, count and driver error. Only the
             # vendor recorder sees NULL for the unused array in this probe.
@@ -753,19 +762,22 @@ def cross(args, name):
             ], check=True)
             (proxy / "libGLESv2.so").symlink_to(lib)
             settings.update(LD_PRELOAD=str(lib), LD_LIBRARY_PATH=f"{proxy}:" + settings["LD_LIBRARY_PATH"])
-            row["pvr_null_unused_draw_buffer_array"] = True
+            if null_probe[0] == "glDrawBuffers":
+                row["pvr_null_unused_draw_buffer_array"] = True
+            else:
+                row["pvr_null_unused_attachment_array"] = True
         if flush_probe:
             # The signed -1 argument produces an invalid vendor data sidecar.
             # Replay only the unbundled calls under the strict no-output probe.
             native_flush = flush_control(path)
             settings["PVRCARBON_bundle_parts"] = "false"
         status = program("pvr_record", cmd, settings)
-        if status == "Pass" and row.get("pvr_null_unused_draw_buffer_array"):
-            count_null = (path / "pvr_record.log").read_text(errors="replace").count(
-                "glDrawBuffers(-1) unused array set to NULL"
-            )
-            if count_null != 1:
-                status = row["pvr_record"] = "UnverifiedDrawBufferProbe"
+        if status == "Pass" and null_probe:
+            api, expected_count = null_probe
+            log = (path / "pvr_record.log").read_text(errors="replace")
+            if (log.count(f"{api}(-1) unused array set to NULL") != expected_count
+                    or log.count("unused array set to NULL") != expected_count):
+                status = row["pvr_record"] = "UnverifiedBufferProbe"
         if flush_probe and status == "Pass":
             calls = path / "pvr.0000.parts" / "0.calls.pvrcbn.part"
             if (not calls.is_file() or list(path.glob("pvr.*.parts/*.calls.pvrcbn.part")) != [calls]

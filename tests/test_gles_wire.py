@@ -486,6 +486,7 @@ class GLESWireTests(unittest.TestCase):
     def test_array_read_layer_tracks_mip_and_detach(self):
         player = Player.__new__(Player)
         ctx = player.ctx = Context.__new__(Context)
+        ctx.check = Mock()
         ctx.textures, ctx.levels_2d, ctx.attachments_2d = {1: 7}, {}, {}
         ctx.fn = Mock(return_value=Mock())
         ctx.binding = {0x8CAA: 12, 0x8C1D: 7}.__getitem__

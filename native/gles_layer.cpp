@@ -1777,7 +1777,8 @@ GL_EVENT(glRenderbufferStorage, (GLenum t, GLenum fmt, GLsizei w, GLsizei h), (t
 // Infer rejected attachments without consuming the application's GL error.
 // A rejected call must not replace the tracked readback attachment.
 GLenum attachmentError(GLenum target, GLenum slot) {
-    if (target == GL_INVALID_INDEX || slot == GL_INVALID_INDEX)
+    if ((target != GL_FRAMEBUFFER && target != GL_READ_FRAMEBUFFER && target != GL_DRAW_FRAMEBUFFER) ||
+        slot == GL_INVALID_INDEX || slot == GL_BACK)
         return GL_INVALID_ENUM;
     return state(target == GL_READ_FRAMEBUFFER ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING)
             ? GL_NO_ERROR : GL_INVALID_OPERATION;
@@ -2134,6 +2135,9 @@ INDEXED_EVENT(glColorMaski, (GLuint i, GLboolean r, GLboolean g, GLboolean b, GL
 
 GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
          recordGL(0x18b, origin, depth))
+// Negative copy and blit probes query glGetError immediately after each
+// call. Defer only these packets so the application sees its original error.
+static bool awaitingProbeError = false;
 // Forward the requested entry point, then serialize the equivalent ES 3.2
 // core command. Carbon 0.17 records EXT but cannot replay its own EXT opcode.
 #define COPY_IMAGE_EVENT(name)                                                                     \
@@ -2141,8 +2145,12 @@ GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
                     GLuint dst, GLenum dstTarget, GLint dstLevel, GLint dx, GLint dy, GLint dz,   \
                     GLsizei w, GLsizei h, GLsizei d),                                              \
              (src, srcTarget, srcLevel, sx, sy, sz, dst, dstTarget, dstLevel, dx, dy, dz, w, h, d), \
-             recordGL(0x140, src, srcTarget, srcLevel, sx, sy, sz,                                 \
-                      dst, dstTarget, dstLevel, dx, dy, dz, w, h, d))
+             if (commands() && std::getenv("MTK_GLES_COPY_PROBE")) {                              \
+                 event(0x10cu, src, srcTarget, srcLevel, sx, sy, sz,                              \
+                       dst, dstTarget, dstLevel, dx, dy, dz, w, h, d);                            \
+                 awaitingProbeError = true;                                                       \
+             } else recordGL(0x140, src, srcTarget, srcLevel, sx, sy, sz,                          \
+                             dst, dstTarget, dstLevel, dx, dy, dz, w, h, d))
 COPY_IMAGE_EVENT(glCopyImageSubData)
 COPY_IMAGE_EVENT(glCopyImageSubDataEXT)
 COPY_IMAGE_EVENT(glCopyImageSubDataOES)
@@ -2194,8 +2202,36 @@ GL_EVENT(glFramebufferTextureEXT, (GLenum t, GLenum a, GLuint tex, GLint level),
          (t, a, tex, level), recordTextureAttachment(t, a, tex, level))
 GL_EVENT(glFramebufferTextureOES, (GLenum t, GLenum a, GLuint tex, GLint level),
          (t, a, tex, level), recordTextureAttachment(t, a, tex, level))
+static GLenum layerAttachmentError(GLenum target, GLenum slot, GLuint tex, GLint level, GLint layer) {
+    GLenum error = attachmentError(target, slot);
+    if (error || !tex) return error;
+    if (!gl<decltype(&glIsTexture)>("glIsTexture")(tex)) return GL_INVALID_OPERATION;
+    const auto bound = textureTargets.find(tex);
+    if (bound == textureTargets.end()) return GL_NO_ERROR;
+    const GLenum kind = bound->second;
+    const bool volume = kind == GL_TEXTURE_3D;
+    if (!volume && kind != GL_TEXTURE_2D_ARRAY && kind != GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+        kind != GL_TEXTURE_CUBE_MAP_ARRAY)
+        return GL_INVALID_OPERATION;
+    if (layer < 0 || layer >= state(volume ? GL_MAX_3D_TEXTURE_SIZE : GL_MAX_ARRAY_TEXTURE_LAYERS))
+        return GL_INVALID_VALUE;
+    if (level == 0) return GL_NO_ERROR;
+    if (level < 0 || level >= 31 || kind == GL_TEXTURE_2D_MULTISAMPLE_ARRAY)
+        return GL_INVALID_VALUE;
+    const GLenum limit = volume ? GL_MAX_3D_TEXTURE_SIZE :
+                         kind == GL_TEXTURE_CUBE_MAP_ARRAY ? GL_MAX_CUBE_MAP_TEXTURE_SIZE : GL_MAX_TEXTURE_SIZE;
+    return state(limit) >> level ? GL_NO_ERROR : GL_INVALID_VALUE;
+}
 GL_EVENT(glFramebufferTextureLayer, (GLenum t, GLenum a, GLuint tex, GLint level, GLint layer),
-         (t,a,tex,level,layer), attach2D(t, a, tex); recordGL(172,t,a,tex,level,layer))
+         (t,a,tex,level,layer), {
+             GLenum error = commands() ? layerAttachmentError(t, a, tex, level, layer) : GL_NO_ERROR;
+             if (error)
+                 Packet(0xac, t, a, tex, level, layer, uint64_t(1), error);
+             else {
+                 attach2D(t, a, tex);
+                 recordGL(0xac, t, a, tex, level, layer);
+             }
+         })
 GL_EVENT(glTexStorage3D, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h, GLsizei d),
          (t, levels, fmt, w, h, d),
          if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
@@ -2264,15 +2300,11 @@ GL_EVENT(glDrawBuffers, (GLsizei n, const GLenum *p), (n, p), if (commands()) {
     if (error) rec.fields(uint64_t(1), error);
     else rec.append(noErrors);
 })
-// The negative blit probes call glGetError immediately after every blit.
-// Preserve that result without guessing attachment formats or consuming
-// the application error. Other workloads still record blits immediately.
-static bool awaitingBlitError = false;
 static GLenum GL_APIENTRY probeGetError() {
     GLenum error = gl<decltype(&glGetError)>("glGetError")();
-    if (awaitingBlitError) {
+    if (awaitingProbeError) {
         event(0x10au, error);
-        awaitingBlitError = false;
+        awaitingProbeError = false;
     }
     return error;
 }
@@ -2281,11 +2313,27 @@ GL_EVENT(glBlitFramebuffer,(GLint ax,GLint ay,GLint bx,GLint by,GLint cx,GLint c
          (ax,ay,bx,by,cx,cy,dx,dy,mask,filter),
          if (commands() && std::getenv("MTK_GLES_BLIT_PROBE")) {
              event(0x109u, ax,ay,bx,by,cx,cy,dx,dy,mask,filter);
-             awaitingBlitError = true;
+             awaitingProbeError = true;
          } else recordGL(149,ax,ay,bx,by,cx,cy,dx,dy,mask,filter))
 GL_EVENT(glRenderbufferStorageMultisample,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h),
-         (t,samples,fmt,w,h),recordGL(212,t,samples,fmt,w,h))
+         (t,samples,fmt,w,h), if (commands()) {
+             // Preserve the application's pending error. GL_SAMPLES is
+             // reported in descending order for each renderable format.
+             GLenum error = GL_NO_ERROR;
+             if (t != GL_RENDERBUFFER || fmt == GL_INVALID_INDEX)
+                 error = GL_INVALID_ENUM;
+             else if (samples < 0 || w < 0 || h < 0 || std::max(w, h) > state(GL_MAX_RENDERBUFFER_SIZE))
+                 error = GL_INVALID_VALUE;
+             else if (samples > 0) {
+                 GLint limit = 0;
+                 gl<decltype(&glGetInternalformativ)>("glGetInternalformativ")(
+                     t, fmt, GL_SAMPLES, 1, &limit);
+                 if (samples > limit) error = GL_INVALID_OPERATION;
+             }
+             if (error) Packet(0xd4, t, samples, fmt, w, h, uint64_t(1), error);
+             else recordGL(0xd4, t, samples, fmt, w, h);
+         })
 GL_EVENT(glCompressedTexSubImage2D,
          (GLenum t, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt,
           GLsizei size, const void *p),
@@ -2480,7 +2528,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glTransformFeedbackVaryings);
     HOOK(glDrawBuffers);
     HOOK(glBlitFramebuffer);
-    if (!std::strcmp(name, "glGetError") && std::getenv("MTK_GLES_BLIT_PROBE"))
+    if (!std::strcmp(name, "glGetError") &&
+        (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);

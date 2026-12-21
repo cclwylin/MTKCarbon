@@ -51,8 +51,9 @@ def environment(proxy, rgba=None):
         env["MTK_GLES_DEBUG_MAP"] = os.environ["MTK_GLES_DEBUG_MAP"]
     if os.environ.get("MTK_GLES_STATE_MAPS") == "1":
         env["MTK_GLES_STATE_MAPS"] = "1"
-    if os.environ.get("MTK_GLES_BLIT_PROBE") == "1":
-        env["MTK_GLES_BLIT_PROBE"] = "1"
+    for probe in ("MTK_GLES_BLIT_PROBE", "MTK_GLES_COPY_PROBE"):
+        if os.environ.get(probe) == "1":
+            env[probe] = "1"
     if rgba and "MTK_GLES_RECTS" in os.environ:
         env["MTK_GLES_RECTS"] = os.environ["MTK_GLES_RECTS"]
     if rgba:
@@ -160,17 +161,20 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
-        if code == 0x109:
-            # A delayed or absent error query cannot be attributed to a blit.
-            if offset + 52 > len(log):
-                raise ValueError("short GLES blit probe")
-            marker, error = struct.unpack_from("<II", log, offset + 44)
-            if marker != 0x10A or error not in (0, 0x500, 0x501, 0x502, 0x506):
-                raise ValueError("unverified GLES blit error")
-            commands += pack("I", 0x02000095) + log[offset + 4:offset + 44]
+        if code in (0x109, 0x10C):
+            # Only an immediate glGetError can be attributed to this call.
+            name, opcode, length = ("blit", 0x95, 44) if code == 0x109 else ("copy image", 0x140, 64)
+            end = offset + length
+            if end + 8 > len(log):
+                raise ValueError(f"short GLES {name} probe")
+            marker, error = struct.unpack_from("<II", log, end)
+            allowed = (0, 0x500, 0x501, 0x502, 0x506) if code == 0x109 else (0, 0x500, 0x501, 0x502)
+            if marker != 0x10A or error not in allowed:
+                raise ValueError(f"unverified GLES {name} error")
+            commands += pack("I", 0x02000000 | opcode) + log[offset + 4:end]
             commands += pack("QI", 1, error) if error else pack("Q", 0)
             commands += pack("IQI", 0x0200003C, 0, error)
-            offset += 52
+            offset = end + 8
             continue
         if code == 0x102:
             # The native layer serialized an input GLES call.

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from gles_play import Player, Stream
+from gles_record import encode
 
 
 class NegativeFramebuffer(unittest.TestCase):
@@ -84,6 +85,55 @@ class NegativeFramebuffer(unittest.TestCase):
         self.probe(0x2E, struct.pack("<IIII", 0x8D40, 0x8CE0, 0xFFFFFFFF, 2), 0x500)
         self.driver["glFramebufferRenderbuffer"].assert_called_once_with(0x8D40, 0x8CE0, 0xFFFFFFFF, 43)
         self.ctx.attach_2d.assert_not_called()
+
+    def test_layer_rejections_check_signed_parameters_without_reattaching(self):
+        self.ctx.textures = {1: 51}
+        self.ctx.attach_2d = Mock()
+        self.driver["glIsTexture"].return_value = 0
+        for target, obj, level, layer, error in (
+            (0x8D41, 1, 0, 1, 0x500), (0x8D40, 1, -1, 2047, 0x501),
+            (0x8D40, 1, 0, -1, 0x501), (0x8D40, 29, 0, 0, 0x502),
+        ):
+            args = struct.pack("<IIIii", target, 0x8CE0, obj, level, layer)
+            self.probe(0xAC, args, error)
+            self.driver["glFramebufferTextureLayer"].assert_called_with(
+                target, 0x8CE0, 51 if obj == 1 else 0xFFFFFFFF, level, layer)
+            with self.assertRaisesRegex(ValueError, "error mismatch"):
+                self.probe(0xAC, args, error, actual=0)
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                self.probe(0xAC, args, error, query=0)
+        self.ctx.attach_2d.assert_not_called()
+
+    def test_copy_errors_validate_aliases_and_signed_ranges(self):
+        self.ctx.textures = {1: 51}
+        copy = self.driver["glCopyImageSubData"]
+        for op in (0x140, 0x18C, 0x303):
+            for level, width, expected in ((-1, 0, 0x501), (0, -1, 0x501),
+                                           (0, 0, 0x500), (0, 0, 0x502)):
+                args = (1, 0xDE1, level, 0, 0, 0, 2, 0x8D41, 0, 0, 0, 0, width, 0, 1)
+                packet = struct.pack("<15i", *args)
+                self.probe(op, packet, expected)
+                copy.assert_called_with(51, *args[1:6], 43, *args[7:])
+                with self.assertRaisesRegex(ValueError, "error mismatch"):
+                    self.probe(op, packet, expected, actual=0)
+                with self.assertRaisesRegex(ValueError, "inconsistent"):
+                    self.probe(op, packet, expected, query=0)
+        with self.assertRaisesRegex(ValueError, "copy image extent"):
+            self.probe(0x140, struct.pack("<15i", *args[:12], -1, 0, 1), 0x502)
+
+    def test_copy_probe_requires_immediate_error_and_preserves_zero_frames(self):
+        config = struct.pack("<9I", 0x101, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(268, b"\0")
+        copy = struct.pack("<16i", 0x10C, 1, 0xDE1, 0, 0, 0, 0, 2, 0xDE1, 0, 0, 0, 0, -1, 1, 1)
+        frame = struct.pack("<7I", 15, 0x4000, 0x100, 16, 16, 3, 1)
+        pair = copy + struct.pack("<II", 0x10A, 0x501)
+        calls, _, _ = encode(config + pair + frame, 1)
+        expected = struct.pack("<I", 0x02000140) + copy[4:]
+        self.assertIn(expected + struct.pack("<QIIQI", 1, 0x501, 0x0200003C, 0, 0x501), calls)
+        with self.assertRaisesRegex(ValueError, "observed 0"):
+            encode(pair, 1)
+        for tail in (b"", frame, struct.pack("<II", 0x10A, 0x506)):
+            with self.assertRaisesRegex(ValueError, "copy image"):
+                encode(copy + tail, 1)
 
     def test_missing_texture_requires_unused_live_name_and_matching_error(self):
         args = struct.pack("<IIIi", 0x8D40, 0x8CE0, 29, 0)

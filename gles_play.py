@@ -1042,7 +1042,11 @@ class Player:
             s.take(8)
         elif op in (0x140, 0x18C, 0x303):  # glCopyImageSubData, EXT, OES
             args = list(s.get("IIiiiiIIiiiiiii"))
-            require(not s.get("Q"), "recorded copy image error")
+            errors = s.get("Q")
+            require(errors <= 1 and (not errors or s.pos + 4 <= len(s.data)),
+                    "invalid copy image error count")
+            expected = s.get() if errors else 0
+            require(not errors or expected in (0x500, 0x501, 0x502), "invalid copy image error")
             # Texture and renderbuffer names can coincide, even within a copy.
             for i in (0, 6):
                 name, target = args[i:i + 2]
@@ -1054,9 +1058,13 @@ class Player:
                     objects = c.textures
                 require(name and name in objects, "unknown copy image object")
                 args[i] = objects[name]
-                require(min(args[i + 2:i + 6]) >= 0, "invalid copy image offset or level")
-            require(min(args[12:]) >= 0, "invalid copy image extent")
-            c.fn("glCopyImageSubData", "uuiiiiuuiiiiiii")(*args)
+                require(min(args[i + 3:i + 6]) >= 0 and args[i + 2] >= (-1 if expected == 0x501 else 0),
+                        "invalid copy image offset or level")
+            require(min(args[12:]) >= (-1 if expected == 0x501 else 0), "invalid copy image extent")
+            if expected:
+                self.buffer_probe_error("glCopyImageSubData", "uuiiiiuuiiiiiii", args, expected)
+            else:
+                c.fn("glCopyImageSubData", "uuiiiiuuiiiiiii")(*args)
         elif op == 0xF7:
             args = list(s.get("7I"))
             require(not args[1] or args[1] in c.textures, "unknown image texture")
@@ -1239,24 +1247,19 @@ class Player:
         elif op == 0x96:
             target, idx, depth, stencil, errors = s.get("IifiQ")
             self.clear_buffer(op, "glClearBufferfi", "uifi", (target, idx, depth, stencil), errors)
-        elif op in (0x97, 0x98, 0x99, 0xC8):
+        elif op in (0xC8, 0xC9):
+            self.invalidate_framebuffer(op)
+        elif op in (0x97, 0x98, 0x99):
             target, idx, ptr = s.get("IiQ")
-            require(ptr, "missing attachment or clear value")
+            require(ptr, "missing clear value")
             raw = s.blob(4, 256)
-            if op == 0xC8:
-                require(len(raw) == idx * 4, "attachment count")
-                c.fn("glInvalidateFramebuffer", "uip")(target, idx, C.create_string_buffer(raw))
-                s.take(8)
-            else:
-                require(
-                    len(raw) == (16 if target == 0x1800 else 4), "clear value count"
-                )
-                fn = {
-                    0x97: "glClearBufferfv",
-                    0x98: "glClearBufferiv",
-                    0x99: "glClearBufferuiv",
-                }[op]
-                self.clear_buffer(op, fn, "uip", (target, idx, C.create_string_buffer(raw)), s.get("Q"))
+            require(len(raw) == (16 if target == 0x1800 else 4), "clear value count")
+            fn = {
+                0x97: "glClearBufferfv",
+                0x98: "glClearBufferiv",
+                0x99: "glClearBufferuiv",
+            }[op]
+            self.clear_buffer(op, fn, "uip", (target, idx, C.create_string_buffer(raw)), s.get("Q"))
         elif op == 0xA5:
             n, addr = s.get("iQ")
             # A null pointer omits the array length, even for invalid counts.
@@ -2322,20 +2325,12 @@ class Player:
             require(not s.get("Q"), "recorded compressed texture error")
             c.fn("gl" + name, fmt + "p")(*args, data)
             return
-        elif op == 0xAC:
-            target, slot, tex, level, layer = s.get("5I")
-            require(not tex or tex in c.textures, "unknown texture layer")
-            c.fn("glFramebufferTextureLayer", "uuuii")(
-                target, slot, c.textures.get(tex, 0), level, layer
-            )
-            c.attach_2d(target, slot, c.textures.get(tex, 0))
         elif op in (0x5E, 0xD4):
             if op == 0x5E:
                 args = s.get("IIii")
                 name, fmt = "glRenderbufferStorage", "uuii"
             else:
-                args = s.get("5I")
-                require(args[3] <= 8192 and args[4] <= 8192 and args[1] <= 64, "multisample extent")
+                args = s.get("IiIii")
                 name, fmt = "glRenderbufferStorageMultisample", "uiuii"
             # FBO completeness probes deliberately request invalid formats.
             # PVR stores the error inline, before the next command.
@@ -2343,6 +2338,18 @@ class Player:
             require(errors <= 1, "multiple renderbuffer storage errors")
             expected = s.get() if errors else 0
             require(not errors or expected, "empty renderbuffer storage error")
+            if op == 0xD4:
+                target, samples, _, w, h = args
+                require(samples <= 64, "multisample extent")
+                if min(samples, w, h) < 0 or max(w, h) > 8192:
+                    # Negative values and dimensions beyond the driver's
+                    # limit are rejected without allocating any storage.
+                    require(expected == 0x501 and target == 0x8D41, "multisample extent")
+                    if max(w, h) > 8192:
+                        limit = c.binding(0x84E8)  # GL_MAX_RENDERBUFFER_SIZE
+                        require(0 < limit < max(w, h), "multisample extent")
+                    self.buffer_probe_error(name, fmt, args, expected)
+                    return
             if op == 0x5E and not all(0 < n <= 4096 for n in args[2:]):
                 # Never permit a recorded error to authorize a large allocation.
                 # The live driver must also reject this signed extent.
@@ -2357,12 +2364,13 @@ class Player:
                 "renderbuffer storage error differs from capture",
             )
             return
-        elif op in (0x2E, 0x2F, 0x1AF):
+        elif op in (0x2E, 0x2F, 0xAC, 0x1AF):
             target, attachment = s.get("II")
-            kind = s.get() if op != 0x1AF else None
+            kind = s.get() if op in (0x2E, 0x2F) else None
             obj = s.get()
             texture = op != 0x2E
             level = s.get("i") if texture else None
+            layer = s.get("i") if op == 0xAC else None
             errors = s.get("Q")
             require(errors <= 1, "multiple framebuffer attachment errors")
             expected = s.get() if errors else 0
@@ -2376,7 +2384,10 @@ class Player:
                         "unknown attachment")
             else:
                 live = objects.get(obj, 0)
-            if op == 0x1AF:
+            if op == 0xAC:
+                name, fmt = "glFramebufferTextureLayer", "uuuii"
+                args = (target, attachment, live, level, layer)
+            elif op == 0x1AF:
                 name, fmt, args = "glFramebufferTexture", "uuui", (target, attachment, live, level)
             elif texture:
                 name, fmt = "glFramebufferTexture2D", "uuuui"
@@ -2389,7 +2400,7 @@ class Player:
                 return
             c.fn(name, fmt)(*args)
             c.check()
-            tracked = live in c.levels_2d if op == 0x1AF else texture and kind == 0x0DE1
+            tracked = live in c.levels_2d if op == 0x1AF else op == 0xAC or (texture and kind == 0x0DE1)
             c.attach_2d(target, attachment, live if tracked else 0)
             return
         elif op == 14:
@@ -2510,6 +2521,31 @@ class Player:
             self.patch_buffer(dst, offset, source[start:start + size])
         else:
             c.index_bounds.pop(b, None)
+
+    def invalidate_framebuffer(self, op):
+        s, c = self.s, self.ctx
+        target, count, token = s.get("IiQ")
+        # The negative count probe passes NULL, so there is no length field.
+        require(count >= 0 or (count == -1 and not token), "invalid attachment count")
+        raw = s.blob(4, 256) if token else b""
+        require(len(raw) == max(0, count) * 4, "attachment count")
+        rect = s.get("4i") if op == 0xC9 else ()
+        args = (target, count, C.create_string_buffer(raw) if raw else None, *rect)
+        if rect:
+            name, fmt = "glInvalidateSubFramebuffer", "uipiiii"
+        else:
+            name, fmt = "glInvalidateFramebuffer", "uip"
+        errors = s.get("Q")
+        require(errors <= 1, "multiple invalidate errors")
+        expected = s.get() if errors else 0
+        if count < 0 or any(x < 0 for x in rect[2:]):
+            require(expected == 0x501, "unexpected framebuffer invalidation count or extent error")
+        elif errors:
+            require(expected in (0x500, 0x502), "unexpected framebuffer invalidation error")
+        if expected:
+            self.buffer_probe_error(name, fmt, args, expected)
+        else:
+            c.fn(name, fmt)(*args)
 
     def clear_buffer(self, op, name, fmt, args, errors):
         if not errors:
