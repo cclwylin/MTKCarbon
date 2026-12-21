@@ -19,6 +19,21 @@ def clear(code, *, target=0x1800, pointer=PTR, count=4):
 
 
 class TypedClearTests(unittest.TestCase):
+    def test_glclear_before_float_read_requires_a_valid_color_mask(self):
+        config = words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
+        read = struct.pack("<7IQQQ", 0x0200005C, 0, 0, 128, 128, 0x1908, 0x1406, PTR, 0, 0)
+        for mask in (0x4000, 0x4500, 0, 0x100, 0x400, 0x4001):
+            with self.subTest(mask=mask):
+                events = (words(0x101) + config + words(15, mask, 0x104, 128, 128, 3)
+                          + packet(read) + words(0x103, 262144))
+                if mask not in (0x4000, 0x4500):
+                    with self.assertRaisesRegex(ValueError, "without a recorded"):
+                        encode(events, 1)
+                    continue
+                encoded, size, compute = encode(events, 1)
+                self.assertEqual((size, compute), (262144, False))
+                self.assertIn(words(0x0200000F, mask, 0, 0) + read, encoded)
+
     def encode_clear(self, op):
         config = words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
         events = words(0x101) + config + packet(op) + words(0x104, 160, 90, 3)

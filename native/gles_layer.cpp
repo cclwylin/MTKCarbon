@@ -2399,7 +2399,13 @@ GL_EVENT(glFramebufferRenderbuffer, (GLenum t, GLenum attach, GLenum target, GLu
 
 GL_EVENT(glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a), (r, g, b, a),
          event(16, r, g, b, a))
-GL_EVENT(glClear, (GLbitfield bits), (bits), event(15, bits); dirty = true)
+GL_EVENT(glClear, (GLbitfield bits), (bits),
+         event(15, bits);
+         dirty = true;
+         // A floating-point renderbuffer can be cleared and read without a draw.
+         if ((bits & GL_COLOR_BUFFER_BIT) &&
+             !(bits & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)))
+             colorAttachmentCleared = true)
 GL_EVENT(glClearBufferfi, (GLenum buffer, GLint slot, GLfloat depth, GLint stencil),
          (buffer, slot, depth, stencil), clearDepthStencil(buffer, slot, depth, stencil))
 GL_EVENT(glClearBufferfv, (GLenum buffer, GLint slot, const GLfloat *value),

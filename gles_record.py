@@ -1082,8 +1082,10 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             swaps.append(len(commands))
             commands += swap
         else:
-            if code == 15 and int.from_bytes(payload, "little") & 0x4000:
-                cleared = True
+            if code == 15:  # glClear can populate typed color attachments too.
+                mask = int.from_bytes(payload, "little")
+                if mask & 0x4000 and not mask & ~0x4500:
+                    cleared = True
             commands += pack("I", 0x02000000 | code) + payload + bytes(8)
     if indirect_probe and not rejected_indirect:
         raise ValueError("missing GLES indirect draw probe")
@@ -1102,7 +1104,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
         if (map_reads != [(t, 0, 16) for t in targets] or map_queries != targets
                 or seen != 4 or size != 64 or drawn or dispatched or swaps):
             raise ValueError("incomplete buffer state readbacks")
-    elif typed and not (drawn or dispatched or attachment_cleared):
+    elif typed and not (drawn or dispatched or cleared):
         raise ValueError("typed readback without a recorded draw, color clear or dispatch")
     if unsupported:
         raise ValueError(
