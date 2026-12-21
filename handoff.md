@@ -1,20 +1,30 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸**　台灣時間 2026-12-21 20:11:23（2026-12-21T12:11:23Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 3/4 個工作在執行。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 20:48:39（2026-12-21T12:48:39Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 3/4 個工作在執行。
 
 ## 全量進度
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 849,430 / 3,163,559 | 332,461 | 257 | 91,965 | 86,689 | 484 | 4,792 | 0 | 240,496 |
-| GLES | 100,708 / 100,708 | 94,942 | 149 | 11,448 | 7,563 | 0 | 3,876 | 9 | 83,494 |
-| 合計 | 950,138 / 3,264,267 | 427,403 | 406 | 103,413 | 94,252 | 484 | 8,668 | 9 | 323,990 |
+| Vulkan | 857,366 / 3,163,559 | 334,566 | 257 | 92,314 | 86,705 | 668 | 4,941 | 0 | 242,252 |
+| GLES | 100,708 / 100,708 | 94,942 | 149 | 12,031 | 7,966 | 0 | 4,056 | 9 | 82,911 |
+| 合計 | 958,074 / 3,264,267 | 429,508 | 406 | 104,345 | 94,671 | 668 | 8,997 | 9 | 325,163 |
 
-相較台灣時間 2026-12-21 19:29:36 的快照，原生已處理 +3,937 例，交叉已查 +398 例，雙向相同 +150 例。
+相較台灣時間 2026-12-21 20:11:23 的快照，原生已處理 +7,936 例，交叉已查 +932 例，雙向相同 +419 例。
 
-Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdKHR`。另有 470 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均與原生相同，僅列單向。所有單向案例均保留 `cross_error` 及另一方向的讀回結果。Vulkan 雙向相同的案例中，2,524 例使用固定裝置位址配置，未驗證原廠播放器在任意位址下的相容性。原生單次繪製逾 5 秒共 4 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
+Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdKHR`。另有 654 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均與原生相同，僅列單向。其中 56 例原廠自播與匯出另有重複範本指標的載入錯誤。所有單向案例均保留 `cross_error` 及另一方向的讀回結果。Vulkan 雙向相同的案例中，2,524 例使用固定裝置位址配置，未驗證原廠播放器在任意位址下的相容性。原生單次繪製逾 5 秒共 4 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
 
 <!-- deqp-report-end -->
+
+### 2026-12-21 台灣時間 20:48，GLES 緩衝區寫入與 Vulkan 描述元回歸
+
+- **首個暫停案例**　20:15:46，GLES 第 185 批第 22 筆 `dEQP-GLES3.functional.buffer.map.write.map_read.array_full` 暫停。單例重現時，MTK 播放原廠錄檔的 1,019 bytes 與原生相同，但觀測器未辨識映射範圍，回報 `WrongLength`。MTK 錄製時也缺少無繪圖讀回所需的初始化，回報 `typed readback before graphics or compute setup`。[修正錄製、播放及驗證](https://github.com/cclwylin/MTKCarbon/commit/70fba40c4e3a96b133efaee9d6a688dc8cd7ccf4) 後，完整寫入及部分寫入均檢查整個緩衝區。部分寫入從偏移 17 更新 501 bytes，其餘資料來自初始配置。重新綁定為頂點或索引緩衝區前，也會套用兩種複製目標的映射寫入。
+- **正式續跑**　僅重試第 22 筆，前 21 筆不變。原始與重測的原生結果、獨立觀測、MTK 錄製時及兩向播放的 SHA-256 都是 `67c28a04411e3a909f2c4d34533773dcf7702a0126d315d33cfed82372d56a57`。確認讀寫順序、範圍與存取旗標後歸檔原暫停記號。20:37:02 恢復 Vulkan 原生及交叉工作，20:37:52 恢復 GLES 交叉工作。原生 GLES 先前已完成。正式第 22 至 61 筆共 40 例都已通過雙向比對，與獨立重測逐筆一致。原批次、重測結果及暫停記號保存在工作區 `resumed/map39`。
+- **明確寫回範圍**　獨立測試 `write.explicit_flush.array_all` 與 `array_partial` 時，錄製端缺少已寫回的資料，播放端也無法解析原廠的 `0x02020001` 封包。[補上 glFlushMappedBufferRange 錄放](https://github.com/cclwylin/MTKCarbon/commit/f1cdc374480c231e86728f805d95249d535eced8) 後，比對 16 例共 32 次寫回，兩種錄檔的物件、目標、相對偏移、長度及 12,920 bytes 資料均一致。40 張影像與原生相同。另以三種除錯模式核對 27 次預期錯誤，均無寫入或讀回。
+- **驗證範圍**　[82 個獨立對照](reports/gles3-buffer-map-writes.json.gz) 包含 32 例映射讀回與 50 例繪圖，共 220 張影像，每向含緩衝區合計 6,997,808 bytes。原生、MTK 錄製時及雙向播放逐位元組一致，獨立重測不加入全量統計。維持 Mesa 單次直接繪製超過 5 秒才標為 `SlowTimeout` 的規則。
+- **Vulkan 再次暫停**　20:40:06，`binding_model/00006079` 索引 6092 的 `sparse_binding_buffer.robust.buffer_access.compute_comp` 觸發暫停。原廠播放 MTK 錄檔及自播分別在第 52、57 次呼叫回報 `vkGetDescriptorSetLayoutSizeEXT` 未實作。此案例只有一個計算著色器，沒有未使用程式的標記。從 GLSL 的比較及迴圈推算預期值為 44。兩次錄製及 MTK 播放兩份錄檔的讀回均為原生的 `(44, 0, 0, 0)`。[加入固定程式判定及單例自播核對](https://github.com/cclwylin/MTKCarbon/commit/4223599deadb84a9edb8c9bad69eaac46050eda6) 後，保留原批次，逐例重試 25 筆。兩種原廠播放均在同一查詢中止，MTK 播放均與原生相同，仍記為 `cross_error`，僅列單向。其餘 7 筆未變。另核對三種緩衝區的 429 個 robust 原生案例，240 例有讀回，150 例無讀回，39 例 `null_descriptor_size.*_storage_texel_buffer` 原生 Fail 均與既有批次一致。[單例驗證紀錄](reports/vk-descriptor-robust.json.gz)
+- **Vulkan 錄放修正**　相鄰獨立案例 `single.compute_maintenance5` 及 `single.non_buffer_aligned` 缺少 `pNext` 1000470000，`ycbcr_sampler.compute_comp` 缺少 1000156004 及轉換物件。另因播放器只接受單一描述元的大小，拒絕多平面影像。[補上功能結構、轉換物件及播放裝置的格式查詢](https://github.com/cclwylin/MTKCarbon/commit/2aa77668eb76cf25be8e2899504aa1007c8c0536) 後，兩個 Maintenance 5 案例與 [52 個 YCbCr 對照](reports/vk-descriptor-ycbcr.json.gz) 中有讀回的 32 例，MTK 播放兩種錄檔均符合原生，原廠自播與交叉播放仍在版面大小查詢中止。其餘 20 例無讀回。核對 64 組轉換物件及對應的 512 或 768 bytes 描述元。兩份驗證紀錄有 4 個計算案例重疊，均未加入全量統計。
+- **恢復與保存**　核對重試的原生雜湊、著色器、兩種錄製及自播結果後，歸檔第二個暫停記號，20:47:21 從檢查點恢復。原批次及單例資料留在 `resumed/map39/vk`。將舊診斷目錄 `vk-use-after-msaa` 與 `vk-resolve-layout` 的四份 `events` 和兩份 `data-*` 中間檔改存 gzip，逐檔解壓核對 SHA-256 後釋出約 167 MiB。清單保存在 `resumed/map39/scratch-compression.json`。最終 `make test` 通過 599 項 Python 和 5 項 C++ 測試。
 
 ### 2026-12-21 台灣時間 20:11，Vulkan 稀疏緩衝區與 GLES 負向驗證
 
