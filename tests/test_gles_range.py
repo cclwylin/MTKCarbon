@@ -39,6 +39,36 @@ class RangeTests(unittest.TestCase):
         self.player.draw(op)
         self.assertEqual(self.player.s.get(), 0x0200003C)
 
+    def test_live_split_binding_bounds_include_both_offsets(self):
+        c = self.ctx
+        c.vao, c.split_vaos = 9, {9}
+        c.enabled, c.buffers, c.check = {2}, {1: 91}, Mock()
+        c.arrays[2] = (4, 0x1406, False, 64, 77, 1000)  # stale legacy pointer
+        attrib = {0x82D4: 3, 0x82D5: 8, 0x8623: 4, 0x8625: 0x1406, 0x889F: 91}
+        binding = {0x82D7: 4, 0x82D8: 0, 0x82D6: 0}
+        draw = Mock()
+
+        def attribute(index, pname, out):
+            self.assertEqual(index, 2)
+            out._obj.value = attrib[pname]
+
+        def indexed(pname, slot, out):
+            self.assertEqual(slot, 3)
+            out._obj.value = binding[pname]
+
+        calls = {"glGetVertexAttribiv": attribute, "glGetIntegeri_v": indexed,
+                 "glGetInteger64i_v": indexed, "glDrawArraysInstanced": draw}
+        c.fn = lambda name, *_: calls[name]
+        for stride, divisor, size in ((0, 0, 28), (16, 2, 44), (16, 0, 172)):
+            binding[0x82D8], binding[0x82D6] = stride, divisor
+            c.buffer_sizes = {1: size}
+            data = words(5, 0, 10, 4, 0, 0, 0, 0)
+            self.read(0xA4, data)
+            c.buffer_sizes[1] -= 1
+            with self.assertRaisesRegex(ValueError, "buffer bounds"):
+                self.read(0xA4, data)
+        self.assertEqual(draw.call_count, 3)
+
     def test_range_honors_restart_for_all_index_widths(self):
         for kind, fmt in ((0x1401, "B"), (0x1403, "H"), (0x1405, "I")):
             with self.subTest(kind=kind):

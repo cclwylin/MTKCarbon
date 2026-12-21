@@ -1303,6 +1303,18 @@ GL_EVENT(glVertexAttribPointer,
 GL_EVENT(glVertexAttribIPointer,
          (GLuint i, GLint size, GLenum type, GLsizei stride, const void *p),
          (i, size, type, stride, p), attribPointer(i, size, type, GL_FALSE, stride, p, true))
+// Keep separate GLES 3.1 binding and format calls in order. A binding can
+// serve multiple attributes, and a zero binding stride repeats one element.
+GL_EVENT(glBindVertexBuffer, (GLuint binding, GLuint buffer, GLintptr offset, GLsizei stride),
+         (binding, buffer, offset, stride), recordGL(0xf9, binding, buffer, int64_t(offset), stride))
+GL_EVENT(glVertexAttribBinding, (GLuint i, GLuint binding), (i, binding), recordGL(0x136, i, binding))
+GL_EVENT(glVertexAttribFormat,
+         (GLuint i, GLint size, GLenum type, GLboolean norm, GLuint relative),
+         (i, size, type, norm, relative), recordGL(0x137, i, size, type, uint32_t(norm), relative))
+GL_EVENT(glVertexAttribIFormat, (GLuint i, GLint size, GLenum type, GLuint relative),
+         (i, size, type, relative), recordGL(0x138, i, size, type, relative))
+GL_EVENT(glVertexBindingDivisor, (GLuint binding, GLuint divisor),
+         (binding, divisor), recordGL(0x139, binding, divisor))
 static bool integerAttributeIndex(GLuint index) {
     if (!commands())
         return false;
@@ -1870,6 +1882,11 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDisableVertexAttribArray);
     HOOK(glVertexAttribPointer);
     HOOK(glVertexAttribIPointer);
+    HOOK(glBindVertexBuffer);
+    HOOK(glVertexAttribBinding);
+    HOOK(glVertexAttribFormat);
+    HOOK(glVertexAttribIFormat);
+    HOOK(glVertexBindingDivisor);
     HOOK(glVertexAttribI4i);
     HOOK(glVertexAttribI4ui);
     HOOK(glVertexAttribI4iv);

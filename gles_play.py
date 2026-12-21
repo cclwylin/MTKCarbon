@@ -232,6 +232,7 @@ class Context:
         self.enabled = set()
         self.vao = 0
         self.vertex_state = {}
+        self.split_vaos = set()
         self.bindings = {}
         self.buffer_data = {}
         self.buffer_sizes = {}
@@ -833,6 +834,7 @@ class Player:
                     c.bind_array(0)
                 for key in ids:
                     c.vertex_state.pop(key, None)
+                    c.split_vaos.discard(key)
         elif op in (
             0xDB,
             0xDC,
@@ -1343,6 +1345,8 @@ class Player:
             s.take(12)
             require(s.get("IQ") == (0, 0), "debug message IDs")
             s.take(12)
+        elif op in (0xF9, 0x136, 0x137, 0x138, 0x139):
+            self.vertex_binding(op)
         elif op in (140, 0xF4):
             # Integer input attributes preserve their values, unlike the float
             # conversion performed by glVertexAttribPointer(normalized=False).
@@ -1454,6 +1458,70 @@ class Player:
                 c.feedback_queries.add(key)
             else:
                 c.feedback_queries.discard(key)
+
+    def vertex_binding(self, op):
+        """Replay ES 3.1 vertex format and source binding as separate calls."""
+        s, c = self.s, self.ctx
+        name, fmt, wire = {
+            0xF9: ("glBindVertexBuffer", "uuqi", "IIqi"),
+            0x136: ("glVertexAttribBinding", "uu", "II"),
+            0x137: ("glVertexAttribFormat", "uiubu", "IiIII"),
+            0x138: ("glVertexAttribIFormat", "uiuu", "IiII"),
+            0x139: ("glVertexBindingDivisor", "uu", "II"),
+        }[op]
+        args = list(s.get(wire))
+        errors = s.get("Q")
+        require(errors <= 1, "invalid vertex binding error count")
+        expected = s.get() if errors else 0
+        if errors:
+            require(expected in (0x501, 0x502), "unexpected recorded vertex binding error")
+            if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
+                        "inconsistent vertex binding error")
+        if op == 0xF9:
+            key = args[1]
+            if key and key not in c.buffers:
+                # glBindVertexBuffer must not create an ungenerated name.
+                require(expected == 0x502 and c.vao, "unknown vertex buffer")
+                live = 0xFFFFFFFF
+                reserved = set(c.buffers.values())
+                while live in reserved or live == key:
+                    live -= 1
+                require(live and not c.fn("glIsBuffer", "u", B)(live), "buffer already in use")
+                args[1] = live
+            else:
+                args[1] = c.buffers.get(key, 0)
+        if op == 0x137:
+            require(args[3] in (0, 1), "invalid vertex normalization")
+        c.fn(name, fmt)(*args)
+        require(c.fn("glGetError", "", U)() == expected, f"{name} error mismatch")
+        if not errors:
+            c.split_vaos.add(c.vao)
+
+    def bound_vertex_span(self, index):
+        # glVertexAttribPointer and glVertexAttribDivisor can reset a split
+        # binding. Read the effective VAO layout, including zero byte strides.
+        c = self.ctx
+
+        def attribute(pname):
+            value = I()
+            c.fn("glGetVertexAttribiv", "uup")(index, pname, C.byref(value))
+            return value.value
+
+        slot = attribute(0x82D4)
+        relative = attribute(0x82D5)
+        components, typ = attribute(0x8623), attribute(0x8625)
+        live = U(attribute(0x889F)).value
+        key = next((k for k, v in c.buffers.items() if v == live), None)
+        require(live and key and 1 <= components <= 4, "missing vertex buffer binding")
+        offset, stride, divisor = C.c_int64(), I(), I()
+        c.fn("glGetInteger64i_v", "uup")(0x82D7, slot, C.byref(offset))
+        get = c.fn("glGetIntegeri_v", "uup")
+        get(0x82D8, slot, C.byref(stride))
+        get(0x82D6, slot, C.byref(divisor))
+        c.check()
+        require(min(relative, offset.value, stride.value) >= 0, "invalid vertex binding range")
+        return key, offset.value + relative, stride.value, U(divisor.value).value, attribute_bytes(components, typ)
 
     def state_scalar(self, op):
         """Replay observed scalar queries. Select output width from the API, never the archive."""
@@ -2655,18 +2723,24 @@ class Player:
             require(0 <= first <= last <= 16000000, "unsupported draw index bounds")
         else:
             last = first + count - 1
-        require(
-            all(i in c.arrays for i in c.enabled), "missing vertex attribute binding"
-        )
-        client = {i for i in c.enabled if not c.arrays[i][4]}
-        for i in c.enabled - client:
-            components, typ, _, stride, buffer, start = c.arrays[i]
-            element = attribute_bytes(components, typ)
-            divisor = c.divisors.get(i)
+        split = c.vao and c.vao in c.split_vaos
+        client = set()
+        for i in c.enabled:
+            if split:
+                buffer, start, stride, divisor, element = self.bound_vertex_span(i)
+            else:
+                require(i in c.arrays, "missing vertex attribute binding")
+                components, typ, _, stride, buffer, start = c.arrays[i]
+                if not buffer:
+                    client.add(i)
+                    continue
+                element = attribute_bytes(components, typ)
+                stride = stride or element
+                divisor = c.divisors.get(i)
             highest = (instances - 1) // divisor if divisor else last
             available = c.buffer_sizes.get(buffer, 0)
             require(
-                start + highest * (stride or element) + element <= available,
+                start + highest * stride + element <= available,
                 f"vertex buffer bounds (buffer {buffer}, stride {stride}, index {highest}, bytes {available})",
             )
         n = 0 if indirect else s.get("Q")
