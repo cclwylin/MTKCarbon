@@ -438,7 +438,7 @@ STATE64_SCALARS = frozenset({
     0x8192, 0x8B8B, 0x0B74, 0x0B45, 0x0B46, 0x0B21, 0x8038, 0x2A00,
     0x80AA, 0x0B73, 0x84FD, 0x0B91, 0x0B92, 0x0B93, 0x0B94, 0x0B95,
     0x0B96, 0x0B97, 0x0B98, 0x8800, 0x8801, 0x8802, 0x8803, 0x8CA3,
-    0x8CA4, 0x8CA5, 0x80C9, 0x80CB, 0x80C8, 0x80CA, 0x8009, 0x883D,
+    0x8CA4, 0x8CA5, 0x80C9, 0x80CB, 0x80C8, 0x80CA, 0x8009, 0x883D, 0x9285,
     0x806E, 0x806D, 0x0CF2, 0x0CF3, 0x0CF4, 0x0CF5, 0x0D02, 0x0D03,
     0x0D04, 0x0D05, 0x84E0, 0x8B9A, 0x8B9B, 0x0C02, *range(0x8825, 0x8835),
 })
@@ -999,7 +999,7 @@ class Player:
             self.buffers(op)
         elif op in (0x8E, 0x92, 0x93, 0xF8, 0x327):
             self.bind_generated_object(op)
-        elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0xBE, 0xBF):
+        elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0xBE, 0xBF, 0x102):
             self.state_scalar(op)
         elif op in (0xD8, 0xD6):
             obj, param = s.get("II")
@@ -1540,6 +1540,7 @@ class Player:
             0xB4: ("glGetBufferParameteri64v", C.c_int64),
             0xB7: ("glGetInteger64i_v", C.c_int64),
             0xB9: ("glGetIntegeri_v", I),
+            0x102: ("glGetBooleani_v", B),
             0xBE: ("glGetSamplerParameterfv", F),
             0xBF: ("glGetSamplerParameteriv", I),
         }[op]
@@ -1579,7 +1580,10 @@ class Player:
                 and c.bindings.get(first),
                 "unsupported buffer parameter or missing binding",
             )
+        elif first in (0x8009, 0x883D):  # GL_BLEND_EQUATION_RGB / ALPHA
+            require(second < c.binding(0x8824), "draw buffer slot out of range")
         else:
+            require(op != 0x102, "unsupported indexed boolean query")
             if op == 0xB9:
                 require(first in (0x8C8F, 0x8A28), "unsupported indexed buffer binding")
                 # Captures use application names. Mesa can allocate different IDs.

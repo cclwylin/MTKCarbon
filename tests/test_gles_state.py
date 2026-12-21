@@ -25,7 +25,7 @@ class ScalarQueryTests(unittest.TestCase):
 
     def query(self, op, first, second, recorded, live, count=1, token=9, errors=0):
         data = struct.pack("<IIQQQ", first, second, token, errors, count)
-        data += recorded + struct.pack("<I", 0x0200003C)
+        data += recorded + bytes(-len(recorded) % 4) + struct.pack("<I", 0x0200003C)
         with patch("gles_play._read", return_value=([data], {})):
             self.p.s = Stream("mock")
 
@@ -37,6 +37,24 @@ class ScalarQueryTests(unittest.TestCase):
         self.ctx.fn = Mock(return_value=self.call)
         self.p.gl(op)
         self.assertEqual(self.p.s.get(), 0x0200003C)
+
+    def test_indexed_blend_equation_query_width_and_slot(self):
+        self.ctx.binding = {0x8824: 4}.__getitem__
+        for op, fmt, name in ((0x102, "B", "glGetBooleani_v"), (0xB9, "i", "glGetIntegeri_v"),
+                              (0xB7, "q", "glGetInteger64i_v")):
+            expected = struct.pack("<" + fmt, 1 if op == 0x102 else 0x9294)
+            for param in (0x8009, 0x883D):
+                self.query(op, param, 2, expected, expected)
+                self.ctx.fn.assert_called_once_with(name, "uup")
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    self.query(op, param, 2, expected, bytes(len(expected)))
+                with self.assertRaisesRegex(ValueError, "draw buffer slot"):
+                    self.query(op, param, 4, expected, expected)
+                self.ctx.fn.assert_not_called()
+        # GL_COLOR_WRITEMASK is a vector, never pass a scalar pointer.
+        with self.assertRaisesRegex(ValueError, "indexed boolean"):
+            self.query(0x102, 0x0C23, 1, bytes(1), bytes(1))
+        self.ctx.fn.assert_not_called()
 
     def test_buffer_names_and_deleted_reference(self):
         self.query(0xB9, 0x8A28, 0, struct.pack("<I", 5), struct.pack("<I", 71))

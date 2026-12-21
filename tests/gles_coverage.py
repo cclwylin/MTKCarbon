@@ -454,6 +454,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.synchronization.",
         "dEQP-GLES31.functional.geometry_shading.",
         "dEQP-GLES31.functional.sample_shading.",
+        "dEQP-GLES31.functional.blend_equation_advanced.",
     )) and not any(
         x in name for x in (".primitive_bounding_box.", ".draw_buffers_indexed.")
     ):
@@ -990,7 +991,7 @@ def describe(summary, totals, stages):
             "",
             (
                 "交叉測試會停用 Mesa 的 OES/EXT draw_buffers_indexed 及 primitive_bounding_box 擴充，以避開原廠播放器不支援的狀態重設。"
-                "primitive_bounding_box、draw_buffers_indexed 和 GLES31 的 shaders、tessellation、image_load_store、synchronization、geometry_shading、sample_shading 保留原設定。compute 組另指定 GLES 3.1。"
+                "primitive_bounding_box、draw_buffers_indexed 和 GLES31 的 shaders、tessellation、image_load_store、synchronization、geometry_shading、sample_shading、blend_equation_advanced 保留原設定。compute 組另指定 GLES 3.1。"
                 "同一案例的原生讀回與兩次錄製使用相同覆寫。原廠圖像播放透過 `MTK_GLES_RGBA8=1`、`MTK_GLES_D24S8=1` 選用相同格式，避免預設選中 RGB10_A2 或無深度緩衝的設定。"
                 "跨組探測與 [專項測試](gles-suite.md) 有重疊，兩者不能相加。"
             ),
