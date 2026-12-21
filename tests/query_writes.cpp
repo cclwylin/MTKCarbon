@@ -98,6 +98,69 @@ static void VKAPI_CALL resolveImage(VkCommandBuffer, VkImage, VkImageLayout,
     resolved = true;
 }
 
+static void VKAPI_CALL getDescriptor(VkDevice, const VkDescriptorGetInfoEXT *info,
+                                      size_t size, void *out) {
+    std::memset(out, int(info->type), size);
+}
+
+// Descriptor payloads are written into the application's existing map. Check
+// the selected union member and map token independently of the replay codec.
+static void descriptorWrites(VkDevice device, const void *table, FILE *file) {
+    VkPhysicalDeviceMaintenance6Features maintenance6{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES, nullptr, VK_TRUE};
+    VkPhysicalDeviceMaintenance4Features maintenance4{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES, &maintenance6, VK_TRUE};
+    assert(query_chain(&maintenance4));
+    auto get = reinterpret_cast<PFN_vkGetDescriptorEXT>(generated("vkGetDescriptorEXT"));
+    assert(get && generated("vkGetDescriptorSetLayoutSizeEXT") &&
+           generated("vkGetDescriptorSetLayoutBindingOffsetEXT") &&
+           generated("vkCmdBindDescriptorBuffersEXT") &&
+           generated("vkCmdBindDescriptorBufferEmbeddedSamplersEXT") &&
+           generated("vkCmdSetDescriptorBufferOffsetsEXT") &&
+           generated("vkCmdBindDescriptorBufferEmbeddedSamplers2EXT") &&
+           generated("vkCmdSetDescriptorBufferOffsets2EXT"));
+    full_layer::dispatch().devices[table].commands["vkGetDescriptorEXT"] =
+        reinterpret_cast<PFN_vkVoidFunction>(getDescriptor);
+    unsigned char map[64]{};
+    auto memory = reinterpret_cast<VkDeviceMemory>(0x4321);
+    full_layer::recorder().allocations[device].sizes[memory] = sizeof map;
+    full_layer::mapped(device, memory, 0, sizeof map, map);
+    VkDescriptorImageInfo image{reinterpret_cast<VkSampler>(0xdead),
+                                reinterpret_cast<VkImageView>(0x1234),
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorAddressInfoEXT address{VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT,
+                                       nullptr, 0x100000012ull, 16, VK_FORMAT_UNDEFINED};
+    for (bool storage : {false, true}) {
+        VkDescriptorGetInfoEXT info{};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT;
+        info.type = storage ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        if (storage) info.data.pStorageBuffer = &address;
+        else info.data.pSampledImage = &image;
+        auto dest = map + (storage ? 32 : 16);
+        auto start = std::ftell(file);
+        get(device, &info, 16, dest);
+        const size_t tail = storage ? 19 : 16;
+        uint32_t words[29];
+        assert(std::ftell(file) == start + long(4 * (tail + 10)));
+        assert(std::fseek(file, start, SEEK_SET) == 0);
+        assert(std::fread(words, 4, tail + 10, file) == tail + 10);
+        assert(words[0] == 0x0400021b && words[5] == info.sType && words[8] == info.type);
+        assert(words[9] || words[10]);
+        if (storage) {
+            assert(words[11] == address.sType && words[14] == 0x12 && words[15] == 1);
+            assert(words[16] == 16 && words[18] == VK_FORMAT_UNDEFINED);
+        } else {
+            assert(!words[11] && !words[12]); // Ignore sampler in a sampled image.
+            assert(words[13] == 0x1234 && words[15] == image.imageLayout);
+        }
+        assert(words[tail] == 16 && words[tail + 4] == 16);
+        assert(!std::memcmp(words + tail + 2, &dest, sizeof dest));
+        assert(!std::memcmp(words + tail + 6, dest, 16));
+        assert(std::fseek(file, 0, SEEK_END) == 0);
+    }
+    full_layer::unmapped(device, memory, true);
+}
+
 int main() {
     VkPhysicalDeviceLimits limits{};
     limits.minUniformBufferOffsetAlignment = 16;
@@ -226,6 +289,7 @@ int main() {
     static_assert(sizeof(VkImageResolve) == 68);
     assert(std::memcmp(packet + 14, regions, sizeof regions) == 0);
     stencilLayouts(device, table, s.file);
+    descriptorWrites(device, table, s.file);
     std::fclose(s.file);
     s.file = nullptr;
 

@@ -30,6 +30,29 @@ template <class T> static void pointer(Event &e, const T *data, int64_t count, b
     for (int64_t i = 0; i < count; ++i)
         pack(e, data[i]);
 }
+static void descriptor_image(Event &e, const VkDescriptorImageInfo *image) {
+    token(e, image);
+    if (image)
+        pack(e, VkDescriptorImageInfo{VK_NULL_HANDLE, image->imageView, image->imageLayout});
+}
+// vkGetDescriptorEXT may write directly into a mapped descriptor buffer.
+// In that case its output has to share the token space of vkMapMemory and
+// mapped writes, including the byte offset inside the map.
+static void descriptor_output(Event &e, VkDevice device, void *data, size_t size) {
+    const auto address = reinterpret_cast<uintptr_t>(data);
+    for (const auto &entry : full_layer::recorder().allocations[device].maps) {
+        const auto &mapping = entry.second;
+        const auto offset = address - reinterpret_cast<uintptr_t>(mapping.address);
+        if (offset < mapping.snapshot.size()) {
+            if (size > mapping.snapshot.size() - offset)
+                e.fail("descriptor exceeds mapped range");
+            else
+                e.put(uint64_t(address));
+            return;
+        }
+    }
+    token(e, data);
+}
 template <class T, size_t N> static void fixed(Event &e, const T (&values)[N]) {
     e.put(uint64_t(N));
     for (auto &v : values)
@@ -61,6 +84,11 @@ static bool query_chain(const void *next) {
         case VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES:
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR:
         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT:

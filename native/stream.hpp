@@ -8,6 +8,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -21,10 +23,14 @@
 struct Stream {
     using U = uint64_t;
     using Byte = unsigned char;
+    struct DescriptorWrite {
+        std::vector<Byte> recorded, generated;
+    };
     struct Mapping {
         VkDeviceMemory memory;
         Byte *base;
         U size;
+        std::map<U, DescriptorWrite> descriptors;
     };
     // Both the VkInstance and its physical device dispatch via that instance.
     std::unordered_map<U, VkInstance> instanceOf;
@@ -40,6 +46,7 @@ struct Stream {
     // A CTS process can keep the default device alive while using a second
     // one with a different set of enabled features.
     std::unordered_map<U, VkDevice> owners;
+    std::unordered_map<VkDevice, VkPhysicalDevice> physicalDevices;
     std::unordered_map<VkCommandBuffer, VkCommandPool> primaryBuffers;
     void forgetPrimaries(VkDevice device, VkCommandPool pool = VK_NULL_HANDLE) {
         for (auto it = primaryBuffers.begin(); it != primaryBuffers.end();) {
@@ -119,6 +126,8 @@ struct Stream {
         }
     }
     void retire(VkDevice device) {
+        physicalDevices.erase(device);
+        descriptorProperties.erase(device);
         forgetExports(device);
         forgetPrimaries(device);
         for (auto it = owners.begin(); it != owners.end();) {
@@ -414,7 +423,7 @@ struct Stream {
         if (n == VK_WHOLE_SIZE)
             n = size - offset;
         require(n <= size - offset, "map past allocation");
-        mapped[ptr] = {mem, static_cast<Byte *>(base), n};
+        mapped[ptr] = {mem, static_cast<Byte *>(base), n, {}};
     }
     void unmap(VkDeviceMemory mem) {
         for (auto i = mapped.begin(); i != mapped.end(); ++i)
@@ -423,9 +432,83 @@ struct Stream {
                 break;
             }
     }
+    std::unordered_map<VkDevice, VkPhysicalDeviceDescriptorBufferPropertiesEXT> descriptorProperties;
+    void checkDescriptorSize(VkDevice device, VkDescriptorType type, U n) {
+        auto &p = descriptorProperties[device];
+        if (!p.sType) {
+            auto gpu = physicalDevices.at(device);
+            p.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
+            VkPhysicalDeviceProperties2 info{};
+            info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            info.pNext = &p;
+            proc<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2", gpu)(gpu, &info);
+        }
+        size_t size = 0, robust = 0;
+        switch (type) {
+        case VK_DESCRIPTOR_TYPE_SAMPLER: size = p.samplerDescriptorSize; break;
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: size = p.combinedImageSamplerDescriptorSize; break;
+        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: size = p.inputAttachmentDescriptorSize; break;
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: size = p.sampledImageDescriptorSize; break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: size = p.storageImageDescriptorSize; break;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            size = p.uniformTexelBufferDescriptorSize;
+            robust = p.robustUniformTexelBufferDescriptorSize;
+            break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+            size = p.storageTexelBufferDescriptorSize;
+            robust = p.robustStorageTexelBufferDescriptorSize;
+            break;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            size = p.uniformBufferDescriptorSize;
+            robust = p.robustUniformBufferDescriptorSize;
+            break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+            size = p.storageBufferDescriptorSize;
+            robust = p.robustStorageBufferDescriptorSize;
+            break;
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_NV: size = p.accelerationStructureDescriptorSize; break;
+        default: break;
+        }
+        require(n && n <= (1u << 20) && (n == size || n == robust), "descriptor size mismatch");
+    }
+    // vkGetDescriptorEXT emits opaque driver data containing live addresses
+    // and handles. Carbon may upload the same range again on every flush.
+    // Require a single direct destination and remember both byte sequences
+    // for the lifetime of this mapping. Never search unrelated host writes.
+    void writeDescriptor(U token, U n, const void *recorded, const Byte *generated) {
+        Mapping *destination = nullptr;
+        U offset = 0;
+        require(token && n && recorded && generated, "missing descriptor output");
+        for (auto &[ptr, m] : mapped) {
+            if (token < ptr || token - ptr >= m.size)
+                continue;
+            require(!destination && n <= m.size - (token - ptr), "invalid descriptor destination");
+            destination = &m;
+            offset = token - ptr;
+        }
+        require(destination, "unmapped descriptor destination");
+        auto &writes = destination->descriptors;
+        auto next = writes.lower_bound(offset);
+        if (next != writes.end()) {
+            if (next->first == offset)
+                require(next->second.recorded.size() == n, "descriptor size changed");
+            else
+                require(next->first - offset >= n, "overlapping descriptor");
+        }
+        if (next != writes.begin()) {
+            auto prev = std::prev(next);
+            require(offset - prev->first >= prev->second.recorded.size(), "overlapping descriptor");
+        }
+        auto &write = writes[offset];
+        auto source = static_cast<const Byte *>(recorded);
+        write.recorded.assign(source, source + n);
+        write.generated.assign(generated, generated + n);
+        std::memcpy(destination->base + offset, generated, n);
+    }
     void update() {
         auto ptr = get<U>(), offset = get<U>(), length = get<U>();
-        auto m = mapped.at(ptr);
+        auto &m = mapped.at(ptr);
         bool external = length == UINT64_MAX;
         if (external) {
             uint32_t n = 0;
@@ -451,7 +534,25 @@ struct Stream {
             skip((-length) & 3);
             std::memcpy(target, from, length);
         }
-        addresses.patch(target, length);
+        // Verify even partial uploads against the recorded descriptor. Apply
+        // ordinary address relocation only to complete slots outside it.
+        U cursor = offset;
+        for (const auto &[pos, write] : m.descriptors) {
+            if (pos >= offset + length)
+                break;
+            U begin = std::max(pos, offset);
+            U end = std::min(pos + write.recorded.size(), offset + length);
+            if (begin >= end)
+                continue;
+            if (cursor < begin)
+                addresses.patch(m.base + cursor, begin - cursor);
+            require(!std::memcmp(m.base + begin, write.recorded.data() + (begin - pos), end - begin),
+                    "descriptor upload mismatch");
+            std::memcpy(m.base + begin, write.generated.data() + (begin - pos), end - begin);
+            cursor = end + ((offset - end) & 7);
+        }
+        if (cursor < offset + length)
+            addresses.patch(m.base + cursor, offset + length - cursor);
     }
     // Queries produce values for the original application, which no longer
     // runs. Their results do not produce any Vulkan object used in replay.

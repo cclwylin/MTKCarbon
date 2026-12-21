@@ -54,6 +54,8 @@ test: all
 	    "$$test_bin"; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/memory_fd.cpp -o "$$test_bin"; \
 	    "$$test_bin"; \
+	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/descriptor_replay.cpp -o "$$test_bin"; \
+	    "$$test_bin"; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/dgc_vertex.cpp -o "$$test_bin"; \
 	    "$$test_bin"; \
 	    $(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 tests/bda_placement.cpp -o "$$test_bin"; \

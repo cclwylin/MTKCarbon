@@ -4,6 +4,7 @@ from gen_full import (
     canonical,
     commands,
     decl,
+    descriptor_members,
     extensions,
     fields,
     length,
@@ -74,6 +75,17 @@ def read_member(m, prefix=""):
     v = prefix + n
     if n == "lineStipplePattern":  # uint16_t occupying a four-byte wire slot
         return f"{v} = uint16_t(s.get<uint32_t>());"
+    if t == "VkDescriptorDataEXT":
+        members = {m.findtext("name"): m for m in fields(types[t])}
+        cases = []
+        for selector, member in descriptor_members():
+            if member in ("pSampledImage", "pStorageImage", "pInputAttachmentImage"):
+                read = f"a.data.{member}=read_descriptor_image(s);"
+            else:
+                read = read_member(members[member], "a.data.")
+            cases.append(f"case {selector}: {read} break;")
+        cases.append('default: throw std::runtime_error("unsupported descriptor type");')
+        return "switch (a.type) {\n    " + "\n    ".join(cases) + "\n  }"
     if t == "VkIndirectCommandsTokenDataEXT":
         # Some vendor captures omit the active union before the offset.
         # Only accept that form for a zero offset and an immediate next
@@ -144,7 +156,10 @@ def command(n):
             print("  float blendConstants[4]; for (auto &v : blendConstants) unpack(s,v);")
             continue
         if "*" in d and "const" not in d:
-            print(f"  bool has_{key}=s.get<uint64_t>()!=0;")
+            if n == "vkGetDescriptorEXT":
+                print("  auto descriptorToken=s.get<uint64_t>();")
+            else:
+                print(f"  bool has_{key}=s.get<uint64_t>()!=0;")
             out.append(m)
         else:
             print(f"  {d}{{}}; " + read_member(m))
@@ -152,6 +167,15 @@ def command(n):
         print(f"  auto recorded=s.get<{ret}>();")
     for m in out:
         key, t = m.findtext("name"), m.findtext("type")
+        if n == "vkGetDescriptorEXT":
+            print('  s.require(pDescriptorInfo && pDescriptorInfo->sType==VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT, "missing descriptor info");')
+            print("  s.checkDescriptorSize(device,pDescriptorInfo->type,dataSize);")
+            print("  auto expected=s.bytes(dataSize); auto pDescriptor=s.alloc<unsigned char>(dataSize);")
+            continue
+        if t == "VkDeviceSize":
+            print(f'  s.require(has_{key},"missing descriptor layout result");')
+            print(f"  auto expected=s.get<VkDeviceSize>(); auto {key}=s.alloc<VkDeviceSize>();")
+            continue
         if n == "vkGetMemoryFdKHR" and key == "pFd":
             print('  s.require(has_pFd && recorded==VK_SUCCESS, "missing memory fd");')
             print("  auto pFd=s.exportFd(device,pGetFdInfo,s.get<int>());")
@@ -258,7 +282,11 @@ def command(n):
         print(f"  s.addresses.remember(recorded,result,s.sizes.at(uint64_t(pInfo->{member})));")
     for m in out:
         key, t = m.findtext("name"), m.findtext("type")
-        if n == "vkGetMemoryFdKHR" and key == "pFd":
+        if n == "vkGetDescriptorEXT":
+            print("  s.writeDescriptor(descriptorToken,dataSize,expected,pDescriptor);")
+        elif t == "VkDeviceSize":
+            print(f'  s.require(*{key}==expected,"descriptor layout mismatch");')
+        elif n == "vkGetMemoryFdKHR" and key == "pFd":
             print('  s.require(*pFd>=0, "invalid exported memory fd");')
         elif key == "ppData":
             print("  s.map(mappedToken,memory,offset,size,mapped);")
@@ -276,7 +304,7 @@ def command(n):
         "vkCreateGraphicsPipelines": """for (uint32_t i=0; i<createInfoCount; ++i)
     s.saveVertexBinding(pPipelines[i], pCreateInfos[i]);""",
         "vkDestroyPipeline": "s.vertexBindings.erase(pipeline);",
-        "vkCreateDevice": "s.owners[uint64_t(*pDevice)]=*pDevice;",
+        "vkCreateDevice": "s.owners[uint64_t(*pDevice)]=*pDevice; s.physicalDevices[*pDevice]=physicalDevice;",
         "vkGetDeviceQueue": "s.owners[uint64_t(*pQueue)]=device;",
         "vkAllocateCommandBuffers": """for(auto i=0u;i<tokens_pCommandBuffers.size();++i) {
     s.owners[uint64_t(pCommandBuffers[i])]=device;

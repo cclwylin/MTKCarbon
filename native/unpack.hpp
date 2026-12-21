@@ -25,6 +25,18 @@ template <class T> static T *read_pointer(Stream &s, int64_t count = -1) {
         unpack(s, p[i]);
     return p;
 }
+// For non-combined descriptors the sampler token can be uninitialized.
+// Consume that field without trying to look it up as a Vulkan object.
+static VkDescriptorImageInfo *read_descriptor_image(Stream &s) {
+    if (!s.get<uint64_t>())
+        return nullptr;
+    auto image = s.alloc<VkDescriptorImageInfo>();
+    s.skip(sizeof(uint64_t));
+    unpack(s, image->imageView);
+    unpack(s, image->imageLayout);
+    return image;
+}
+
 // Carbon can serialize pInheritanceInfo even when Vulkan ignores it.
 // Consume the wire fields for a primary buffer without resolving garbage
 // renderPass/framebuffer values or passing any inheritance to the driver.

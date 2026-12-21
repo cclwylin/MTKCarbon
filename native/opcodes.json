@@ -250,5 +250,13 @@
   "vkCmdPushDescriptorSet2": 67109552,
   "vkCreateDescriptorUpdateTemplate": 67109129,
   "vkDestroyDescriptorUpdateTemplate": 67109131,
-  "vkCmdPushDescriptorSetWithTemplate": 67109553
+  "vkCmdPushDescriptorSetWithTemplate": 67109553,
+  "vkCmdBindDescriptorBufferEmbeddedSamplersEXT": 67109398,
+  "vkCmdBindDescriptorBuffersEXT": 67109399,
+  "vkCmdSetDescriptorBufferOffsetsEXT": 67109400,
+  "vkGetDescriptorEXT": 67109403,
+  "vkGetDescriptorSetLayoutBindingOffsetEXT": 67109404,
+  "vkGetDescriptorSetLayoutSizeEXT": 67109405,
+  "vkCmdBindDescriptorBufferEmbeddedSamplers2EXT": 67109520,
+  "vkCmdSetDescriptorBufferOffsets2EXT": 67109525
 }

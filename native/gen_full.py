@@ -65,6 +65,8 @@ VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT
 VkPhysicalDeviceImage2DViewOf3DFeaturesEXT
 VkPhysicalDeviceImageSlicedViewOf3DFeaturesEXT
 VkPhysicalDeviceLegacyVertexAttributesFeaturesEXT
+VkPhysicalDeviceMaintenance4Features
+VkPhysicalDeviceMaintenance6Features
 VkPhysicalDeviceMaintenance7FeaturesKHR
 VkPhysicalDeviceMaintenance8FeaturesKHR
 VkPhysicalDeviceMemoryPriorityFeaturesEXT
@@ -113,6 +115,13 @@ def kind(t):
     return types[t].get("category") if t in types else ""
 
 
+def descriptor_members():
+    """Only the member selected by VkDescriptorGetInfoEXT::type is valid."""
+    for m in fields(types["VkDescriptorDataEXT"]):
+        for selector in m.get("selection").split(","):
+            yield selector, m.findtext("name")
+
+
 def canonical(table, n):
     while table[n].get("alias"):
         n = table[n].get("alias")
@@ -126,6 +135,9 @@ def skip_record(name):
             and name
             not in {
                 "vkGetDeviceQueue",
+                "vkGetDescriptorEXT",
+                "vkGetDescriptorSetLayoutBindingOffsetEXT",
+                "vkGetDescriptorSetLayoutSizeEXT",
                 "vkGetMemoryFdKHR",
                 "vkGetSwapchainImagesKHR",
                 "vkGetBufferDeviceAddress",
@@ -246,7 +258,7 @@ def shapes(names, extra=()):
             continue
         if kind(t) == "struct":
             seen.add(t)
-        if kind(t) == "struct" or t == "VkAccelerationStructureGeometryDataKHR":
+        if kind(t) == "struct" or t in ("VkAccelerationStructureGeometryDataKHR", "VkDescriptorDataEXT"):
             todo.extend(m.findtext("type") for m in fields(types[t]))
     return sorted(seen)
 
@@ -308,6 +320,22 @@ def write_member(m, prefix="", out=False, owner=None):
     if n == "lineStipplePattern":  # uint16_t occupying a four-byte wire slot
         return f"e.put(uint32_t({v}));"
     d = decl(m)
+    if t == "VkDescriptorDataEXT":
+        # Carbon stores the selected pointer token and its pointee, except
+        # for acceleration structures which carry a scalar device address.
+        cases = []
+        for selector, member in descriptor_members():
+            value = f"a.data.{member}"
+            if member == "accelerationStructure":
+                write = f"pack(e,{value});"
+            elif member in ("pSampledImage", "pStorageImage", "pInputAttachmentImage"):
+                # The sampler is ignored for these descriptor types.
+                write = f"descriptor_image(e,{value});"
+            else:
+                write = f"pointer(e,{value},-1);"
+            cases.append(f"case {selector}: {write} break;")
+        cases.append('default: e.fail("unsupported descriptor type");')
+        return "switch (a.type) {\n    " + "\n    ".join(cases) + "\n  }"
     if t == "VkIndirectCommandsTokenDataEXT":
         # PVR playback consumes the active union member for push and vertex
         # tokens. DRAW and DISPATCH do not carry a union payload.
@@ -506,7 +534,10 @@ def forwards(names):
             if n == "vkCmdPushDescriptorSetWithTemplate" and m.findtext("name") == "pData":
                 print("  pack_push(e,descriptorUpdateTemplate,layout,set,pData);")
             elif "*" in decl(m) and "const" not in decl(m):
-                print("  token(e," + m.findtext("name") + ");")
+                if n == "vkGetDescriptorEXT":
+                    print("  descriptor_output(e,device,pDescriptor,dataSize);")
+                else:
+                    print("  token(e," + m.findtext("name") + ");")
                 outputs.append(m)
             else:
                 print("  " + write_member(m))
