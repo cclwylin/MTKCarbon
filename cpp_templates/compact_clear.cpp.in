@@ -1,22 +1,32 @@
-#include "transfers.hpp"
+#include "state.hpp"
 
-int main() try {
-    const VkExtent3D extent{@WIDTH@, @HEIGHT@, 1};
-    const VkClearColorValue color{{@RGBA@}};
+void init() {
+    auto& [gpu, extent, memory, image] = state.emplace();
+    extent = VkExtent3D{@WIDTH@, @HEIGHT@, 1};
     if (!extent.width || !extent.height || extent.width > 4096 || extent.height > 4096)
         throw std::runtime_error("invalid dimensions");
-    for (float channel : color.float32)
-        if (!std::isfinite(channel)) throw std::runtime_error("non-finite clear color");
 
-    Transfers gpu(vk::QueueFlagBits::eGraphics);
     using Usage = vk::ImageUsageFlagBits;
-    vk::UniqueDeviceMemory memory;
-    const auto image = gpu.device->createImageUnique(vk::ImageCreateInfo(
+    image = gpu.device->createImageUnique(vk::ImageCreateInfo(
         {}, vk::ImageType::e2D, vk::Format::eR8G8B8A8Unorm, extent, 1, 1, vk::SampleCountFlagBits::e1,
         vk::ImageTiling::eOptimal, Usage::eTransferDst | Usage::eTransferSrc));
     memory = gpu.allocate(gpu.device->getImageMemoryRequirements(*image), {});
     gpu.device->bindImageMemory(*image, *memory, 0);
     gpu.addBuffer(extent.width * extent.height * 4);
+}
+
+void teardown() {
+    state.reset();
+}
+
+// Export to roi.cpp
+#include "state.hpp"
+
+void roi() {
+    auto& [gpu, extent, memory, image] = state.value();
+    const VkClearColorValue color{{@RGBA@}};
+    for (float channel : color.float32)
+        if (!std::isfinite(channel)) throw std::runtime_error("non-finite clear color");
 
     const auto cmd = gpu.begin();
     VkImageMemoryBarrier barrier{};
@@ -43,8 +53,4 @@ int main() try {
     vkCmdCopyImageToBuffer(cmd, *image, barrier.newLayout, *gpu.buffers[0].handle, 1, &region);
     gpu.barrier();
     gpu.readback();
-    return 0;
-} catch (const std::exception& e) {
-    std::cerr << e.what() << '\n';
-    return 1;
 }

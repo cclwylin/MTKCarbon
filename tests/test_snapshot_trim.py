@@ -65,6 +65,34 @@ class Dispatch(unittest.TestCase):
 
 
 class Checkpoint(unittest.TestCase):
+    def test_partial_cube_refresh_restores_untouched_shadow_faces(self):
+        h = state.History()
+        image = dict(format=125, usage=0x27, mipLevels=1, arrayLayers=6, samples=1,
+                     extent=dict(width=512, height=512, depth=1))
+        h.observe('vkCreateImage', dict(pImage=7, pCreateInfo=image), False)
+
+        def transition(layer, count, layout, roi):
+            region = dict(baseArrayLayer=layer, layerCount=count)
+            barrier = dict(image=7, newLayout=layout, subresourceRange=region)
+            h.observe('vkCmdPipelineBarrier', dict(pImageMemoryBarriers=[barrier]), roi)
+
+        transition(0, 0xffffffff, 5, False)
+        transition(0, 1, 3, True)
+        transition(3, 2, 3, True)
+        transition(3, 2, 5, True)
+        for upload in (False, True):
+            packets = list(h.transfers(upload))
+            self.assertEqual((len(packets), h.size), (9, 3 * 512 * 512 * 4))
+            for i, layer in enumerate((1, 2, 5)):
+                before, copy, after = packets[3 * i:3 * i + 3]
+                for barrier in (before, after):
+                    self.assertEqual(struct.unpack_from('<5I', barrier, -20), (2, 0, 1, layer, 1))
+                self.assertEqual(struct.unpack_from('<Q12I', copy, -56),
+                                 (i * 512 * 512 * 4, 0, 0, 2, 0, layer, 1, 0, 0, 0, 512, 512, 1))
+        for layer, count in ((0, 0), (5, 2), (6, 0xffffffff)):
+            with self.assertRaisesRegex(ValueError, 'layer range'):
+                transition(layer, count, 5, False)
+
     def test_storage_and_history_round_trip(self):
         h = state.History()
         h.observe('vkCreateBuffer', dict(pBuffer=7, pCreateInfo=dict(size=16, usage=0x33)), False)

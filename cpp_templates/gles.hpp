@@ -1,16 +1,24 @@
-// Standalone Mesa EGL pbuffer. The exported commands and shaders are in main.cpp.
+// Standalone Mesa EGL pbuffer. The exported commands and shaders are in init.cpp and roi.cpp.
 #pragma once
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl32.h>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
 
 inline void check(bool ok, const char *where) {
     if (!ok) throw std::runtime_error(where);
+}
+
+inline GLfloat floatFromBits(std::uint32_t bits) {
+    GLfloat value;
+    static_assert(sizeof(value) == sizeof(bits));
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
 }
 
 struct Pbuffer {

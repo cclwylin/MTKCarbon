@@ -9,6 +9,7 @@ import shutil
 import struct
 
 import gles_play as gl
+from cpp_export import sidecar
 from gles_play import require
 
 
@@ -27,8 +28,11 @@ OBJECT_ARGS = {
     "glDeleteProgram": {0: "Program"}, "glBindAttribLocation": {0: "Program"},
     "glProgramParameteri": {0: "Program"}, "glSamplerParameteri": {0: "Samplers"},
     "glSamplerParameterf": {0: "Samplers"},
+    "glBeginQuery": {1: "Queries"}, "glBindImageTexture": {1: "Textures"},
+    "glBindTransformFeedback": {1: "TransformFeedbacks"}, "glUniformBlockBinding": {0: "Program"},
 }
-ARRAY_OBJECTS = {"Buffers", "Textures", "VertexArrays", "Framebuffers", "Renderbuffers", "Samplers"}
+ARRAY_OBJECTS = {"Buffers", "Textures", "VertexArrays", "Framebuffers", "Renderbuffers",
+                 "Samplers", "Queries", "TransformFeedbacks"}
 SCALARS = {"gl" + name for name, _ in gl.SCALAR.values() if not name.endswith(("EXT", "KHR"))}
 SCALARS.update({
     "glTexParameteri", "glTexParameterf", "glTexStorage2D", "glTexStorage3D",
@@ -36,7 +40,7 @@ SCALARS.update({
     "glRenderbufferStorage", "glRenderbufferStorageMultisample", "glBlitFramebuffer",
     "glCopyTexImage2D", "glCopyTexSubImage2D", "glCopyTexSubImage3D", "glClearBufferfi",
     "glMemoryBarrier", "glVertexAttribBinding", "glVertexAttribFormat", "glVertexAttribIFormat",
-    "glVertexBindingDivisor", "glCopyBufferSubData",
+    "glVertexBindingDivisor", "glCopyBufferSubData", "glDispatchCompute", "glDispatchComputeIndirect",
 })
 UPLOADS = {
     "glVertexAttribPointer", "glVertexAttribIPointer", "glBufferData", "glBufferSubData",
@@ -47,7 +51,7 @@ UPLOADS = {
 DRAWS = {
     "glDrawArrays", "glDrawArraysInstanced", "glDrawElements", "glDrawElementsInstanced",
     "glDrawRangeElements", "glDrawElementsBaseVertex", "glDrawRangeElementsBaseVertex",
-    "glDrawElementsInstancedBaseVertex",
+    "glDrawElementsInstancedBaseVertex", "glDrawArraysIndirect", "glDrawElementsIndirect",
 }
 ENUMS = {
     0x1400: "GL_BYTE", 0x1401: "GL_UNSIGNED_BYTE", 0x1402: "GL_SHORT", 0x1403: "GL_UNSIGNED_SHORT",
@@ -79,8 +83,11 @@ def quoted(data):
 
 def scalar(kind, value):
     if kind == "f":
-        require(math.isfinite(value), "cannot emit non-finite GLES float")
-        return repr(value) + "f"
+        if math.isfinite(value):
+            return repr(value) + "f"
+        # NaNs and infinities are valid shader inputs with no decimal literal.
+        bits, = struct.unpack("<I", struct.pack("<f", value))
+        return f"floatFromBits(0x{bits:08x}u)"
     if kind == "b":
         return "GL_TRUE" if value else "GL_FALSE"
     require(kind in "uiqQ" and isinstance(value, int), "unsupported GLES scalar")
@@ -95,7 +102,13 @@ class Commands:
         self.lines = []
         self.objects = {}
         self.locations = {}
+        self.blocks = {}
+        self.counts = {}
+        self.generated = {}
+        self.first_clear = self.first_work = None
+        self.after_shaders = 0
         self.assets = {}
+        self.asset_size = 0
         self.config = None
         self.read = None
         self.draws = 0
@@ -118,23 +131,29 @@ class Commands:
             return value
         return observed
 
+    def reserve(self, kind, count):
+        first = self.counts.get(kind, 0)
+        self.counts[kind] = first + count
+        return first
+
     def object_array(self, name, count, ptr):
         generate = name.startswith("glGen")
         kind = name[5:] if generate else name[8:]
         require(kind in ARRAY_OBJECTS and 0 < count <= 64, f"unsupported GLES object array {name}")
         ids = ptr[:] if isinstance(ptr, C.Array) else [ptr._obj.value]
         require(count == len(ids), "invalid GLES object array size")
-        var = f"{kind.lower()}{len(self.lines)}"
         if generate:
-            self.emit(f"GLuint {var}[{count}] = {{}};")
-            for i, obj in enumerate(ids):
-                self.objects[kind, obj] = f"{var}[{i}]"
+            first = self.reserve(kind, count)
+            for i, obj in enumerate(ids, first):
+                self.objects[kind, obj] = f"{kind.lower()}[{i}]"
+            if kind in ("Buffers", "VertexArrays"):
+                self.generated[len(self.lines)] = [self.objects[kind, obj] for obj in ids]
+            self.emit(f"{name}({count}, &{kind.lower()}[{first}]);")
         else:
             values = ", ".join(self.handle(kind, obj) for obj in ids)
-            self.emit(f"const GLuint {var}[] = {{{values}}};")
+            self.emit(f"{{ const GLuint ids[] = {{{values}}}; {name}({count}, ids); }}")
             for obj in ids:
                 self.objects.pop((kind, obj), None)
-        self.emit(f"{name}({count}, {var});")
 
     def uniform(self, location):
         if location == -1:
@@ -173,21 +192,19 @@ class Commands:
         raw = bytes(value)
         key = sha256(raw).digest()
         if key not in self.assets:
-            var = f"data{len(self.assets)}"
-            if len(raw) <= 64:
-                values = ", ".join(map(str, raw)) or "0"
-                self.emit(f"alignas(16) static const GLubyte {var}[] = {{{values}}};")
-                self.assets[key] = var
-            else:
-                path = self.out / f"{var}.bin"
-                path.write_bytes(raw)
-                self.emit(f'const auto {var} = loadData("{path.name}", {len(raw)});')
-                self.assets[key] = f"{var}.data()"
+            # Keep all client pointers stable across setup, draws and repeated
+            # frames. One aligned arena avoids thousands of small asset files.
+            pad = -self.asset_size % 16
+            with (self.out / "data0.bin").open("ab" if self.assets else "wb") as file:
+                file.write(bytes(pad))
+                file.write(raw)
+            self.assets[key] = f"uploads.data() + {self.asset_size + pad}"
+            self.asset_size += pad + len(raw)
         return self.assets[key]
 
     def vector(self, name, data):
         if data is None:
-            return "nullptr"
+            return "", "nullptr"
         kind = ("I" if name.endswith("uiv") or name == "glDrawBuffers" else
                 "i" if name.endswith("iv") else "f")
         typ = {"f": "GLfloat", "i": "GLint", "I": "GLuint"}[kind]
@@ -197,15 +214,20 @@ class Commands:
         require(raw and len(raw) % 4 == 0, f"invalid {name} vector")
         values = ", ".join(scalar("u" if kind == "I" else kind, v)
                            for v, in struct.iter_unpack("<" + kind, raw))
-        var = f"values{len(self.lines)}"
-        self.emit(f"static const {typ} {var}[] = {{{values}}};")
-        return var
+        return f"static const {typ} values[] = {{{values}}};", "values"
 
     def capture(self, name, fmt, args, result):
+        if self.first_work is None:
+            if name.startswith("glClearBuffer") or name == "glClear":
+                if self.first_clear is None:
+                    self.first_clear = len(self.lines)
+            if name in DRAWS or name in ("glDispatchCompute", "glDispatchComputeIndirect",
+                                         "glBeginQuery", "glBeginTransformFeedback", "glReadPixels"):
+                self.first_work = len(self.lines)
         if name == "eglChooseConfig":
             self.config = list(args[1])
         elif name == "eglSwapBuffers":
-            self.emit('check(eglSwapBuffers(window.display, window.surface), "swap failed");')
+            self.emit('check(eglSwapBuffers(window->display, window->surface), "swap failed");')
         elif name.startswith("egl"):
             return
         elif name == "glGetError":
@@ -213,6 +235,23 @@ class Commands:
         elif name == "glGetUniformLocation":
             if result >= 0:
                 self.locations[args[0], result] = args[1].value if isinstance(args[1], C.Array) else args[1]
+        elif name == "glGetUniformBlockIndex":
+            if result != 0xFFFFFFFF:
+                self.blocks[args[0], result] = args[1].value if isinstance(args[1], C.Array) else args[1]
+        elif name == "glMapBufferRange":
+            target, offset, size, access = args
+            require(result and access == 1, "only read-only GLES maps are supported")
+            self.emit(f'check(glMapBufferRange({target}, {offset}, {size}, GL_MAP_READ_BIT) != nullptr, '
+                      '"map failed");')
+        elif name == "glUnmapBuffer":
+            require(result, "invalidated GLES mapping")
+            self.emit(f'check(glUnmapBuffer({args[0]}), "unmap failed");')
+        elif name == "glTransformFeedbackVaryings":
+            program, count, names, mode = args
+            require(names and count > 0, "missing transform feedback varyings")
+            labels = ", ".join(quoted(names[i]) for i in range(count))
+            self.emit(f"{{ const GLchar *names[] = {{{labels}}}; "
+                      f"glTransformFeedbackVaryings({self.handle('Program', program)}, {count}, names, {mode}); }}")
         elif name in ("glGetShaderiv", "glGetProgramiv") and args[1] in (0x8B81, 0x8B82):
             require(args[2] and C.cast(args[2], C.POINTER(gl.I))[0], "failed GLES shader compilation or link")
         elif name.startswith(("glGet", "glIs")) or name == "glCheckFramebufferStatus":
@@ -223,15 +262,14 @@ class Commands:
             require((format_, typ) == (0x1908, 0x1401) and isinstance(target, C.Array)
                     and C.sizeof(target) == w * h * 4, "expected tightly packed RGBA8 client readback")
             self.read = (w, h)
-            self.emit(f"std::vector<GLubyte> pixels({w} * {h} * 4);")
             self.emit(f"glReadPixels({x}, {y}, {w}, {h}, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());")
         elif name in ("glCreateProgram", "glCreateShader"):
             kind = name[8:]
-            var = f"{kind.lower()}{len(self.lines)}"
+            var = f"{kind.lower()}[{self.reserve(kind, 1)}]"
             self.objects[kind, result] = var
             stage = {0x8B31: "GL_VERTEX_SHADER", 0x8B30: "GL_FRAGMENT_SHADER"}
             param = stage.get(args[0], hex(args[0])) if args else ""
-            self.emit(f"const GLuint {var} = {name}({param});")
+            self.emit(f"{var} = {name}({param});")
         elif name == "glShaderSource":
             shader, count, sources, lengths = args
             require(sources and lengths and count > 0, "missing GLSL")
@@ -240,8 +278,8 @@ class Commands:
             require(source, "empty GLSL")
             var = f"source{len(self.lines)}"
             lines = "\n        ".join(quoted(line) for line in source.splitlines(keepends=True))
-            self.emit(f"const GLchar *{var} =\n        {lines};")
-            self.emit(f"glShaderSource({self.handle('Shader', shader)}, 1, &{var}, nullptr);")
+            self.emit(f"{{ const GLchar *{var} =\n        {lines};\n"
+                      f"      glShaderSource({self.handle('Shader', shader)}, 1, &{var}, nullptr); }}")
         elif name.startswith(("glGen", "glDelete")) and fmt == "ip":
             self.object_array(name, *args)
         else:
@@ -254,6 +292,7 @@ class Commands:
         require(name in OBJECT_ARGS or name in SCALARS or name in UPLOADS or name in DRAWS
                 or uniform or vector, f"unsupported GLES C++ export call {name}")
         params = []
+        declaration = ""
         for i, (kind, value) in enumerate(zip(fmt, args, strict=True)):
             if i in OBJECT_ARGS.get(name, {}):
                 arg = self.handle(OBJECT_ARGS[name][i], value)
@@ -261,8 +300,17 @@ class Commands:
                 arg = self.uniform(value)
             elif name == "glBindAttribLocation" and i == 2:
                 arg = quoted(value.value if isinstance(value, C.Array) else value)
+            elif name == "glUniformBlockBinding" and i == 1:
+                label = self.blocks.get((args[0], value))
+                require(label, "cannot resolve uniform block index")
+                arg = f"glGetUniformBlockIndex({params[0]}, {quoted(label)})"
+            elif kind == "p" and (uniform or vector):
+                if uniform and args[1] == 0:
+                    arg = "nullptr"
+                else:
+                    declaration, arg = self.vector(name, value)
             elif kind == "p":
-                arg = self.vector(name, value) if uniform or vector else self.pointer(value)
+                arg = self.pointer(value)
             elif i == 0 and name in DRAWS and 0 <= value < len(PRIMITIVES):
                 arg = PRIMITIVES[value]
             elif i in ENUM_ARGS.get(name, ()) and value in ENUMS:
@@ -275,11 +323,16 @@ class Commands:
         if name in DRAWS:
             self.draws += 1
             self.emit(f"// Draw {self.draws - 1}")
-        self.emit(f"{name}({', '.join(params)});")
+        call = f"{name}({', '.join(params)});"
+        self.emit(f"{{ {declaration} {call} }}" if declaration else call)
         if name in ("glCompileShader", "glLinkProgram"):
             self.emit(f"checkShader({params[0]}, {'true' if name == 'glLinkProgram' else 'false'});")
             if name == "glLinkProgram":
                 self.locations = {k: v for k, v in self.locations.items() if k[0] != args[0]}
+                self.blocks = {k: v for k, v in self.blocks.items() if k[0] != args[0]}
+        # Setup can clear an offscreen target before linking the final shaders.
+        if self.first_work is None and name in ("glLinkProgram", "glDeleteShader", "glDetachShader"):
+            self.after_shaders = len(self.lines)
 
 
 class Frame(gl.Player):
@@ -287,12 +340,67 @@ class Frame(gl.Player):
         super().__init__(trace)
         self.commands = Commands(self.ctx, out)
         self.ctx.fn = self.commands.trace
+        # A Carbon packet can generate zero, one or many native GL calls.
+        self.offsets = [0]
+        self.swap_end = None
+
+    def gl(self, op):
+        super().gl(op)
+        self.offsets.append(len(self.commands.lines))
 
     def egl(self, op):
         if op == 16:
             require(self.ctx is self.commands.ctx and len(self.contexts) == len(self.surfaces) == 1,
                     "GLES export requires a single pbuffer context")
         super().egl(op)
+        self.offsets.append(len(self.commands.lines))
+        if op == 20:
+            self.swap_end = len(self.offsets) - 1
+
+    def split(self, metadata):
+        commands = self.commands
+        lines = commands.lines
+        start, end = 0, len(lines)
+        if metadata:
+            regions = metadata["regions"]
+            roi = regions.get("frame_roi") or regions["roi"]
+            first = roi["first_uid"]
+            require(self.swap_end and isinstance(first, int) and 0 <= first < self.swap_end
+                    and self.swap_end - 1 == roi["last_uid"],
+                    "GLES frame ROI does not match the swap")
+            if "checkpoint_buffers" in regions:
+                # Reinstall the trim's GPU-written buffer snapshots on every
+                # iteration, including the final copy-buffer binding restore.
+                count = regions["checkpoint_buffers"]
+                require(isinstance(count, int) and 0 < count and 2 * count + 1 <= first,
+                        "invalid GLES checkpoint range")
+                first -= 2 * count + 1
+            start = self.offsets[first]
+        if self.swap_end:
+            end = self.offsets[self.swap_end]
+        if not start:
+            # A first frame starting at make-current includes resource setup.
+            start = commands.first_clear if commands.first_clear is not None else commands.first_work
+            start = max(start, commands.after_shaders)
+        # Lazy VAO/buffer names that live beyond the frame are reusable.
+        # Only reserve names here. Keep the actual binds and uploads in order.
+        live = set(commands.objects.values())
+        hoisted = {i for i, names in commands.generated.items()
+                   if start <= i < end and live.issuperset(names)}
+        setup = lines[:start] + [lines[i] for i in sorted(hoisted)]
+        frame = [lines[i] for i in range(start, end) if i not in hoisted]
+        return setup, frame, lines[end:]
+
+
+def functions(name, lines):
+    # GCC and Clang can spend minutes optimizing a single huge function on
+    # trimmed traces retaining hundreds of thousands of setup commands.
+    chunks, calls = [], []
+    for i in range(0, len(lines), 512):
+        fn = f"{name}_{i // 512}"
+        chunks.extend((f"static void {fn}() {{", *lines[i:i + 512], "}", ""))
+        calls.append(f"    {fn}();")
+    return "\n".join(chunks), "\n".join(calls)
 
 
 def export(trace: Path, out: Path) -> dict:
@@ -306,23 +414,56 @@ def export(trace: Path, out: Path) -> dict:
     config = ", ".join(map(str, commands.config))
     ctx = commands.ctx
     shutil.copyfile(Path(__file__).with_name("cpp_templates") / "gles.hpp", out / "gles.hpp")
-    (out / "main.cpp").write_text(f'''// One GLES pbuffer frame. Raw RGBA8 goes to stdout, bottom row first.
+    setup, frame, destroy = player.split(sidecar(trace))
+    setup_defs, setup_calls = functions("setup", setup)
+    frame_defs, frame_calls = functions("render", frame)
+    destroy_defs, destroy_calls = functions("destroy", destroy)
+    handles = "\n".join(f"inline GLuint {kind.lower()}[{count}] = {{}};"
+                        for kind, count in commands.counts.items())
+    load = f'    uploads = loadData("data0.bin", {commands.asset_size});' if commands.assets else ""
+    (out / "project.hpp").write_text(f"""#pragma once
 #include "gles.hpp"
+#include <memory>
 
-int main() try {{
+void init();
+void roi();
+void teardown();
+
+inline std::unique_ptr<Pbuffer> window;
+inline std::vector<GLubyte> pixels, uploads;
+{handles}
+""")
+    (out / "init.cpp").write_text(f"""#include "project.hpp"
+
+{setup_defs}
+void init() {{
     const EGLint config[] = {{{config}}};
-    Pbuffer window({ctx.width}, {ctx.height}, {3 if ctx.es3 else 2}, config);
-
-{chr(10).join(commands.lines)}
-
-    check(glGetError() == GL_NO_ERROR, "GLES replay failed");
-    check(std::fwrite(pixels.data(), 1, pixels.size(), stdout) == pixels.size()
-          && std::fflush(stdout) == 0, "could not write RGBA8");
-    return 0;
-}} catch (const std::exception &error) {{
-    std::fprintf(stderr, "%s\\n", error.what());
-    return 1;
+    window = std::make_unique<Pbuffer>({ctx.width}, {ctx.height}, {3 if ctx.es3 else 2}, config);
+    pixels.resize({width} * {height} * 4);
+{load}
+{setup_calls}
+    check(glGetError() == GL_NO_ERROR, "GLES setup failed");
 }}
-''')
+
+{destroy_defs}
+void teardown() {{
+{destroy_calls}
+    window.reset();
+    uploads.clear();
+    pixels.clear();
+}}
+""")
+    (out / "roi.cpp").write_text(f"""// One frame per call. RGBA8 goes to stdout, bottom row first.
+#include <iostream>
+#include "project.hpp"
+
+{frame_defs}
+void roi() {{
+{frame_calls}
+    check(glGetError() == GL_NO_ERROR, "GLES replay failed");
+    std::cout.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+    check(bool(std::cout.flush()), "could not write RGBA8");
+}}
+""")
     return dict(width=width, height=height, format="RGBA8", row_order="bottom-up",
                 draws=commands.draws, bytes=len(outputs[0]), sha256=sha256(outputs[0]).hexdigest())

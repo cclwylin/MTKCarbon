@@ -24,7 +24,7 @@ FIELDS = (
     "commands", "draws", "dispatches", "shaders", "readback", "verified", "matches_native", "passed",
     "compared_bytes", "different_bytes", "different_bits", "different_pixels",
     "different_alpha_bytes", "native_sha256", "replay_sha256", "cpp_sha256",
-    "trace_sha256", "trace_bytes", "error",
+    "trace_sha256", "trace_bytes", "repeats", "check_png", "png_sha256", "error",
 )
 
 
@@ -50,7 +50,11 @@ def compare(project, native, row):
         row[k] = info[k]
     if info["output"] != "frame.rgba" or info["format"] != "RGBA8":
         raise ValueError("expected RGBA8 output")
-    actual = (project / "frame.rgba").read_bytes()
+    frames = (project / "frame.rgba").read_bytes()
+    n = info["bytes"]
+    if len(frames) != n * row["repeats"]:
+        raise ValueError("wrong repeat count")
+    actual = frames[:n]
     row.update(native_sha256=digest(native), replay_sha256=info["sha256"], cpp_sha256=digest(actual))
     if not (len(native) == len(actual) == info["bytes"] == info["width"] * info["height"] * 4 > 0):
         raise ValueError("invalid frame length")
@@ -61,6 +65,21 @@ def compare(project, native, row):
         raise ValueError("replay verification failed")
     if not row["matches_native"]:
         raise ValueError("native mismatch")
+    for i in range(row["repeats"]):
+        if frames[i*n:(i+1)*n] != native:
+            raise ValueError(f"native mismatch at iteration {i+1}")
+        if row["check_png"]:
+            from PIL import Image
+
+            path = project / f"frame_{i:04}.png"
+            with Image.open(path) as png:
+                if (png.size != (info["width"], info["height"]) or png.mode != "RGBA"
+                        or png.tobytes() != native):
+                    raise ValueError(f"PNG mismatch at iteration {i+1}")
+            png_hash = fingerprint(path)
+            if row.setdefault("png_sha256", png_hash) != png_hash:
+                raise ValueError("PNG files differ between iterations")
+    row["compared_bytes"] = len(frames)
 
 
 def run_case(args, name):
@@ -68,7 +87,8 @@ def run_case(args, name):
     case.mkdir(parents=True, exist_ok=True)
     result = case / "result.json"
     patched = name == "computecullandlod" and (args.captures / "computecullandlod.patch").is_file()
-    row = dict(sample=name, variant="synchronized UBO" if patched else "original", source="mtk")
+    row = dict(sample=name, variant="synchronized UBO" if patched else "original", source="mtk",
+               repeats=args.repeat, check_png=args.check_png)
     attempt = None
     stage = "input"
     try:
@@ -84,7 +104,8 @@ def run_case(args, name):
         project = attempt / "project"
         stage = "export-cpp"
         with (attempt / "stderr.log").open("wb") as err, (attempt / "stdout.log").open("wb") as out:
-            subprocess.run([ROOT / "MTKCarbon", "export-cpp", trace, "-o", project, "--verify"],
+            subprocess.run([ROOT / "MTKCarbon", "export-cpp", trace, "-o", project, "--verify",
+                            "--repeat", str(args.repeat)],
                            cwd=attempt, stdin=subprocess.DEVNULL, stdout=out, stderr=err, check=True)
         stage = "comparison"
         compare(project, native, row)
@@ -109,7 +130,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="results CSV")
     parser.add_argument("--samples", choices=names, nargs="+", default=names)
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--repeat", type=int, default=1, help="run the same ROI N times")
+    parser.add_argument("--check-png", action="store_true", help="also decode PNGs with Pillow")
     args = parser.parse_args()
+    if not 1 <= args.repeat <= 1000:
+        parser.error("repeat must be between 1 and 1000")
     if len(set(names)) != 90 or len(names) != 90 or args.jobs < 1:
         parser.error("expected 90 distinct cases and a positive worker count")
     args.captures = args.captures.resolve()

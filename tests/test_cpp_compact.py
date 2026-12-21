@@ -8,6 +8,7 @@ import unittest
 
 import bundle
 import cpp_compact
+import cpp_export
 import writer
 
 
@@ -27,6 +28,8 @@ def transfer_trace(path):
     writer.write(path, {1: 12, 2: 12}, [
         [("host", 1, 0, 5, b"ABCDE"), ("update", 1, 8, 4, b"WXYZ")],
         [("copy", 1, 2, 0, 0, 12)],
+        # Poison the first buffer's partial host write for the next frame.
+        [("fill", 1, 4, 4, 0xffffffff)],
     ])
 
 
@@ -36,8 +39,15 @@ class CompactSourceTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp)
                 info = cpp_compact.export(EXAMPLES / f"{name}.pvrcbn", profile, out)
-                src = (out / "main.cpp").read_text()
-                self.assertIn(snippet, src)
+                init = (out / "init.cpp").read_text()
+                roi = (out / "roi.cpp").read_text()
+                self.assertIn("void init()", init)
+                self.assertIn("void teardown()", init)
+                self.assertIn("void roi()", roi)
+                self.assertIn(snippet, roi)
+                self.assertNotIn("state.emplace()", roi)
+                self.assertNotIn("createDeviceUnique", roi)
+                src = init + roi + (out / "state.hpp").read_text()
                 self.assertNotIn("std::cin", src)
                 self.assertNotIn(".pvrcbn", src)
                 self.assertGreater(info["bytes"], 0)
@@ -47,7 +57,7 @@ class CompactSourceTests(unittest.TestCase):
                     self.assertEqual(len(modules), 1 if profile == "compute" else 2)
                     for shader in modules:
                         self.assertIn("0x07230203u", shader.read_text())
-                        self.assertIn(f'#include "{shader.name}"', src)
+                        self.assertIn(f'#include "{shader.name}"', init)
 
     def test_transfer_uploads_and_order(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -58,7 +68,7 @@ class CompactSourceTests(unittest.TestCase):
             self.assertEqual(meta["buffer_sizes"], [12, 12])
             self.assertEqual(meta["bytes"], 24)
             self.assertEqual((out / "uploads.bin").read_bytes(), b"ABCDEWXYZ")
-            src = (out / "main.cpp").read_text()
+            src = (out / "roi.cpp").read_text()
             self.assertLess(src.index("gpu.hostWrite("), src.index("vkCmdUpdateBuffer("))
             self.assertLess(src.index("vkCmdUpdateBuffer("), src.index("vkCmdCopyBuffer("))
 
@@ -76,35 +86,55 @@ class CompactSourceTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("MTK_CPP_TEST") == "1", "set MTK_CPP_TEST=1 to build all standalone projects")
 class CompactRunTests(unittest.TestCase):
-    def build_and_run(self, out):
-        subprocess.run([os.getenv("CXX", "c++"), "-std=c++17", "main.cpp", "-lvulkan", "-o", "replay"],
-                       cwd=out, check=True, timeout=120)
-        return subprocess.check_output(["./replay"], cwd=out, stdin=subprocess.DEVNULL, timeout=30)
+    def prepare(self, trace, profile, out):
+        meta = cpp_compact.export(trace, profile, out)
+        meta.update(profile=profile, output="frame.rgba" if meta["format"] == "RGBA8" else "frame.bin")
+        cpp_export.build_files(out, meta)
+        return meta
+
+    def check_frames(self, out, expected, meta):
+        from PIL import Image
+
+        self.assertEqual(len(expected), meta["bytes"])
+        subprocess.run(["make", "-s", "all"], cwd=out, check=True, timeout=180)
+        for args, count in (([], 1), (["--repeat", "3"], 3)):
+            result = subprocess.check_output(["./replay", *args], cwd=out, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(len(result), count * len(expected))
+            for i in range(count):
+                self.assertEqual(result[i * len(expected):(i + 1) * len(expected)], expected)
+            images = [out / f"frame_{i:04d}.png" for i in range(count)] if meta["format"] == "RGBA8" else []
+            self.assertEqual(sorted(out.glob("*.png")), images)
+            for path in images:
+                with Image.open(path) as image:
+                    self.assertEqual((image.format, image.mode), ("PNG", "RGBA"))
+                    self.assertEqual(image.size, (meta["width"], meta["height"]))
+                    self.assertEqual(image.tobytes(), expected)
+                path.unlink()
 
     def test_all_examples_and_edited_draw(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            metadata = {}
             for name, (profile, _) in PROFILES.items():
                 with self.subTest(name=name):
                     out = root / name
                     out.mkdir()
                     trace = EXAMPLES / f"{name}.pvrcbn"
-                    meta = cpp_compact.export(trace, profile, out)
+                    metadata[name] = self.prepare(trace, profile, out)
                     expected = root / f"{name}.bin"
                     subprocess.run([ROOT / "MTKCarbon", "play", trace, "--profile", profile, "-o", expected],
                                    stdout=subprocess.DEVNULL, check=True, timeout=60)
-                    self.assertEqual(meta["bytes"], expected.stat().st_size)
-                    self.assertEqual(self.build_and_run(out), expected.read_bytes())
+                    self.check_frames(out, expected.read_bytes(), metadata[name])
             out = root / "triangle"
-            src = out / "main.cpp"
+            src = out / "roi.cpp"
             src.write_text(src.read_text().replace("f.counts = {3};", "f.counts = {0};"))
-            self.assertEqual(self.build_and_run(out), (root / "no_draw.bin").read_bytes())
+            self.check_frames(out, (root / "no_draw.bin").read_bytes(), metadata["triangle"])
 
     def test_mixed_transfer_without_source_trace(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             trace = out / "trace.pvrcbn"
             transfer_trace(trace)
-            cpp_compact.export(trace, "transfer", out)
+            meta = self.prepare(trace, "transfer", out)
             trace.unlink()
-            self.assertEqual(self.build_and_run(out), b"ABCDE\0\0\0WXYZ" * 2)
+            self.check_frames(out, b"ABCD" + b"\xff" * 4 + b"WXYZ" + b"ABCDE\0\0\0WXYZ", meta)

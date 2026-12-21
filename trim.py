@@ -54,7 +54,7 @@ def register(subs):
     p = trim
     p.add_argument(
         "--reference-raw", type=Path,
-        help="reuse one original Helios RT frame (two RGBA32F planes) for verification",
+        help="verify with an original In Vitro or Aster RGBA8 frame, or two Helios RGBA32F planes",
     )
     p.add_argument(
         "--frame",
@@ -345,15 +345,19 @@ def execute(args):
         if args.draws is not None and first != last:
             raise ValueError("select a single frame for draw trimming")
         prepared = None
-        ray = False
+        ray = staging = False
         if not from_gfx and not from_rdc:
             prepared = full_stream.prepare(args.input, work, detect_gles=True, detect_snapshot=True)
             if isinstance(prepared, tuple):
                 import ray_stream
 
                 ray = ray_stream.matches(args.input, prepared)
-        if getattr(args, "reference_raw", None) is not None and not ray:
-            raise ValueError("--reference-raw requires an offscreen Helios RT capture")
+                if not ray:
+                    import offscreen_trim
+
+                    staging = offscreen_trim.matches(args.input, prepared)
+        if getattr(args, "reference_raw", None) is not None and not (ray or staging):
+            raise ValueError("--reference-raw requires a supported offscreen benchmark")
         if from_rdc:
             data = export_rdc(args, work, output)
         elif from_gfx:
@@ -368,6 +372,10 @@ def execute(args):
             if first != last or args.draws is not None:
                 raise ValueError("windowed Vulkan snapshots support one whole frame at a time")
             data = snapshot_trim.trim(prepared, work, output, dest.name, first, args.timeout)
+        elif staging:
+            if first != last or args.draws is not None:
+                raise ValueError("offscreen benchmarks support one whole frame at a time")
+            data = offscreen_trim.trim(args, prepared, work, output)
         elif ray:
             import ray_trim
 

@@ -22,6 +22,10 @@ _GROUP = {'buffer': 1, 'srcBuffer': 1, 'dstBuffer': 1, 'pBuffer': 1,
 _DEBUG_GROUP = {9: 1, 8: 2, 25: 3, 6: 4}
 # The original display, window and manifests occupy five UIDs before the device.
 _SOURCE_DEVICE = 5
+# Aztec High's 60-frame source exceeds the native player limit. We still
+# decode and validate its tail, but only submit through the requested cut.
+_MAX_SOURCE_RECORDS = 1_000_000
+_MAX_REPLAY_RECORDS = 500_000  # native/play_main.hpp
 
 
 def require(ok, reason):
@@ -232,10 +236,11 @@ class Stream(Decoder):
         self.swap_barrier = None
         seen = 0
         for uid, (start, name, args, result) in enumerate(self.calls(), _SOURCE_DEVICE):
-            require(uid < 500000, 'record limit')
+            require(uid < _MAX_SOURCE_RECORDS, 'source record limit')
             require(self.external == (uid in records), f'external data at UID {uid}')
             seen += self.external
             if self.total <= target:
+                require(uid < _MAX_REPLAY_RECORDS, 'replay record limit')
                 require(result in (None, 0), f'{name} result {result}')
                 self.offset = start
                 data = self._normalize(start, name, args)
@@ -271,6 +276,8 @@ class Stream(Decoder):
 
 def _write_reference(stream, work, transfer=()):
     """Keep all draws and synchronization, presenting only the selected frame."""
+    require(len(stream.reference) + len(transfer) + len(stream.close) <= _MAX_REPLAY_RECORDS,
+            'replay record limit')
     calls, updates = work / 'source.calls', work / 'source.data'
     header, _ = full_stream._initialization(b''.join(stream.header()) + stream.reference[0][0])
     with calls.open('xb') as f, updates.open('xb') as g:
@@ -361,7 +368,15 @@ def trim(source, work, output, filename, frame, timeout):
     stream.plan_setup(trim=True)
     stream.decode(source.records, frame)
     reference, history = _reference(stream, work, timeout)
+    # These two replay inputs can each carry hundreds of MiB of uploads.
+    # Retain only the readbacks before building the next temporary copy.
+    (work / 'source.calls').unlink()
+    (work / 'source.data').unlink()
     names, start = _write(stream, work, output, filename, history)
+    (work / 'trim.calls').unlink()
+    (work / 'trim.data').unlink()
+    if stream.history.size:
+        history.unlink()
     check = work / 'output.rgba'
     playback = command([ROOT / 'MTKCarbon', 'play', '--profile', 'full', '--frames', '1',
                         '-o', check, output], work, env_for(None), timeout)

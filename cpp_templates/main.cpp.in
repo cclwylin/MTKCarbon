@@ -1,0 +1,33 @@
+// The same single-frame region runs N times on the initialized graphics state.
+// Each roi() writes one raw frame to stdout, with no header or separator.
+#include "project.hpp"
+#include <charconv>
+#include <cstdio>
+#include <exception>
+#include <string_view>
+
+@PNG_CODE@
+int main(int argc, char** argv) try {
+    unsigned repeat = 1;
+    if (argc != 1) {
+        if (argc != 3 || std::string_view(argv[1]) != "--repeat") {
+            std::fprintf(stderr, "Usage: ./replay [--repeat N]\n");
+            return 2;
+        }
+        std::string_view arg(argv[2]);
+        auto n = std::from_chars(arg.begin(), arg.end(), repeat);
+        if (n.ec != std::errc{} || n.ptr != arg.end() || !repeat || repeat > 1000) {
+            std::fprintf(stderr, "Use a repeat count between 1 and 1000\n");
+            return 2;
+        }
+    }
+    init();@READBACK@
+    for (unsigned frame = 0; frame < repeat; ++frame) {
+        roi();@SAVE@
+    }
+    teardown();
+    return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "Frame replay failed: %s\n", error.what());
+    return 1;
+}

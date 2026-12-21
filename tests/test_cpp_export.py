@@ -1,5 +1,6 @@
 """Single-frame publication and precise Vulkan argument extraction."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import cpp_export
 import cpp_full
@@ -33,8 +35,99 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(json.loads(result), dict(meta, directory=str(out)))
             self.assertIs(meta["verified"], False)
             self.assertFalse((out / "replay").exists())
-            self.assertIn("f.counts = {3}", (out / "main.cpp").read_text())
+            self.assertIn("f.counts = {3}", (out / "roi.cpp").read_text())
             self.assertNotIn(str(ROOT), (out / "Makefile").read_text())
+            self.assertIn("savePNG(", (out / "main.cpp").read_text())
+            self.assertIn("void init()", (out / "init.cpp").read_text())
+            self.assertIn("void roi()", (out / "roi.cpp").read_text())
+
+    def test_mismatched_repeat_and_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("cpp_export.subprocess.run") as run:
+            out = Path(tmp)
+            trace = out / "frame.pvrcbn"
+            trace.write_bytes(b"capture")
+            info = dict(bytes=4, output="frame.rgba", sha256=hashlib.sha256(b"rgba").hexdigest())
+            (out / "frame.rgba").write_bytes(b"rgbargbx")
+            with self.assertRaisesRegex(ValueError, "iteration 2"):
+                cpp_export.verify(trace, out, info, 30, 2)
+            run.reset_mock()
+            output = dict(sha256=hashlib.sha256(trace.read_bytes()).hexdigest(),
+                          readback=dict(sha256="0" * 64))
+            path = trace.with_suffix(".json")
+            path.write_text(json.dumps(dict(schema_version=1, regions={}, output=output)))
+            with self.assertRaisesRegex(ValueError, "original source"):
+                cpp_export.verify(trace, out, info, 30, 2)
+            trace.write_bytes(b"stale")
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                cpp_export.verify(trace, out, info, 30, 2)
+            run.assert_not_called()
+
+    def test_checkpoint_boundaries(self):
+        from snapshot_state import History
+        from snapshot_vk import OPCODES
+
+        history = History()
+        history.buffers[93] = dict(usage=3, size=256)
+        code = bytearray(20)
+        rows = []
+        for packet in history.packets(1, 2, upload=True):
+            rows.append((len(code), struct.unpack_from("<I", packet)[0]))
+            code.extend(packet)
+        names = {str(v): k for k, v in OPCODES.items()}
+        self.assertEqual(cpp_full._checkpoint(code, rows, names, len(rows)), range(len(rows)))
+        with self.assertRaisesRegex(ValueError, "incomplete checkpoint"):
+            cpp_full._checkpoint(code, rows, names, len(rows) - 1)
+
+    def test_graphics_reuses_setup_compute_signal(self):
+        from snapshot_vk import OPCODES
+
+        names = {str(v): k for k, v in OPCODES.items()}
+        code, rows = bytearray(20), []
+
+        def record(name, data):
+            op = OPCODES[name]
+            rows.append((len(code), op))
+            code.extend(struct.pack("<I", op) + data)
+
+        def submit(waits, signals):
+            data = struct.pack("<QIQQIQI", 7, 1, 1, 1, 4, 0, len(waits))
+            data += struct.pack("<QQ", 1, len(waits)) + b"".join(struct.pack("<Q", w) for w in waits)
+            data += struct.pack("<QQ", 1, len(waits)) + struct.pack("<I", 4) * len(waits)
+            data += struct.pack("<IQIQQ", 0, 0, len(signals), 1, len(signals))
+            data += b"".join(struct.pack("<Q", s) for s in signals)
+            record("vkQueueSubmit", data + bytes(12))
+
+        submit([5], [10])
+        record("vkAcquireNextImageKHR", struct.pack("<QQQQQQII", 1, 2, 100, 11, 0, 1, 0, 0))
+        submit([10, 11], [12, 13])
+        record("vkQueuePresentKHR", struct.pack("<QQIQIQQQIQQQQQIQI", 7, 1, 1000001001, 0, 1,
+                                                 1, 1, 12, 1, 1, 1, 2, 1, 1, 0, 0, 0))
+        restore, = cpp_full._semaphores(code, rows, names, 1, 4)
+        self.assertIn("restoreHandoff", restore)
+        self.assertIn("0xdULL", restore)
+        self.assertIn("0xaULL", restore)
+        # No inference without a matching signal from the setup pass.
+        self.assertFalse(cpp_full._semaphores(code, rows, names, 0, 4))
+        struct.pack_into("<Q", code, rows[1][0] - 20, 14)
+        self.assertFalse(cpp_full._semaphores(code, rows, names, 1, 4))
+
+    def test_only_restore_persistent_fences(self):
+        code = bytearray()
+        rows = []
+
+        def emit(op, fmt, *values):
+            rows.append((len(code), op))
+            code.extend(struct.pack("<I" + fmt, op, *values))
+
+        names = {"1": "vkQueueSubmit", "2": "vkWaitForFences", "3": "vkResetFences"}
+        emit(1, "QIQQI", 4, 0, 0, 10, 0)
+        emit(3, "QIQQQI", 1, 1, 1, 1, 11, 0)
+        for fence in (10, 11, 12):
+            emit(2, "QIQQQIQI", 1, 1, 1, 1, fence, 1, 2**64 - 1, 0)
+        restore = cpp_full._fences(code, rows, names, 0, len(rows))
+        self.assertEqual(len(restore), 2)
+        self.assertIn("0xaULL), false", restore[0])
+        self.assertIn("0xcULL), true", restore[1])
 
     def test_never_overwrite_or_publish_partial_project(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,7 +187,7 @@ class ExportTests(unittest.TestCase):
             info = cpp_full._emit(out, code, [(20, 1), (52, 2)],
                                   {"1": "vkCmdDrawIndexed", "2": "vkEndCommandBuffer"})
             self.assertEqual(info["draws"], 1)
-            source = (out / "main.cpp").read_text()
+            source = (out / "roi.cpp").read_text()
             self.assertIn("vkCmdDrawIndexed(handle<VkCommandBuffer>(s, 0x50ULL), 3, 1, 0, -2, 0)", source)
             self.assertIn("captured::vkEndCommandBuffer(parameters(s, 20))", source)
             self.assertEqual((out / "parameters.bin").read_bytes(), bytes(20) + struct.pack("<Q", 80))
@@ -108,14 +201,16 @@ class VulkanRunTests(unittest.TestCase):
             trace = root / "source.pvrcbn"
             shutil.copyfile(os.environ["MTK_CPP_FULL_TRACE"], trace)
             out = root / "frame"
-            result = subprocess.check_output([CLI, "export-cpp", trace, "-o", out, "--frame", "0", "--verify"])
+            result = subprocess.check_output([CLI, "export-cpp", trace, "-o", out, "--frame", "0", "--verify", "--repeat", "2"])
             trace.unlink()
             meta = json.loads(result)
             self.assertTrue(meta["verified"])
             self.assertEqual((meta["profile"], meta["draws"], meta["shaders"]), ("full", 1, 2))
             frame = out / "frame.rgba"
-            original = frame.read_bytes()
-            source = out / "main.cpp"
+            original = frame.read_bytes()[:meta["bytes"]]
+            self.assertEqual(frame.read_bytes(), original * 2)
+            self.assertEqual((out / "frame_0000.png").read_bytes(), (out / "frame_0001.png").read_bytes())
+            source = out / "roi.cpp"
             code, edits = re.subn(r"(vkCmdDrawIndexed\(handle<[^\n]+?\), )3,", r"\g<1>0,", source.read_text())
             self.assertEqual(edits, 1)
             source.write_text(code)

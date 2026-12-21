@@ -3,8 +3,21 @@
 #include <cstddef>
 
 inline constexpr bool linearReadback = @HEADLESS@;
+inline constexpr size_t stagingBytes = @STAGING@;
+inline constexpr unsigned stagingOrdinal = @ORDINAL@;
 struct Stream;
-void render(Stream&);
+Stream& createState();
+Stream& beginFrame();
+bool repeating();
+void restoreHandoff(Stream&, VkQueue, VkSemaphore, VkSemaphore);
+void markCheckpoint(Stream&);
+void seekCheckpoint(Stream&);
+void seekFrame(Stream&);
+void restoreFence(Stream&, VkQueue, VkFence, bool);
+void readFrame();
+Stream& finishFrames();
+void destroyState();
+void traceRays(Stream&, VkCommandBuffer, VkStridedDeviceAddressRegionKHR (&)[4], uint32_t, uint32_t, uint32_t);
 void patchAddresses(Stream&, void* data, size_t size);
 Stream& parameters(Stream&, size_t offset);
 uint64_t lookupHandle(const Stream&, uint64_t token);

@@ -3,43 +3,69 @@
 from contextlib import nullcontext
 import math
 from pathlib import Path
-import shutil
 
 
 _TEMPLATES = Path(__file__).resolve().parent / "cpp_templates"
 
 
-def _runtime(out):
-    shutil.copyfile(_TEMPLATES / "compact_transfer.hpp", out / "transfers.hpp")
+def _runtime(out, members):
+    runtime = (_TEMPLATES / "compact_transfer.hpp").read_text()
+    (out / "state.hpp").write_text(runtime + f"""
+struct State {{
+{members}
+}};
+inline std::optional<State> state;
+""")
 
 
 def write_clear(out: Path, width: int, height: int, color: tuple[float, ...]):
     """The decoder supplies finite float32 values. Keep their exact round trip."""
     if len(color) != 4 or not all(map(math.isfinite, color)):
         raise ValueError("invalid clear color")
-    _runtime(out)
+    _runtime(out, """    Transfers gpu{vk::QueueFlagBits::eGraphics};
+    VkExtent3D extent;
+    vk::UniqueDeviceMemory memory;
+    vk::UniqueImage image;""")
     source = (_TEMPLATES / "compact_clear.cpp.in").read_text()
     source = source.replace("@WIDTH@", str(width)).replace("@HEIGHT@", str(height))
-    (out / "main.cpp").write_text(source.replace("@RGBA@", ", ".join(f"{float(c)}f" for c in color)))
+    init, roi = source.split("// Export to roi.cpp\n")
+    (out / "init.cpp").write_text(init)
+    (out / "roi.cpp").write_text(roi.replace("@RGBA@", ", ".join(f"{float(c)}f" for c in color)))
 
 
 def write_transfer(out: Path, sizes: dict[int, int], batches: list):
     """Emit one call per checked operation and keep large uploads out of the compiler."""
-    _runtime(out)
     indices = {key: i for i, key in enumerate(sizes)}
     has_uploads = any(op[0] in ("host", "update") for batch in batches for op in batch)
-    with (out / "main.cpp").open("w") as code, (
-        (out / "uploads.bin").open("wb") if has_uploads else nullcontext()
-    ) as uploads:
-        code.write('''#include "transfers.hpp"
+    members = "    Transfers gpu{vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eCompute};"
+    if has_uploads:
+        members += "\n    Uploads uploads;"
+    _runtime(out, members)
+    with (out / "init.cpp").open("w") as code:
+        code.write("""#include "state.hpp"
 
-int main() try {
-    Transfers gpu(vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eCompute);
-''')
-        if has_uploads:
-            code.write("    Uploads uploads;\n")
+void init() {
+    auto& gpu = state.emplace().gpu;
+""")
         for i, size in enumerate(sizes.values()):
             code.write(f"    gpu.addBuffer({size});  // Buffer {i}\n")
+        code.write("""}
+
+void teardown() {
+    state.reset();
+}
+""")
+    with (out / "roi.cpp").open("w") as code, (
+        (out / "uploads.bin").open("wb") if has_uploads else nullcontext()
+    ) as uploads:
+        code.write("""#include "state.hpp"
+
+void roi() {
+    auto& gpu = state.value().gpu;
+    gpu.resetBuffers();
+""")
+        if has_uploads:
+            code.write("    auto& uploads = state.value().uploads;\n")
         for i, batch in enumerate(batches):
             code.write(f"\n    // Submission {i}\n")
             for op, *args in batch:
@@ -85,9 +111,5 @@ int main() try {
         code.write('''
     // Concatenated raw bytes, in buffer creation order.
     gpu.readback();
-    return 0;
-} catch (const std::exception& e) {
-    std::cerr << e.what() << '\\n';
-    return 1;
 }
 ''')

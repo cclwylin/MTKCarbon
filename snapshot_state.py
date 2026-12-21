@@ -9,10 +9,10 @@ _ALL = 0x10000
 _IGNORED = 0xffffffff
 
 
-def image_barrier(image, aspect, old, new, src_access, dst_access):
+def image_barrier(image, aspect, layer, old, new, src_access, dst_access):
     return (call(126, 'QIIIIQIQIQQ', CMD, _ALL, _ALL, 0, 0, 0, 0, 0, 1, PTR, 1)
             + pack('IQ6IQ5I', 45, 0, src_access, dst_access, old, new, _IGNORED, _IGNORED,
-                   image, aspect, 0, 1, 0, 1))
+                   image, aspect, 0, 1, layer, 1))
 
 
 def memory_barrier(src, dst):
@@ -26,18 +26,31 @@ class History:
     def __init__(self):
         self.buffers = {}
         self.images = {}
-        self.layouts = {}
-        self.rewritten = set()
+        self.sampled = {}
+        self.rewritten = {}
         self.size = 0
 
     def observe(self, name, args, roi):
         if name == 'vkCmdPipelineBarrier':
             for barrier in args['pImageMemoryBarriers'] or ():
                 image, layout = barrier['image'], barrier['newLayout']
+                if image not in self.images:
+                    continue
+                # A shadow cube map can refresh just a few faces each frame.
+                # A transition on one face does not discard the other faces.
+                layers = self.images[image]['arrayLayers']
+                region = barrier.get('subresourceRange', {})
+                first, count = region.get('baseArrayLayer', 0), region.get('layerCount', 1)
+                if count == 0xffffffff:  # VK_REMAINING_ARRAY_LAYERS
+                    count = layers - first
+                if not (0 <= first < first + count <= layers <= 2048):
+                    raise ValueError('unsupported history layer range')
+                mask = ((1 << count) - 1) << first
                 if not roi:
-                    self.layouts[image] = layout
+                    old = self.sampled.get(image, 0)
+                    self.sampled[image] = old | mask if layout == _SHADER_READ else old & ~mask
                 elif layout in (1, 2, 3, 7):
-                    self.rewritten.add(image)
+                    self.rewritten[image] = self.rewritten.get(image, 0) | mask
         elif not roi:
             if name == 'vkCreateBuffer' and args['pCreateInfo']['usage'] & 0x20:
                 self.buffers[args['pBuffer']] = args['pCreateInfo']
@@ -62,23 +75,27 @@ class History:
             src, dst, start, end = (STAGING, buf, offset, 0) if upload else (buf, STAGING, 0, offset)
             yield call(112, 'QQQIQQQQQ', CMD, src, dst, 1, PTR, 1, start, end, info['size'])
         for image, info in self.images.items():
-            if self.layouts.get(image) != _SHADER_READ or image in self.rewritten:
+            mask = self.sampled.get(image, 0) & ~self.rewritten.get(image, 0)
+            if not mask:
                 continue
             # Single-sample, single-level 2D history attachments only.
             bpp = {9: 1, 37: 4, 58: 4, 76: 2, 83: 4, 97: 8, 122: 4, 125: 4}.get(info['format'])
             extent = info['extent']
             if (not bpp or info['usage'] & 3 != 3 or info['mipLevels'] != 1
-                    or info['arrayLayers'] != 1 or info['samples'] != 1 or extent['depth'] != 1):
+                    or info['samples'] != 1 or extent['depth'] != 1):
                 raise ValueError('unsupported history image')
             aspect = 2 if info['format'] == 125 else 1
             w, h = extent['width'], extent['height']
-            offset = self._reserve(w * h * bpp)
             layout, access = (_TRANSFER_DST, 0x1000) if upload else (_TRANSFER_SRC, 0x800)
-            yield image_barrier(image, aspect, _SHADER_READ, layout, 0x18000, access)
             copy = (call(115, 'QQQIIQQ', CMD, STAGING, image, layout, 1, PTR, 1) if upload
                     else call(116, 'QQIQIQQ', CMD, image, layout, STAGING, 1, PTR, 1))
-            yield copy + pack('Q12I', offset, 0, 0, aspect, 0, 0, 1, 0, 0, 0, w, h, 1)
-            yield image_barrier(image, aspect, layout, _SHADER_READ, access, 0x8000)
+            for layer in range(info['arrayLayers']):
+                if not mask & (1 << layer):
+                    continue
+                offset = self._reserve(w * h * bpp)
+                yield image_barrier(image, aspect, layer, _SHADER_READ, layout, 0x18000, access)
+                yield copy + pack('Q12I', offset, 0, 0, aspect, 0, layer, 1, 0, 0, 0, w, h, 1)
+                yield image_barrier(image, aspect, layer, layout, _SHADER_READ, access, 0x8000)
 
     def packets(self, device, queue, upload):
         """The upload's external MappedWrite contains the readback bytes."""

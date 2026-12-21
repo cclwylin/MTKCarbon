@@ -50,6 +50,7 @@ struct Buffer {
     vk::UniqueDeviceMemory memory;
     vk::UniqueBuffer buffer;
 
+    Buffer() = default;
     Buffer(const Allocator& a, vk::DeviceSize size, vk::BufferUsageFlags usage) {
         buffer = a.device.createBufferUnique(vk::BufferCreateInfo({}, size, usage));
         memory = a.allocate(a.device.getBufferMemoryRequirements(*buffer),
@@ -63,6 +64,7 @@ struct Target {
     vk::UniqueImage image;
     vk::UniqueImageView view;
 
+    Target() = default;
     Target(const Allocator& a, vk::Extent3D extent, Format format,
            vk::ImageUsageFlags usage, vk::ImageAspectFlags aspect) {
         image = a.device.createImageUnique(vk::ImageCreateInfo(
@@ -75,7 +77,7 @@ struct Target {
     }
 };
 
-vk::UniqueRenderPass renderPass(vk::Device device, Format depthFormat) {
+inline vk::UniqueRenderPass renderPass(vk::Device device, Format depthFormat) {
     using Load = vk::AttachmentLoadOp;
     using Store = vk::AttachmentStoreOp;
     constexpr auto samples = vk::SampleCountFlagBits::e1;
@@ -128,9 +130,51 @@ vk::UniquePipeline graphics(vk::Device device, const Frame<Headless>& f, vk::Ren
 }
 
 template<bool Headless>
+struct Resources {
+    vk::UniqueInstance instance;
+    vk::UniqueDevice device;
+    vk::Queue queue;
+    vk::Rect2D area;
+    vk::Extent3D extent;
+    Target color, depth;
+    vk::UniqueRenderPass pass;
+    vk::UniqueFramebuffer fb;
+    Buffer inputs, output;
+    vk::UniqueDescriptorSetLayout setLayout;
+    vk::UniqueDescriptorPool pool;
+    vk::DescriptorSet set;
+    vk::UniquePipelineLayout layout;
+    vk::UniquePipeline pipeline;
+    vk::UniqueCommandPool commands;
+    vk::CommandBuffer cmd;
+    static constexpr vk::DeviceSize vertexOffset = Headless ? 0 : sizeof(Frame<Headless>::matrices);
+    static constexpr vk::DeviceSize indexOffset = vertexOffset + sizeof(Frame<Headless>::vertices);
+
+    void setup(const Frame<Headless>& f);
+    void execute(const Frame<Headless>& f);
+};
+
+template<bool Headless>
+void checkDraw(const Frame<Headless>& f) {
+    if (std::any_of(f.counts.begin(), f.counts.end(), [](uint32_t n) { return n != 0 && n != 3; }) ||
+        !std::all_of(f.clear.begin(), f.clear.end(), [](float v) { return std::isfinite(v); }))
+        throw std::runtime_error("invalid draw count or clear color");
+}
+
+template<bool Headless>
 void draw(const Frame<Headless>& f) {
+    checkDraw(f);
+    Resources<Headless> gpu;
+    gpu.setup(f);
+    gpu.execute(f);
+}
+} // namespace indexed
+
+// Export to init.cpp
+namespace indexed {
+template<bool Headless>
+void Resources<Headless>::setup(const Frame<Headless>& f) {
     if (!f.width || !f.height || f.width > 4096 || f.height > 4096 ||
-        std::any_of(f.counts.begin(), f.counts.end(), [](uint32_t n) { return n != 0 && n != 3; }) ||
         *std::max_element(f.indices.begin(), f.indices.end()) >= 3)
         throw std::runtime_error("invalid triangle dimensions or indices");
     if (f.vertBytes != sizeof(f.vert) || f.fragBytes != sizeof(f.frag) ||
@@ -139,10 +183,10 @@ void draw(const Frame<Headless>& f) {
     auto finite = [](const auto& a) {
         return std::all_of(a.begin(), a.end(), [](float v) { return std::isfinite(v); });
     };
-    if (!finite(f.clear) || !finite(f.vertices) || !finite(f.matrices))
+    if (!finite(f.vertices) || !finite(f.matrices))
         throw std::runtime_error("nonfinite triangle input");
 
-    const auto instance = vk::createInstanceUnique(vk::InstanceCreateInfo{});
+    instance = vk::createInstanceUnique(vk::InstanceCreateInfo{});
     const auto devices = instance->enumeratePhysicalDevices();
     if (devices.empty()) throw std::runtime_error("no Vulkan device");
     const auto physical = devices.front();
@@ -154,15 +198,15 @@ void draw(const Frame<Headless>& f) {
     const uint32_t family = static_cast<uint32_t>(it - families.begin());
     const float priority = 1;
     const vk::DeviceQueueCreateInfo queueInfo({}, family, 1, &priority);
-    const auto device = physical.createDeviceUnique(vk::DeviceCreateInfo({}, 1, &queueInfo));
-    const auto queue = device->getQueue(family, 0);
+    device = physical.createDeviceUnique(vk::DeviceCreateInfo({}, 1, &queueInfo));
+    queue = device->getQueue(family, 0);
     const Allocator a{*device, physical.getMemoryProperties()};
 
-    const vk::Rect2D area({0, 0}, {f.width, f.height});
-    const vk::Extent3D extent(f.width, f.height, 1);
+    area = vk::Rect2D({0, 0}, {f.width, f.height});
+    extent = vk::Extent3D(f.width, f.height, 1);
     const uint32_t n = f.width * f.height * 4;
     using ImageUsage = vk::ImageUsageFlagBits;
-    const Target color(a, extent, colorFormat, ImageUsage::eColorAttachment | ImageUsage::eTransferSrc, Aspect::eColor);
+    color = Target(a, extent, colorFormat, ImageUsage::eColorAttachment | ImageUsage::eTransferSrc, Aspect::eColor);
     auto depthFormat = Format::eD32SfloatS8Uint;
     vk::ImageAspectFlags aspect = Aspect::eDepth | Aspect::eStencil;
     if (!(physical.getFormatProperties(depthFormat).optimalTilingFeatures &
@@ -170,17 +214,15 @@ void draw(const Frame<Headless>& f) {
         depthFormat = Format::eD32Sfloat;
         aspect = Aspect::eDepth;
     }
-    const Target depth(a, extent, depthFormat, ImageUsage::eDepthStencilAttachment, aspect);
-    const auto pass = renderPass(*device, depthFormat);
+    depth = Target(a, extent, depthFormat, ImageUsage::eDepthStencilAttachment, aspect);
+    pass = renderPass(*device, depthFormat);
     const vk::ImageView views[] = {*color.view, *depth.view};
-    const auto fb = device->createFramebufferUnique(vk::FramebufferCreateInfo({}, *pass, 2, views, f.width, f.height, 1));
+    fb = device->createFramebufferUnique(vk::FramebufferCreateInfo({}, *pass, 2, views, f.width, f.height, 1));
 
     // Binding the uniform block at offset zero satisfies any UBO alignment.
-    constexpr vk::DeviceSize vertexOffset = Headless ? 0 : sizeof(f.matrices);
-    constexpr vk::DeviceSize indexOffset = vertexOffset + sizeof(f.vertices);
     constexpr vk::DeviceSize size = indexOffset + sizeof(f.indices);
-    const Buffer inputs(a, size, Usage::eUniformBuffer | Usage::eVertexBuffer | Usage::eIndexBuffer);
-    const Buffer output(a, n, Usage::eTransferDst);
+    inputs = Buffer(a, size, Usage::eUniformBuffer | Usage::eVertexBuffer | Usage::eIndexBuffer);
+    output = Buffer(a, n, Usage::eTransferDst);
     auto ptr = static_cast<char*>(device->mapMemory(*inputs.memory, 0, size));
     if constexpr (!Headless) std::memcpy(ptr, f.matrices.data(), sizeof(f.matrices));
     std::memcpy(ptr + vertexOffset, f.vertices.data(), sizeof(f.vertices));
@@ -189,10 +231,6 @@ void draw(const Frame<Headless>& f) {
 
     // The headless application supplies one 4x4 push constant per draw,
     // while triangle binds one descriptor with all three matrices.
-    vk::UniqueDescriptorSetLayout setLayout;
-    vk::UniqueDescriptorPool pool;
-    vk::DescriptorSet set;
-    vk::UniquePipelineLayout layout;
     if constexpr (Headless) {
         const vk::PushConstantRange mvp(Shader::eVertex, 0, 64);
         layout = device->createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo({}, 0, nullptr, 1, &mvp));
@@ -207,11 +245,21 @@ void draw(const Frame<Headless>& f) {
         const vk::DescriptorBufferInfo info(*inputs.buffer, 0, sizeof(f.matrices));
         device->updateDescriptorSets(vk::WriteDescriptorSet(set, 0, 0, 1, ubo, nullptr, &info), {});
     }
-    const auto pipeline = graphics(*device, f, *pass, *layout, area);
+    pipeline = graphics(*device, f, *pass, *layout, area);
 
-    const auto commands = device->createCommandPoolUnique(vk::CommandPoolCreateInfo({}, family));
-    const auto cmd = device->allocateCommandBuffers(
+    commands = device->createCommandPoolUnique(vk::CommandPoolCreateInfo({}, family));
+    cmd = device->allocateCommandBuffers(
         vk::CommandBufferAllocateInfo(*commands, vk::CommandBufferLevel::ePrimary, 1)).at(0);
+}
+} // namespace indexed
+
+// Export to roi.cpp
+namespace indexed {
+template<bool Headless>
+void Resources<Headless>::execute(const Frame<Headless>& f) {
+    checkDraw(f);
+    const uint32_t n = extent.width * extent.height * 4;
+    device->resetCommandPool(*commands);
     const vk::ClearValue clears[] = {vk::ClearColorValue(f.clear), vk::ClearDepthStencilValue(1, 0)};
     cmd.begin(vk::CommandBufferBeginInfo{});
     cmd.beginRenderPass(vk::RenderPassBeginInfo(*pass, *fb, area, 2, clears), vk::SubpassContents::eInline);
@@ -237,7 +285,7 @@ void draw(const Frame<Headless>& f) {
     const auto pixels = device->mapMemory(*output.memory, 0, n);
     std::cout.write(static_cast<const char*>(pixels), n);
     device->unmapMemory(*output.memory);
-    if (!std::cout) throw std::runtime_error("image write failed");
+    if (!std::cout.flush()) throw std::runtime_error("image write failed");
 }
 
 } // namespace indexed

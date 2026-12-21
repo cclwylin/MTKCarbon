@@ -112,10 +112,11 @@ def vulkan(record_log, playback_log, frame):
     return vulkan_index(calls, start, basis, playback_log)
 
 
-def vulkan_index(calls, start, basis, playback_log, *, offscreen_rt=False):
+def vulkan_index(calls, start, basis, playback_log, *, offscreen_rt=False, offscreen=False):
     """Validate the final packet list against the full player's record count."""
-    delimiter = "vkQueueWaitIdle" if offscreen_rt else "vkQueuePresentKHR"
-    presents = 0 if offscreen_rt else 1
+    offscreen = offscreen or offscreen_rt
+    delimiter = "vkQueueWaitIdle" if offscreen else "vkQueuePresentKHR"
+    presents = 0 if offscreen else 1
     if calls.count("vkQueuePresentKHR") != presents or calls.count(delimiter) != 1:
         raise ValueError(f"expected a single frame ending at {delimiter}")
     # The native replay count starts at vkCreateDevice, after initialization.

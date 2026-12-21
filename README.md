@@ -8,14 +8,14 @@
 
 ## 單幀匯出 C++17
 
-建置後可將一幀錄檔匯出為獨立專案，修改 `main.cpp` 後執行 `make run`。加上 `--verify` 會先編譯、執行並核對 MTKCarbon 的完整讀回。
+建置後可將一幀錄檔匯出為獨立專案。`main.cpp` 呼叫一次 `init.cpp` 的 `init()`，再重複執行 `roi.cpp` 的 `roi()`。加上 `--verify --repeat 2` 會先編譯，逐次核對兩次完整讀回。
 
 ```bash
-./MTKCarbon export-cpp examples/triangle.pvrcbn -o triangle-cpp --verify
-make -C triangle-cpp run
+./MTKCarbon export-cpp examples/triangle.pvrcbn -o triangle-cpp --verify --repeat 2
+make -C triangle-cpp run REPEAT=3
 ```
 
-影像存為 `frame.rgba`。有 ImageMagick 時可用 `make -C triangle-cpp preview` 產生 PNG。詳見[可編輯欄位與支援範圍](docs/CPP.md)及 [Sascha 90 逐例比對](reports/sascha90-cpp.csv)。
+影像專案需 zlib 開發套件。上例直接產生 `frame_0000.png` 至 `frame_0002.png`，並將三份原始讀回依序寫入 `frame.rgba`。詳見[可編輯欄位與支援範圍](docs/CPP.md)及 [Sascha 90 逐例比對](reports/sascha90-cpp.csv)。
 
 ## 建置與使用
 需要 Python 3.11 以上、C11、C++17、GNU Make、Vulkan headers、loader、registry `vk.xml` 與 Mesa 軟體驅動。實測 Vulkan SDK 1.4.309。GLES 另需 EGL 和 GLES 開發函式庫，建置錄製器時使用 `GLES3/gl32.h`。可用 `VK_XML=/path/to/vk.xml` 指定和 headers 同一版本的 registry。請使用全新輸出路徑。

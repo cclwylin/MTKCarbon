@@ -33,6 +33,23 @@ def two_frames():
 
 @unittest.skipUnless(registry_path().is_file(), "Vulkan registry vk.xml unavailable")
 class SnapshotLastOnly(unittest.TestCase):
+    def test_trim_scans_past_native_limit_without_replaying_the_tail(self):
+        snapshot, _ = two_frames()
+        # Five header records, five setup records, then five per frame.
+        with patch.object(snapshot_trim, '_MAX_REPLAY_RECORDS', 15):
+            first = snapshot_trim.Stream(snapshot.calls)
+            first.decode(snapshot.records, 0)
+            self.assertEqual((first.total, len(first.reference)), (2, 10))
+            with self.assertRaisesRegex(ValueError, 'replay record limit'):
+                snapshot_trim.Stream(snapshot.calls).decode(snapshot.records, 1)
+            with TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, 'replay record limit'):
+                snapshot_trim._write_reference(first, Path(folder), [call(19, 'Qi', 17, 0)])
+            with patch.object(snapshot_trim, '_MAX_SOURCE_RECORDS', 19), \
+                    self.assertRaisesRegex(ValueError, 'source record limit'):
+                snapshot_trim.Stream(snapshot.calls).decode(snapshot.records, 0)
+            with self.assertRaisesRegex(ValueError, 'external data at UID 19'):
+                snapshot_trim.Stream(snapshot.calls).decode({19: b'extra'}, 0)
+
     def test_preserve_work_and_waits_without_checkpoint(self):
         snapshot, (acquire, draw, submit, idle, present) = two_frames()
         with TemporaryDirectory() as folder, patch.object(snapshot_trim.History, 'packets') as checkpoint:

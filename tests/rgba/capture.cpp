@@ -30,7 +30,18 @@ VkPhysicalDeviceMemoryProperties properties;
 uint32_t family;
 bool supported;
 
-#define HOOKS(F) F(DestroyDevice) F(CreateSwapchainKHR) F(DestroySwapchainKHR) F(QueuePresentKHR)
+#ifdef MTK_CPP_REPEAT
+// A standalone single-frame project records a fixed framebuffer index.
+// Keep the real headless image acquired until teardown. Each ROI still
+// consumes its render semaphores and reads back the newly rendered image.
+VkSwapchainKHR heldSwap{};
+uint32_t heldIndex{};
+VkQueue presentationQueue{};
+#define FRAME_HOOKS(F) F(AcquireNextImageKHR)
+#else
+#define FRAME_HOOKS(F)
+#endif
+#define HOOKS(F) FRAME_HOOKS(F) F(DestroyDevice) F(CreateSwapchainKHR) F(DestroySwapchainKHR) F(QueuePresentKHR)
 #define READBACK(F) F(GetSwapchainImagesKHR) F(CreateBuffer) F(DestroyBuffer) \
     F(GetBufferMemoryRequirements) F(AllocateMemory) F(BindBufferMemory) F(FreeMemory) \
     F(MapMemory) F(UnmapMemory) F(CreateCommandPool) F(DestroyCommandPool) \
@@ -82,6 +93,13 @@ void stopCapture(bool complete) {
         fail("incomplete frame capture");
     }
     output = nullptr;
+#ifdef MTK_CPP_REPEAT
+    // Each generated roi() consumes and removes a closed single-frame file.
+    if (complete) {
+        stopped = false;
+        presents = 0;
+    }
+#endif
 }
 
 template<class T> T* chain(const void* next, VkStructureType type, VkLayerFunction function) {
@@ -166,11 +184,43 @@ VkResult CreateSwapchainKHR(VkDevice d, const VkSwapchainCreateInfoKHR* info,
     return result;
 }
 
+#ifdef MTK_CPP_REPEAT
+VkResult AcquireNextImageKHR(VkDevice d, VkSwapchainKHR chain, uint64_t timeout,
+                             VkSemaphore semaphore, VkFence fence, uint32_t* index) {
+    std::lock_guard lock(presentation);
+    if (!heldSwap) {
+        const auto result = nextAcquireNextImageKHR(d, chain, timeout, semaphore, fence, index);
+        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+            heldSwap = chain;
+            heldIndex = *index;
+        }
+        return result;
+    }
+    if (chain != heldSwap || !presentationQueue || !nextQueueSubmit)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    *index = heldIndex;
+    VkSubmitInfo signal{};
+    signal.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    signal.signalSemaphoreCount = semaphore ? 1 : 0;
+    signal.pSignalSemaphores = semaphore ? &semaphore : nullptr;
+    const auto result = nextQueueSubmit(presentationQueue, 1, &signal, fence);
+    presentationQueue = VK_NULL_HANDLE;
+    return result;
+}
+#endif
+
 void DestroySwapchainKHR(VkDevice d, VkSwapchainKHR chain, const VkAllocationCallbacks* alloc) {
     {
         std::lock_guard lock(state);
         swaps.erase(chain);
     }
+#ifdef MTK_CPP_REPEAT
+    if (chain == heldSwap) {
+        // The project waits for device idle before destroying the swapchain.
+        heldSwap = VK_NULL_HANDLE;
+        presentationQueue = VK_NULL_HANDLE;
+    }
+#endif
     nextDestroySwapchainKHR(d, chain, alloc);
 }
 
@@ -317,7 +367,20 @@ VkResult QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
         stopCapture(false);
         return VK_ERROR_DEVICE_LOST;
     }
+#ifdef MTK_CPP_REPEAT
+    if (heldSwap && (heldSwap != *info->pSwapchains || heldIndex != *info->pImageIndices ||
+                     presentationQueue || !captured)) {
+        stopCapture(false);
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    const auto result = heldSwap ? VK_SUCCESS : nextQueuePresentKHR(queue, &forward);
+    if (heldSwap) {
+        presentationQueue = queue;
+        if (info->pResults) info->pResults[0] = result;
+    }
+#else
     const auto result = nextQueuePresentKHR(queue, &forward);
+#endif
     if (captured && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)) {
         if (const char* shape = std::getenv("MTK_RGBA_EXTENT")) {
             if (!output) {

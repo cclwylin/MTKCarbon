@@ -1,0 +1,82 @@
+// Keep the original readback (including float values) separate from its PNGs.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+#include <zlib.h>
+
+namespace {
+constexpr unsigned width = @WIDTH@, height = @HEIGHT@;
+constexpr bool bottomUp = @FLIP@, floatPlanes = @FLOAT@;
+using Bytes = std::vector<unsigned char>;
+
+// The generated draw helpers write one raw frame to std::cout.
+struct Readback : std::streambuf {
+    Bytes raw;
+    std::streambuf* previous;
+    Readback() : raw(@BYTES@), previous(std::cout.rdbuf(this)) { reset(); }
+    ~Readback() { std::cout.rdbuf(previous); }
+    void reset() {
+        auto start = reinterpret_cast<char*>(raw.data());
+        setp(start, start + raw.size());
+    }
+    void checkSize() const {
+        if (!std::cout || pptr() != epptr()) throw std::runtime_error("wrong readback size");
+    }
+};
+
+void append32(Bytes& bytes, uint32_t value) {
+    for (int shift = 24; shift >= 0; shift -= 8) bytes.push_back(value >> shift);
+}
+
+void chunk(Bytes& png, const char* name, const Bytes& data) {
+    append32(png, data.size());
+    size_t offset = png.size();
+    png.insert(png.end(), name, name + 4);
+    png.insert(png.end(), data.begin(), data.end());
+    append32(png, crc32(0, png.data() + offset, 4 + data.size()));
+}
+
+void savePNG(const Bytes& raw, unsigned frame, unsigned layer) {
+    constexpr size_t stride = width * 4;
+    Bytes rows((stride + 1) * height); // filter byte 0 before each row
+    for (unsigned y = 0; y < height; ++y) {
+        auto dst = rows.data() + (stride + 1) * y + 1;
+        size_t src = (layer * height + (bottomUp ? height - 1 - y : y)) * stride;
+        if constexpr (floatPlanes) {
+            for (size_t x = 0; x < stride; ++x) {
+                float v;
+                std::memcpy(&v, raw.data() + (src + x) * sizeof(v), sizeof(v));
+                dst[x] = std::isfinite(v) ? std::clamp(double(v), 0., 1.) * 255. + 0.5 : 0;
+            }
+        } else {
+            std::memcpy(dst, raw.data() + src, stride);
+        }
+    }
+    uLongf length = compressBound(rows.size());
+    Bytes packed(length);
+    if (compress2(packed.data(), &length, rows.data(), rows.size(), 1) != Z_OK)
+        throw std::runtime_error("PNG compression failed");
+    packed.resize(length);
+    Bytes png{137, 80, 78, 71, 13, 10, 26, 10}, header;
+    append32(header, width);
+    append32(header, height);
+    header.insert(header.end(), {8, 6, 0, 0, 0}); // 8-bit RGBA
+    chunk(png, "IHDR", header);
+    chunk(png, "IDAT", packed);
+    chunk(png, "IEND", {});
+    char path[64];
+    if constexpr (floatPlanes)
+        std::snprintf(path, sizeof(path), "frame_%04u_layer%u.png", frame, layer);
+    else
+        std::snprintf(path, sizeof(path), "frame_%04u.png", frame);
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(png.data()), png.size());
+    output.close();
+    if (!output) throw std::runtime_error("failed to write PNG");
+}
+}

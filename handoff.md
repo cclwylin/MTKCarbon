@@ -16,6 +16,15 @@ Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdK
 
 <!-- deqp-report-end -->
 
+### 2026-12-22 台灣時間 05:13，Benchmark 單幀 C++ 與 PNG
+
+- dEQP 全量回歸和排程維持暫停。原暫停記號與第 317 批資料仍在，未更新全量數字。
+- 用 MTKCarbon 與 Mesa 26.2.2（llvmpipe / lavapipe，LLVM 21.1.8）驗證 Aztec Normal、Aztec High、Manhattan 3.0、Manhattan 3.1、In Vitro、SNL Aster Basin 及 Solar Bay Helios。每份 60 幀來源取 0、10、20、30、40。35 個專案全部通過，每個專案一次初始化、兩次 ROI。70 次完整讀回共 1,225,728,000 bytes，80 張 PNG 解碼後共 182,016,000 個 RGBA 像素，差異均為 0。見[逐幀雜湊](reports/benchmark-cpp.csv)。
+- 執行 `./MTKCarbon cpp INPUT.pvrcbn --frame 10 -o sample-frame10 --verify --repeat 2`。專案的 `main.cpp` 呼叫 `init.cpp` 的 `init()`，重複執行 `roi.cpp` 的 `roi()` 後釋放資源。`make run REPEAT=3` 使用 zlib 直接輸出編號 PNG 與連續原始讀回。見[使用方式](docs/CPP.md)。
+- Aztec High 第 10 幀修正陰影立方體貼圖只更新部分面時遺失其他面的問題，原先 859 個像素差異歸零。Aztec Normal 第 30 幀補回每輪必須還原的 GPU 資料。單幀 headless Vulkan 重用實際取得的影像，處理重複執行所需的 fence 與二元 semaphore 狀態。Manhattan 3.0 保留非有限浮點數的原始位元。In Vitro 修正裁切後 shader group handle 與 SBT 的對應。
+- Helios 的來源驗證保留 TLAS 更新和所有等待，在已核對的著色器組合下省略未取樣的 36 次獨立光追。另以完整指令核對第 0 幀。兩層 PNG 為 8 位元預覽，完整 RGBA32F 另逐位元組比對。Aster 目前拒絕含巢狀上傳的其他幀，例如第 50 幀。
+- Google Drive 的 `MTK/Benchmarks/CPP` 使用 `benchmark-frameN.zip` 或依序串接的 `.zip.001` 等分卷。只發布驗證通過的專案，原始錄檔與專案資產不進 Git。另行重測的 Sascha 90 與本批分開統計，`timelinesemaphore` 第二輪結果仍待確認。
+
 ### 2026-12-22 台灣時間 04:23，單幀 C++17 匯出與 Sascha 90
 
 - **現況**　dEQP 的四個工作和半小時排程維持暫停，GLES 第 317 批待修記號與原始資料仍在。這次只將 MTKCarbon 錄檔列入 Sascha 驗證，沒有更動 dEQP 統計。

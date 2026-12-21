@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+import benchmark_stream
 import full
 import full_stream
 
@@ -86,6 +87,10 @@ def _simple(name, payload):
     if len(payload) < 8 or not name.startswith("vkCmd"):
         return
     cmd = _handle("CommandBuffer", struct.unpack_from("<Q", payload)[0])
+    if name == "vkCmdTraceRaysKHR" and len(payload) == 148:
+        import cpp_ray
+
+        return cpp_ray.dispatch(payload)
     if name in FIXED and len(payload) == 8 + struct.calcsize("<" + FIXED[name]):
         values = struct.unpack_from("<" + FIXED[name], payload, 8)
         if all(math.isfinite(x) for x in values):
@@ -170,60 +175,284 @@ def _shader(payload, out, index):
     return f'shader(s, {_handle("Device", device)}, {token:#x}ULL, {flags}u, "{path}");'
 
 
-def _emit(out, code, rows, names):
-    # Store only complex parameter blocks. Deleting an explicit draw in the
-    # generated source cannot shift a later call's argument or shader data.
+def _ranges(trace, rows, names, headless, staging):
+    """Translate inclusive trim UIDs to half-open native replay record ranges."""
+    from cpp_export import sidecar
+
+    ops = [names.get(str(op), "") for _, op in rows]
+    meta = sidecar(trace)
+    ray_bounds = None
+    if staging and "vkCmdTraceRaysKHR" in ops:
+        import ray_stream
+
+        # A later Helios frame starts with a TLAS update, before the
+        # render command pool reset. Keep that update inside the loop.
+        stream = ray_stream.Stream(trace, allow_single=True)
+        if len(stream.bounds) != 2:
+            raise NeedsTrim("expected one Helios launch")
+        ray_bounds = tuple(uid - stream.device for uid in stream.bounds)
+    if meta:
+        regions = meta["regions"]
+        frame = regions["frame_roi"]
+        end = regions["teardown"]["last_uid"] + 1
+        prefix = end - len(rows)
+        lo, hi = frame["first_uid"] - prefix, frame["last_uid"] + 1 - prefix
+        if (prefix < 1 or not 0 < lo < hi <= len(rows)
+                or frame["record_count"] != hi - lo
+                or regions["init"]["last_uid"] + 1 != frame["first_uid"]
+                or regions["teardown"]["first_uid"] != frame["last_uid"] + 1
+                or ops[hi - 1] != ("vkQueueWaitIdle" if staging else "vkQueuePresentKHR")):
+            raise ValueError("invalid Vulkan frame region")
+        if ray_bounds is not None and (lo, hi) != ray_bounds:
+            raise ValueError("Helios trim sidecar does not match the complete frame region")
+        return lo, hi
+    if headless:
+        # Recreate the temporary copy image each iteration.
+        return max(i for i, n in enumerate(ops) if n == "vkBeginCommandBuffer"
+                   and i < ops.index("vkCmdDrawIndexed")), ops.index("vkQueueWaitIdle") + 1
+    if staging:
+        # A validated single launch can also be used without its trim sidecar.
+        if ray_bounds is not None:
+            return ray_bounds
+        hi = len(ops) - ops[::-1].index("vkQueueWaitIdle")
+        return max(i for i, (_, op) in enumerate(rows[:hi]) if op == 0x04020003), hi
+    hi = ops.index("vkQueuePresentKHR") + 1
+    # Many apps pre-record command buffers before entering the frame loop.
+    acquire = [i for i, n in enumerate(ops[:hi]) if n in ("vkAcquireNextImageKHR", "vkAcquireNextImage2KHR")]
+    if len(acquire) != 1:
+        raise ValueError("expected one swapchain acquire or a valid trim sidecar")
+    lo = acquire[0]
+    while lo and ops[lo - 1] in ("vkWaitForFences", "vkResetFences"):
+        lo -= 1
+    return lo, hi
+
+
+def _checkpoint(code, rows, names, lo):
+    """Locate the self-contained upload emitted by snapshot_state.History."""
+    from snapshot_state import MAPPING, MEMORY, STAGING
+
+    for i, (pos, op) in enumerate(rows[:lo]):
+        if op != 0x04020003 or struct.unpack_from("<Q", code, pos + 4)[0] != MAPPING:
+            continue
+        start = i - 6  # idle, buffer+requirements+memory+bind, map, write
+        if (start < 0 or names.get(str(rows[start][1])) != "vkQueueWaitIdle"
+                or struct.unpack_from("<Q", code, rows[start + 2][0] + 12)[0] != STAGING):
+            raise ValueError("invalid checkpoint staging sequence")
+        for end in range(i + 1, lo):
+            offset, op = rows[end]
+            if names.get(str(op)) == "vkFreeMemory":
+                if struct.unpack_from("<Q", code, offset + 12)[0] == MEMORY:
+                    return range(start, end + 1)
+                break
+        raise ValueError("incomplete checkpoint staging sequence")
+    return range(0)
+
+
+def _semaphores(code, rows, names, lo, hi):
+    """Restore the binary semaphore hand-off between setup compute and graphics.
+
+    A pre-acquire compute pass can feed the draw once, then wait for the draw's
+    completion before simulating the *next* frame. Repeat the fixed draw, not
+    another simulation step. Only handle a matched binary pair on one queue.
+    """
+    import snapshot_vk
+
+    class Submissions(snapshot_vk.Decoder):
+        def _prefix(self):
+            pass  # Native record boundaries are already known.
+
+    def args(i):
+        pos, _ = rows[i]
+        end = rows[i + 1][0] if i + 1 < len(rows) else len(code)
+        decoder = Submissions(code[pos:end])
+        _, _, result, _ = next(decoder.calls())
+        if decoder.pos != end - pos:
+            raise ValueError("unexpected submission layout")
+        return result
+
+    if not lo or names.get(str(rows[hi - 1][1])) != "vkQueuePresentKHR":
+        return []
+    incoming, outgoing, queues = set(), set(), set()
+    try:
+        for i in range(lo, hi):
+            pos, op = rows[i]
+            name = names.get(str(op))
+            if name == "vkAcquireNextImageKHR":
+                outgoing.add(struct.unpack_from("<Q", code, pos + 28)[0])
+            if name == "vkQueueSubmit":
+                submit = args(i)
+                queues.add(submit["queue"])
+                for batch in submit["pSubmits"] or ():
+                    if batch["pNext"]:
+                        return []
+                    waits = set(batch["pWaitSemaphores"] or ())
+                    incoming |= waits - outgoing
+                    outgoing -= waits
+                    outgoing.update(batch["pSignalSemaphores"] or ())
+        if not incoming or len(queues) != 1:
+            return []
+        queue = queues.pop()
+        outgoing -= set(args(hi - 1)["pPresentInfo"]["pWaitSemaphores"] or ())
+        outgoing.discard(0)
+        # Require the missing signal to be produced by the final setup submit.
+        previous = next(i for i in reversed(range(lo)) if names.get(str(rows[i][1])) == "vkQueueSubmit")
+        batches = args(previous)["pSubmits"]
+        if not batches or len(batches) != 1 or batches[0]["pNext"]:
+            return []
+        if (len(incoming) != 1 or len(outgoing) != 1
+                or incoming != set(batches[0]["pSignalSemaphores"] or ())):
+            return []
+    except (ValueError, StopIteration, KeyError):
+        return []  # No inferred hand-off for an unsupported submission layout.
+    return [f"restoreHandoff(s, {_handle('Queue', queue)}, {_handle('Semaphore', outgoing.pop())}, "
+            f"{_handle('Semaphore', incoming.pop())});"]
+
+
+def _fences(code, rows, names, lo, hi):
+    """Recover entry conditions of single-queue fences retained across ROIs.
+
+    Each fence handed to a submit must be unsignalled. A successful infinite
+    wait before any submit instead relies on completion of an earlier frame.
+    Fences created inside the loop already get their recorded initial state.
+    """
+    required, local, queues = {}, set(), set()
+    for i in range(lo, hi):
+        pos, op = rows[i]
+        name = names.get(str(op))
+        if name not in ("vkQueueSubmit", "vkWaitForFences", "vkResetFences",
+                        "vkAcquireNextImageKHR", "vkCreateFence", "vkDestroyFence"):
+            continue
+        stop = rows[i + 1][0] if i + 1 < len(rows) else len(code)
+        payload = code[pos + 4:stop]
+        token = lambda offset: struct.unpack_from("<Q", payload, offset)[0]
+        if name == "vkQueueSubmit":
+            queues.add(token(0))
+            if token(-12):
+                required.setdefault(token(-12), False)
+        elif name == "vkAcquireNextImageKHR":
+            if token(32):
+                required.setdefault(token(32), False)
+        elif name in ("vkCreateFence", "vkDestroyFence"):
+            local.add(token(-8) if name == "vkCreateFence" else token(8))
+        elif struct.unpack_from("<I", payload, 8)[0] == 1 and token(20) == 1:
+            if name == "vkResetFences":
+                required.setdefault(token(28), None)
+            elif token(40) == (1 << 64) - 1 and payload[-4:] == bytes(4):
+                required.setdefault(token(28), True)
+    if len(queues) != 1:
+        return []
+    queue = queues.pop()
+    return [f"restoreFence(s, {_handle('Queue', queue)}, {_handle('Fence', fence)}, {str(need).lower()});"
+            for fence, need in required.items() if fence not in local and need is not None]
+
+
+def _emit(out, code, rows, names, bounds=None):
+    lo, hi = bounds or (0, len(rows))
     shaders = draws = dispatches = 0
     labels = {v: k for k, v in json.loads((NATIVE / "opcodes.json").read_text()).items()}
     labels[0x04020003] = "mapped memory update"
-    with (out / "parameters.bin").open("wb") as params, (out / "main.cpp").open("w") as source:
-        source.write("""// Single Vulkan frame, in execution order. The numbers in parameters(s, ...)
-// are byte offsets into parameters.bin. See commands.cpp for the typed helpers.
-// Edit draw counts, viewport and clear values below, or replace shader_*.spv.
+    early_acquire = None
+    checkpoint = _checkpoint(code, rows, names, lo)
+    restore_commands = []
+    with (out / "parameters.bin").open("wb") as params, (out / "init.cpp").open("w") as setup, \
+            (out / "roi.cpp").open("w") as frame:
+        params.write(code[:20])
+        for source in (setup, frame):
+            source.write("""// Arguments of complex commands are addressed by byte offset in parameters.bin.
+// The typed helpers are defined in commands.cpp. See main.cpp for the loop.
 #include "commands.hpp"
+#include "project.hpp"
 
 """)
-        params.write(code[:20])
-        for i, (start, op) in enumerate(rows):
-            if not i % 512:
-                if i:
-                    source.write("}\n\n")
-                source.write(f"static void part_{i // 512}(Stream& s) {{\n")
-            end = rows[i + 1][0] if i + 1 < len(rows) else len(code)
-            name = names.get(str(op), "")
-            payload = code[start + 4:end]
-            text = _simple(name, payload)
-            if name == "vkCreateShaderModule":
-                text = _shader(payload, out, shaders)
-                shaders += int(text is not None)
-            if not text:
-                args = f"parameters(s, {params.tell()})"
-                params.write(payload)
-                if name:
-                    text = f"captured::{name}({args});"
-                else:
-                    label = labels.get(op, "internal")
-                    text = f"captured::auxiliary({args}, {op:#x});  // {label}"
-            if name.startswith("vkCmdDraw"):
-                source.write(f"    // Draw {draws}\n")
-                draws += 1
-            if name.startswith("vkCmdDispatch"):
-                dispatches += 1
-            source.write("    " + text.replace("\n", "\n    ") + "\n")
-        source.write("}\n\nvoid render(Stream& s) {\n")
-        for j in range((len(rows) + 511) // 512):
-            source.write(f"    part_{j}(s);\n")
-        source.write("}\n")
-    return dict(commands=len(rows), draws=draws, dispatches=dispatches, shaders=shaders)
+        for phase, source, begin, end in (("init", setup, 0, lo), ("roi", frame, lo, hi),
+                                          ("teardown", setup, hi, len(rows))):
+            groups = []
+            for start in range(begin, end, 512):
+                group = f"{phase}_{len(groups)}"
+                groups.append(group)
+                source.write(f"static void {group}(Stream& s) {{\n")
+                for i in range(start, min(start + 512, end)):
+                    pos, op = rows[i]
+                    stop = rows[i + 1][0] if i + 1 < len(rows) else len(code)
+                    name = names.get(str(op), "")
+                    payload = code[pos + 4:stop]
+                    text = _simple(name, payload)
+                    if name == "vkCreateShaderModule":
+                        text = _shader(payload, out, shaders)
+                        shaders += int(text is not None)
+                    if not text:
+                        args = f"parameters(s, {params.tell()})"
+                        params.write(payload)
+                        if name:
+                            text = f"captured::{name}({args});"
+                        else:
+                            label = labels.get(op, "internal")
+                            text = f"captured::auxiliary({args}, {op:#x});  // {label}"
+                    if name == "vkAcquireNextImageKHR" and phase == "init":
+                        early_acquire = text
+                    if name.startswith("vkCmdDraw"):
+                        source.write(f"    // Draw {draws}\n")
+                        draws += 1
+                    if name.startswith("vkCmdDispatch"):
+                        dispatches += 1
+                    if i in checkpoint:
+                        if i == checkpoint.start:
+                            source.write("    markCheckpoint(s);\n")
+                        restore_commands.append(text)
+                    source.write("    " + text.replace("\n", "\n    ") + "\n")
+                source.write("}\n\n")
+            if phase == "roi" and restore_commands:
+                source.write("// Restore only the carried GPU resources before repeating the same frame.\n")
+                source.write("static void restoreHistory(Stream& s) {\n    seekCheckpoint(s);\n")
+                for text in restore_commands:
+                    source.write("    " + text.replace("\n", "\n    ") + "\n")
+                source.write("    seekFrame(s);\n}\n\n")
+            source.write(f"void {phase}() {{\n")
+            if phase == "init":
+                source.write("    Stream& s = createState();\n")
+            elif phase == "roi":
+                source.write("    Stream& s = beginFrame();\n")
+                if restore_commands:
+                    source.write("    if (repeating()) restoreHistory(s);\n")
+                for restore in _semaphores(code, rows, names, lo, hi):
+                    source.write(f"    if (repeating()) {restore}\n")
+                for restore in _fences(code, rows, names, lo, hi):
+                    source.write(f"    if (repeating()) {restore}\n")
+                if early_acquire:
+                    source.write("    // First acquire ran during swapchain setup. Signal again on reuse.\n")
+                    source.write(f"    if (repeating()) {early_acquire}\n")
+            else:
+                source.write("    Stream& s = finishFrames();\n")
+            for group in groups:
+                source.write(f"    {group}(s);\n")
+            if phase == "roi":
+                source.write("    readFrame();\n")
+            if phase == "teardown":
+                source.write("    destroyState();\n")
+            source.write("}\n\n")
+    (out / "project.hpp").write_text("#pragma once\nvoid init();\nvoid roi();\nvoid teardown();\n")
+    return dict(commands=len(rows), draws=draws, dispatches=dispatches, shaders=shaders,
+                init_commands=lo, roi_commands=hi - lo, teardown_commands=len(rows) - hi)
 
 
-def export(trace, out, timeout, *, headless=False):
-    """Replay a single present or a renderheadless linear image."""
+def export(trace, out, timeout, *, headless=False, buffer_size=None, ordinal=1, prevalidated=None):
+    """Export one presented frame, linear image or known staging readback.
+
+    prevalidated is for the Helios batch adapter only. It uses exact boundaries
+    parsed from a trim that just passed the native readback comparison.
+    """
+    staging = buffer_size is not None
+    if staging and (headless or buffer_size not in (1920 * 1080 * 4, benchmark_stream.HELIOS_HD_BYTES)):
+        raise ValueError("expected a supported offscreen buffer")
+    if prevalidated is not None and buffer_size != benchmark_stream.HELIOS_HD_BYTES:
+        raise ValueError("prevalidated input requires Helios")
     registry = Path(os.getenv("VK_XML") or Path(os.getenv("VULKAN_SDK", "/usr")) / "share/vulkan/registry/vk.xml")
     if not registry.is_file():
         raise ValueError("set VK_XML to the Vulkan registry matching your Vulkan headers")
     observer = ROOT / "tests/headless_observer" if headless else full.RGBA
-    manifest = "check.json" if headless else "VkLayer_mtk_rgba.json"
+    if staging:
+        observer = benchmark_stream.OBSERVER
+    manifest = "check.json" if headless or staging else "VkLayer_mtk_rgba.json"
     layer = json.loads((observer / manifest).read_text())
     library = layer["layer"]["library_path"]
     if not (NATIVE / "mtk-full").is_file() or not (observer / library).is_file():
@@ -236,18 +465,28 @@ def export(trace, out, timeout, *, headless=False):
         env = dict(os.environ, VK_LAYER_PATH=str(observer), VK_INSTANCE_LAYERS=layer["layer"]["name"],
                    MTK_RGBA_FRAMES="1", MTK_RGBA_LAST_ONLY="0", MTK_RGBA_EXTENT=str(shape),
                    MTK_RGBA=str(raw), MTK_VERBOSE="1")
-        if headless:
+        if headless or staging:
             cmd.append("--offscreen")
+        if staging:
+            env = benchmark_stream.observe(env, raw, buffer_size, ordinal)
+        elif headless:
             env["MTK_RENDER_RAW"] = str(raw)
         with (tmp / "records").open("w+b") as log:
-            replay = subprocess.run(cmd, env=env, stderr=log, timeout=timeout)
-            if replay.returncode:
-                log.seek(max(0, log.tell() - 320))
-                detail = log.read().decode(errors="replace").strip()
-                if not headless and "incomplete stream" in detail:
-                    raise NeedsTrim("expected one Vulkan present. Use trim for multi-frame captures. " + detail)
-                raise ValueError("failed to replay the Vulkan frame. " + detail)
-            if headless:
+            if prevalidated is not None:
+                rows, raw = prevalidated
+            else:
+                replay = subprocess.run(cmd, env=env, stderr=log, timeout=timeout)
+                if replay.returncode:
+                    log.seek(max(0, log.tell() - 320))
+                    detail = log.read().decode(errors="replace").strip()
+                    if not headless and "incomplete stream" in detail:
+                        raise NeedsTrim("expected one Vulkan present. Use trim for multi-frame captures. " + detail)
+                    raise ValueError("failed to replay the Vulkan frame. " + detail)
+            if staging:
+                width, height = 1920, 1080
+                if not raw.is_file() or raw.stat().st_size != buffer_size:
+                    raise ValueError("missing or incomplete offscreen readback")
+            elif headless:
                 width = height = 1024
                 if not raw.is_file() or raw.stat().st_size != width * height * 4:
                     raise ValueError("expected one 1024x1024 RGBA8 readback")
@@ -260,24 +499,31 @@ def export(trace, out, timeout, *, headless=False):
             template = (TEMPLATES / "commands.hpp.in").read_text()
             declarations = "\n".join(f"void {name}(Stream&);" for name in names.values())
             template = template.replace("@HEADLESS@", "true" if headless else "false")
+            template = template.replace("@STAGING@", str(buffer_size or 0)).replace("@ORDINAL@", str(int(ordinal)))
             (out / "commands.hpp").write_text(template.replace("@DECLARATIONS@", declarations))
             log.seek(0)
             with calls.open("rb") as fp, mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ) as code:
-                presents = 0 if headless else 1
-                rows = _index(log, code, presents)
+                presents = 0 if headless or staging else 1
+                if prevalidated is None:
+                    rows = _index(log, code, presents)
                 if any(op == 0x04000000 for _, op in rows):
                     raise ValueError("additional Vulkan instances are unsupported")
                 if sum(names.get(str(op)) == "vkQueuePresentKHR" for _, op in rows) != presents:
                     raise ValueError(f"expected {presents} vkQueuePresentKHR calls")
-                info = _emit(out, code, rows, names)
+                info = _emit(out, code, rows, names, _ranges(trace, rows, names, headless, staging))
         data.rename(out / "uploads.bin")
         for name in ("stream.hpp", "unpack.hpp", "addresses.hpp", "push_template.hpp", "immutable_samplers.hpp"):
             shutil.copyfile(NATIVE / name, out / name)
         for name in ("vulkan_assets.hpp", "vulkan_main.hpp"):
             shutil.copyfile(TEMPLATES / name, out / name)
-        shutil.copyfile(observer / ("check.cpp" if headless else "capture.cpp"), out / "capture.cpp")
+        shutil.copyfile(observer / ("check.cpp" if headless or staging else "capture.cpp"), out / "capture.cpp")
         layer["layer"]["library_path"] = "./librgba.so"
         (out / manifest).write_text(json.dumps(layer, indent=2) + "\n")
+        if buffer_size == benchmark_stream.HELIOS_HD_BYTES:
+            import ray_trim
+
+            return dict(info, readback="buffer", **ray_trim.readback(raw))
         with raw.open("rb") as f:
-            return dict(info, readback="linear" if headless else "present", format="RGBA8", width=width, height=height, bytes=raw.stat().st_size,
+            return dict(info, readback="buffer" if staging else "linear" if headless else "present",
+                        format="RGBA8", width=width, height=height, bytes=raw.stat().st_size,
                         sha256=hashlib.file_digest(f, "sha256").hexdigest())

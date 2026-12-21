@@ -1,5 +1,6 @@
 """Verify a Helios V4 RT trim against the two original floating-point planes."""
 
+from contextlib import nullcontext
 from hashlib import sha256
 
 import benchmark_stream
@@ -19,22 +20,27 @@ def _replay(prepared, raw, work, timeout, *, frame=0, total=1):
     return command([ROOT / "native/mtk-full", *prepared, "--offscreen"], work, env, timeout)
 
 
-def _verify(reference, actual):
-    for path in (reference, actual):
-        if not path.is_file() or path.stat().st_size != _SIZE:
+def readback(actual, reference=None):
+    """Hash both complete planes and optionally require byte equality with an original."""
+    for path in (actual, reference):
+        if path is not None and (not path.is_file() or path.stat().st_size != _SIZE):
             raise ValueError(f"expected two complete RGBA32F planes in {path}")
     digest = sha256()
     planes = []
-    with reference.open("rb") as src, actual.open("rb") as dst:
+    with actual.open("rb") as src, (reference.open("rb") if reference is not None else nullcontext()) as dst:
         for binding, name in ((1, "Output.pixels"), (5, "Indirect.indirectPixels")):
             data = src.read(_SIZE // 2)
-            if len(data) != _SIZE // 2 or data != dst.read(_SIZE // 2):
+            if len(data) != _SIZE // 2 or (dst is not None and data != dst.read(_SIZE // 2)):
                 raise ValueError(f"RGBA32F mismatch in {name}")
             planes.append(dict(binding=binding, name=name, offset=len(planes) * len(data),
                                bytes=len(data), sha256=sha256(data).hexdigest()))
             digest.update(data)
     return dict(format="RGBA32F", width=1920, height=1080, bytes=_SIZE,
                 sha256=digest.hexdigest(), planes=planes)
+
+
+def _verify(reference, actual):
+    return readback(actual, reference)
 
 
 def trim(args, prepared, work, output):

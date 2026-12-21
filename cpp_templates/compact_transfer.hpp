@@ -1,6 +1,8 @@
 #pragma once
 // Vulkan 1.0, one queue, tightly packed readback on standard output.
+#include "project.hpp"
 #include <vulkan/vulkan.hpp>
+#include <optional>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -70,9 +72,16 @@ struct Transfers {
         b.handle = device->createBufferUnique(vk::BufferCreateInfo({}, bytes, Usage::eTransferSrc | Usage::eTransferDst));
         b.memory = allocate(device->getBufferMemoryRequirements(*b.handle), Props::eHostVisible | Props::eHostCoherent);
         device->bindBufferMemory(*b.handle, *b.memory, 0);
-        std::memset(device->mapMemory(*b.memory, 0, bytes), 0, bytes);
-        device->unmapMemory(*b.memory);
         buffers.push_back(std::move(b));
+    }
+
+    // A region can read data before any writes. Restore the initial zeroes
+    // even when the previous invocation left a nonzero result in the buffer.
+    void resetBuffers() {
+        for (const auto& b : buffers) {
+            std::memset(device->mapMemory(*b.memory, 0, b.bytes), 0, b.bytes);
+            device->unmapMemory(*b.memory);
+        }
     }
 
     VkCommandBuffer begin() {

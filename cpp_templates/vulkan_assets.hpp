@@ -38,3 +38,13 @@ void shader(Stream& s, VkDevice device, uint64_t token, VkShaderModuleCreateFlag
               "vkCreateShaderModule failed");
     s.bind({token}, &module);
 }
+
+// Each launch uses a fresh copy of the four captured shader table regions.
+// Relocate their buffer device addresses only after the device has been created.
+void traceRays(Stream& s, VkCommandBuffer command, VkStridedDeviceAddressRegionKHR (&tables)[4],
+               uint32_t width, uint32_t height, uint32_t depth) {
+    for (auto& table : tables)
+        table.deviceAddress = s.addresses.translate(table.deviceAddress);
+    auto launch = s.proc<PFN_vkCmdTraceRaysKHR>("vkCmdTraceRaysKHR", command);
+    launch(command, &tables[0], &tables[1], &tables[2], &tables[3], width, height, depth);
+}

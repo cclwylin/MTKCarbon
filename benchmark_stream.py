@@ -11,7 +11,8 @@ from full_stream import prepare
 ROOT = Path(__file__).resolve().parent
 OBSERVER = ROOT / "tests" / "aster_readback"
 HELIOS_HD_BYTES = 2 * 1920 * 1080 * 16
-BUFFER_SIZES = (4096, 57600, 460800, HELIOS_HD_BYTES)
+HD_RGBA8_BYTES = 1920 * 1080 * 4
+BUFFER_SIZES = (4096, 57600, 460800, HD_RGBA8_BYTES, HELIOS_HD_BYTES)
 
 
 def observe(env, raw, size, ordinal=1, frames=1, skip_waits=0, wait_stride=1):
@@ -35,7 +36,7 @@ def play_buffer(path: Path, size: int, ordinal: int = 1, frames=1, skip_waits=0,
                 wait_stride=1, *, last_only=False) -> bytes:
     """Read the Nth coherent buffer of this size after the last vkQueueWaitIdle.
 
-    InVitro2 and Aster Basin use 57,600 bytes of RGBA8. Helios writes two
+    InVitro2 and Aster Basin use 57,600 or 8,294,400 bytes of RGBA8. Helios writes two
     RGBA32F layers, 460,800 bytes at 160x90 or 66,355,200 bytes at 1920x1080.
     """
     with TemporaryDirectory() as work:
