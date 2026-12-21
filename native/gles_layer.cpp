@@ -2068,6 +2068,22 @@ static void vertexArrayIndex(uint32_t op, GLuint index, GLuint divisor = 0) {
     else
         recordGL(op, index);
 }
+template <class T>
+static void currentVertexAttrib(uint32_t op, GLuint i, GLenum pname, const T *out) {
+    if (!commands() || !std::getenv("MTK_GLES_ATTRIB_QUERY") || pname != GL_CURRENT_VERTEX_ATTRIB)
+        return;
+    GLint limit = state(GL_MAX_VERTEX_ATTRIBS);
+    if (!out || limit <= 0 || i >= GLuint(limit)) {
+        event(0x105u);
+        return;
+    }
+    Packet packet(op, i, pname, token, noErrors);
+    packet.blob(out, 4, sizeof(T));
+}
+GL_EVENT(glGetVertexAttribfv, (GLuint i, GLenum pname, GLfloat *out), (i, pname, out),
+         currentVertexAttrib(0x4e, i, pname, out))
+GL_EVENT(glGetVertexAttribiv, (GLuint i, GLenum pname, GLint *out), (i, pname, out),
+         currentVertexAttrib(0x4f, i, pname, out))
 GL_EVENT(glEnableVertexAttribArray, (GLuint i), (i), vertexArrayIndex(43, i))
 GL_EVENT(glDisableVertexAttribArray, (GLuint i), (i), vertexArrayIndex(39, i))
 GL_EVENT(glVertexAttribPointer,
@@ -2286,6 +2302,22 @@ void recordRenderbufferStorage(GLenum target, GLenum fmt, GLsizei w, GLsizei h) 
 }
 GL_EVENT(glRenderbufferStorage, (GLenum t, GLenum fmt, GLsizei w, GLsizei h), (t, fmt, w, h),
          recordRenderbufferStorage(t, fmt, w, h))
+static void renderbufferQuery(GLenum target, GLenum pname, const GLint *value) {
+    if (!commands() || !std::getenv("MTK_GLES_RBO_QUERY")) return;
+    // Require a bound object before inspecting the scalar output. A rejected
+    // query need not initialize its destination.
+    if (target != GL_RENDERBUFFER || !value || !state(GL_RENDERBUFFER_BINDING) ||
+        (pname != GL_RENDERBUFFER_SAMPLES && pname != GL_RENDERBUFFER_WIDTH &&
+         pname != GL_RENDERBUFFER_HEIGHT && pname != GL_RENDERBUFFER_INTERNAL_FORMAT &&
+         (pname < GL_RENDERBUFFER_RED_SIZE || pname > GL_RENDERBUFFER_STENCIL_SIZE))) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(0x42, target, pname, token, noErrors);
+    packet.blob(value, 1, sizeof(GLint));
+}
+GL_EVENT(glGetRenderbufferParameteriv, (GLenum t, GLenum pname, GLint *value), (t, pname, value),
+         renderbufferQuery(t, pname, value))
 
 // Infer rejected attachments without consuming the application's GL error.
 // A rejected call must not replace the tracked readback attachment.
@@ -2650,6 +2682,26 @@ GL_EVENT(glGetTexLevelParameterfv, (GLenum t, GLint level, GLenum pname, GLfloat
          (t, level, pname, value), textureBufferQuery(0x10c, t, level, pname, value))
 GL_EVENT(glGetTexLevelParameteriv, (GLenum t, GLint level, GLenum pname, GLint *value),
          (t, level, pname, value), textureBufferQuery(0x10d, t, level, pname, value))
+// These ES2 state queries return one enum. Keep the original output bits
+// and pair them with the application's next glGetError, without polling GL.
+template <class T>
+static void textureQuery(unsigned op, GLenum target, GLenum pname, const T *value) {
+    if (!commands() || !std::getenv("MTK_GLES_TEXTURE_QUERY"))
+        return;
+    if (!value || awaitingProbeError ||
+        (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) ||
+        (pname != GL_TEXTURE_WRAP_S && pname != GL_TEXTURE_WRAP_T &&
+         pname != GL_TEXTURE_MAG_FILTER && pname != GL_TEXTURE_MIN_FILTER)) {
+        event(0x105u);
+        return;
+    }
+    event(0x11bu, op, target, pname, *value);
+    awaitingProbeError = true;
+}
+GL_EVENT(glGetTexParameterfv, (GLenum t, GLenum pname, GLfloat *value),
+         (t, pname, value), textureQuery(0x48, t, pname, value))
+GL_EVENT(glGetTexParameteriv, (GLenum t, GLenum pname, GLint *value),
+         (t, pname, value), textureQuery(0x49, t, pname, value))
 // Only the API under test is followed by glGetError. Setup can use
 // other upload APIs without a query, so leave their packets alone.
 static bool textureProbe(const char *name) {
@@ -3228,6 +3280,11 @@ static GLenum GL_APIENTRY probeGetError() {
     if (awaitingProbeError) {
         event(0x10au, error);
         awaitingProbeError = false;
+    } else if (commands() && std::getenv("MTK_GLES_TEXTURE_QUERY")) {
+        // Texture setters and bindings in these positive tests also have
+        // explicit error checks. Do not serialize a failed setter as valid.
+        if (error) event(0x105u);
+        else Packet(0x3c, noErrors, error);
     }
     return error;
 }
@@ -3508,7 +3565,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
          std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE") ||
          std::getenv("MTK_GLES_UNIFORM_PROBE") || std::getenv("MTK_GLES_FRAGMENT_PROBE") ||
-         std::getenv("MTK_GLES_VERTEX_PROBE")))
+         std::getenv("MTK_GLES_VERTEX_PROBE") || std::getenv("MTK_GLES_TEXTURE_QUERY")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
@@ -3523,6 +3580,9 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDeleteRenderbuffers);
     HOOK(glBindRenderbuffer);
     HOOK(glRenderbufferStorage);
+    if (std::getenv("MTK_GLES_RBO_QUERY")) {
+        HOOK(glGetRenderbufferParameteriv);
+    }
     HOOK(glFramebufferRenderbuffer);
     HOOK(glClear);
     HOOK(glClearBufferfi);
@@ -3536,6 +3596,10 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glViewport);
     HOOK(glScissor);
 
+    if (std::getenv("MTK_GLES_ATTRIB_QUERY")) {
+        HOOK(glGetVertexAttribfv);
+        HOOK(glGetVertexAttribiv);
+    }
     HOOK(glEnableVertexAttribArray);
     HOOK(glDisableVertexAttribArray);
     HOOK(glVertexAttribPointer);
@@ -3703,6 +3767,10 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glTexBufferRangeOES);
     HOOK(glGetTexLevelParameterfv);
     HOOK(glGetTexLevelParameteriv);
+    if (std::getenv("MTK_GLES_TEXTURE_QUERY")) {
+        HOOK(glGetTexParameterfv);
+        HOOK(glGetTexParameteriv);
+    }
     HOOK(glTexStorage2D);
     HOOK(glTexStorage2DMultisample);
     HOOK(glTexParameteri);

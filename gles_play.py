@@ -636,6 +636,16 @@ TEXTURE_BUFFER_FORMATS = frozenset({
 })
 TEXTURE_BUFFER_QUERIES = (0x8C2D, 0x919D, 0x919E)  # data store binding, offset, size
 
+# ES 2 filter and wrap state is returned as one enum, even for the float API.
+TEXTURE_QUERY_VALUES = {
+    0x2800: (0x2600, 0x2601),  # MAG_FILTER
+    0x2801: (0x2600, 0x2601, 0x2700, 0x2701, 0x2702, 0x2703),  # MIN_FILTER
+    0x2802: (0x2901, 0x812F, 0x8370),  # WRAP_S
+    0x2803: (0x2901, 0x812F, 0x8370),  # WRAP_T
+}
+# Samples, width, height, internal format and the six component sizes.
+RENDERBUFFER_QUERIES = frozenset((0x8CAB, 0x8D42, 0x8D43, 0x8D44, *range(0x8D50, 0x8D56)))
+
 
 TEXTURE_PARAMETERS = {
     106: ("glTexParameterf", "f"), 107: ("glTexParameterfv", "f"),
@@ -1394,21 +1404,25 @@ class Player:
         elif op in (0x21B, 0x21C):
             self.texture_buffer(op)
         elif op in (0x103, 0x42, 0x10D, 0x10C):
-            # These layer, sample and texture buffer queries return one scalar.
+            # These framebuffer, renderbuffer and texture level queries return one scalar.
             target = s.get()
             args = (target, s.get("i")) if op in (0x10C, 0x10D) else (target,)
             pname, out, errors = s.get("IQQ")
             query, fmt, param = {
                 0x103: ("glGetFramebufferParameteriv", "uup", 0x9312),
-                0x42: ("glGetRenderbufferParameteriv", "uup", 0x8CAB),
+                0x42: ("glGetRenderbufferParameteriv", "uup", None),
                 0x10D: ("glGetTexLevelParameteriv", "uiup", 0x9106),
                 0x10C: ("glGetTexLevelParameterfv", "uiup", None),
             }[op]
             buffer_query = (op in (0x10C, 0x10D) and pname in TEXTURE_BUFFER_QUERIES
                             and target in (0x0DE1, 0x8C2A) and args[1] == 0)
-            require((pname == param or buffer_query) and out and not errors, f"invalid {query} parameters")
+            rbo_query = op == 0x42 and target == 0x8D41 and pname in RENDERBUFFER_QUERIES
+            require((pname == param or buffer_query or rbo_query) and out and not errors,
+                    f"invalid {query} parameters")
             require(s.get("Q") == 1, f"invalid {query} result length")
             expected = s.get("f" if op == 0x10C else "i")
+            if rbo_query:
+                require(expected >= 0, "negative renderbuffer query result")
             if buffer_query and pname == 0x8C2D and expected:
                 require(expected in c.buffers, "unknown queried texture buffer")
                 expected = c.buffers[expected]
@@ -1455,8 +1469,24 @@ class Player:
                         "transform feedback primitive count differs" if target == 0x8C88
                         else "occlusion query result differs",
                     )
-        elif op in (0x4F, 0xBA, 0xB2):
-            s.take({0x4F: 8, 0xBA: 16, 0xB2: 12}[op])
+        elif op in (0x4E, 0x4F):
+            index, pname, out, errors = s.get("IIQQ")
+            if op == 0x4F and pname != 0x8626:
+                # Unrelated integer VAO metadata retains its original counted layout.
+                if out:
+                    s.blob(4)
+            else:
+                require(pname == 0x8626 and out and not errors and index < c.binding(0x8869),
+                        "invalid current vertex attribute query")
+                expected = s.blob(4, 16)
+                require(len(expected) == 16, "invalid current vertex attribute size")
+                # Poison each lane so a missing write cannot match an expected zero.
+                value = (U * 4)(*(~v for v in struct.unpack("<4I", expected)))
+                fn = "glGetVertexAttribfv" if op == 0x4E else "glGetVertexAttribiv"
+                c.fn(fn, "uup")(index, pname, C.byref(value))
+                require(bytes(value) == expected, f"{fn} result differs from capture")
+        elif op in (0xBA, 0xB2):
+            s.take(16 if op == 0xBA else 12)
             out = s.get("Q")
             s.take(8)
             if out:
@@ -1785,11 +1815,21 @@ class Player:
                 raise ValueError("unsupported GLES readback extent or pixel format")
         elif op in TEXTURE_PARAMETERS:
             self.texture_parameter(op)
-        elif op == 0x49:
-            target, pname, out, errors, count, value = s.get("IIQQQI")
-            require(pname == 0x912F and out and not errors and count == 1 and value <= 1,
-                    "invalid texture immutability query")
-            require(self.texture_immutable(target) == value, "texture immutability mismatch")
+        elif op in (0x48, 0x49):
+            target, pname, out, errors, count = s.get("IIQQQ")
+            require(out and not errors and count == 1, "invalid texture query output")
+            if op == 0x49 and pname == 0x912F:
+                value = s.get()
+                require(value <= 1, "invalid texture immutability query")
+                require(self.texture_immutable(target) == value, "texture immutability mismatch")
+            else:
+                expected = s.get("f" if op == 0x48 else "i")
+                require(target in (0x0DE1, 0x8513) and expected in TEXTURE_QUERY_VALUES.get(pname, ()),
+                        "invalid texture parameter query")
+                query = "glGetTexParameterfv" if op == 0x48 else "glGetTexParameteriv"
+                actual = F(float("nan")) if op == 0x48 else I(-1)
+                c.fn(query, "uup")(target, pname, C.byref(actual))
+                require(actual.value == expected, f"{query} result differs from capture")
         elif op == 0x13F:
             mask = s.get("I4B")
             require(not s.get("Q"), "recorded glColorMaski error")
@@ -3048,7 +3088,10 @@ class Player:
                         require(0 < limit < max(w, h), "multisample extent")
                     self.buffer_probe_error(name, fmt, args, expected)
                     return
-            if op == 0x5E and not all(0 < n <= 4096 for n in args[2:]):
+            # Zero width or height is legal and queryable. It cannot by
+            # itself justify a recorded GL_INVALID_VALUE.
+            minimum = 1 if errors else 0
+            if op == 0x5E and not all(minimum <= n <= 4096 for n in args[2:]):
                 # Never permit a recorded error to authorize a large allocation.
                 # The live driver must also reject this signed extent.
                 require(expected == 0x501 and args[0] == 0x8D41, "renderbuffer extent")

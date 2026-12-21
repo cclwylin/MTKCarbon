@@ -566,6 +566,15 @@ def buffer_map_sequence(name):
 
 def cross_environment(name):
     env = environment()
+    if re.fullmatch(r"dEQP-GLES2\.functional\.state_query\.texture\.texture_(2d|cube_map)_texture_"
+                    r"(wrap_[st]|(mag|min)_filter)_gettexparameter[if]", name):
+        env["MTK_GLES_TEXTURE_QUERY"] = "1"
+    if re.fullmatch(r"dEQP-GLES2\.functional\.state_query\.rbo\.renderbuffer_"
+                    r"(size|internal_format|component_size_(color|depth))", name):
+        env["MTK_GLES_RBO_QUERY"] = "1"
+    if re.fullmatch(r"dEQP-GLES2\.functional\.state_query\.shader\.current_vertex_attrib_"
+                    r"(initial|float|float_to_int)", name):
+        env["MTK_GLES_ATTRIB_QUERY"] = "1"
     # Hiding either extension family lowers Mesa to GLSL ES 3.10.
     # These groups compile #version 320 es shaders or check the actual
     # Android Extension Pack, including both of the hidden EXT names.
