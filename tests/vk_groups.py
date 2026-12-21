@@ -29,7 +29,7 @@ import full
 import full_stream
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
-    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, descriptor_shader_stage,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_readback, descriptor_shader_stage,
     fixed_descriptor_program, template2_case,
 )
 
@@ -441,7 +441,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                     # A missing vendor command must never turn into a pass.
                     # Compare with the vendor's own capture of this same case.
                     stage = descriptor_shader_stage(selected[0])
-                    layout_case = descriptor_layout_outputs(selected[0]) or stage
+                    layout_case = descriptor_layout_readback(selected[0]) or stage
                     if len(names) == 1 and (
                         (selected[0] in FD_CASES and FD_PLAY_ERROR.fullmatch(str(exc)))
                         or (layout_case and LAYOUT_PLAY_ERROR.fullmatch(str(exc)))

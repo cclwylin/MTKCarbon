@@ -74,6 +74,19 @@ _FIXED_PROGRAMS = (
     re.compile(rf"{_DESCRIPTOR_PREFIX}ycbcr_sampler\.{_SSBO_STAGE}(?:_array)?(?:_3planes)?"),
 )
 _SINGLE_COMPUTE = re.compile(rf"{_DESCRIPTOR_PREFIX}single\.(?:compute_maintenance5|non_buffer_aligned)")
+# vktBindingDescriptorBufferTests.cpp uses a scalar output for a nonempty
+# set next to an empty one. The invalidation shader adds the invocation
+# index to the active buffer's initial value (legacy 5, descriptor buffer 3).
+_TRADITIONAL = "dEQP-VK.binding_model.descriptor_buffer.traditional_buffer."
+_EMPTY_SET = {
+    _TRADITIONAL + f"empty_set_layout.set_{index}_{calls}"
+    for index in (0, 1) for calls in ("single_call", "separate_calls")
+}
+_INVALIDATION = {
+    _TRADITIONAL + "invalidation_rules.switch_from_descriptor_buffer_to_legacy": 5,
+    _TRADITIONAL + "invalidation_rules.switch_from_legacy_to_descriptor_buffer": 3,
+    _TRADITIONAL + "invalidation_rules.use_legacy_and_bind_descriptor_buffer": 5,
+}
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
     r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
@@ -99,6 +112,17 @@ def descriptor_layout_outputs(name):
     # image/sampler pairs to cover each binding at least once.
     pair = int(match[1]), int(match[2])
     return max(pair) if pair in MAX_PAIRS else 0
+
+
+def descriptor_layout_readback(name, *, shader_checks=0):
+    """Full expected observer range, including its byte length, for one CTS case."""
+    if name in _EMPTY_SET:
+        return struct.pack("<QI", 4, 1)
+    if name in _INVALIDATION:
+        start = _INVALIDATION[name]
+        return struct.pack("<Q16I", 64, *range(start, start + 16))
+    samples = descriptor_layout_outputs(name) or shader_checks
+    return struct.pack("<Q4I", 16, samples, 0, 0, 0) if samples else None
 
 
 def multiple_stage(name):
@@ -199,10 +223,10 @@ def current_verdict(row):
         return "driver_probe_vendor_record_error"
     reverse = row.get("mtk_to_pvr", {})
     control = row.get("vendor_self", {})
-    samples = descriptor_layout_outputs(row["case"]) or descriptor_shader_outputs(row)
-    if samples:
+    readback = descriptor_layout_readback(row["case"], shader_checks=descriptor_shader_outputs(row))
+    if readback:
         # Never substitute the MTK self replay for the missing PVR readback.
-        expected = sha256(struct.pack("<Q4I", 16, samples, 0, 0, 0)).hexdigest()
+        expected = sha256(readback).hexdigest()
         if (type(row.get("readbacks")) is int and row["readbacks"] == 1 and row.get("native_sha256") == expected
                 and row["status"] == "cross_error" and exact(row, "pvr_to_mtk")
                 and row.get("mtk_self") == dict(match=True, batch_size=1, replay_sha256=expected)
