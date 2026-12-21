@@ -16,6 +16,12 @@ Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cro
 
 <!-- deqp-report-end -->
 
+### 2026-12-21 台灣時間 09:28，正式快照後的第 60 批修復
+
+09:26 快照後，`primitive_bounding_box.state_query.getinteger64` 因缺少 `GL_PRIMITIVE_BOUNDING_BOX` 的八分量定義暫停。保留 `$WORK/resumed/gles31-primitive-bound/original`，核對原檔 15 次查詢的全部 64 位元分量。將記憶體副本的第八個分量更動一個位元，播放器如期拒絕。重試保留前 62 列，原例只列無讀回，09:28 歸檔記號後四個工作恢復。
+
+獨立驗證 5 例狀態查詢無讀回，另 4 例繪圖共 48 張的兩向讀回與原生相同。原廠自播仍在 `glPrimitiveBoundingBoxEXT` 回報未實作。嘗試將該呼叫寫入 MTK 錄檔也觸發相同錯誤，已撤回這項實驗，維持既有錄製行為。這 4 例僅證明 Mesa 影像一致，MTK 錄至原廠播未驗證邊界框指令本身。最終 307 項 Python 測試及兩個 C++ 程式通過。
+
 ### 2026-12-21 台灣時間 09:09 起，第 57 至 59 批修復與續跑
 
 以下獨立重測均未加到全量。每次只用 `--retry-only` 重試原批的異常列，核對原有前綴完全相同後才歸檔暫停記號。五份原批與對應記號保存在 `$WORK/resumed` 下的 `gles-debug-flush-map`、`gles-fbo-cubearray`、`gles-fbo-noattach`、`gles31-resource-name`、`gles31-layout-binding` 目錄。上方機器快照的增量以上一份正式報告 08:15:57 為準。相較 08:49:58 的對話回報，原生已查 +2,625、交叉已查 +286、雙向相同 +193。

@@ -748,7 +748,8 @@ class GLESWireTests(unittest.TestCase):
     def test_integer64_state_checks_every_component_and_object_mapping(self):
         player = Player.__new__(Player)
         player.current = 1
-        state = {0x8D69: (1,), 0x8DB9: (1,), 0x0D3A: (1024, 2048), 0x0C23: (1, 0, 0, 1),
+        state = {0x92BE: (-1, -1, -1, 1, 1, 1, 1, 1),
+                 0x8D69: (1,), 0x8DB9: (1,), 0x0D3A: (1024, 2048), 0x0C23: (1, 0, 0, 1),
                  0x0BA2: (-5, 7, 32, 13), 0x8894: (42,), 0x86A3: (8, 9, 10)}
 
         def query(pname, data):
@@ -768,8 +769,10 @@ class GLESWireTests(unittest.TestCase):
         c.binding.assert_called_once_with(0x86A2)
         with self.assertRaisesRegex(ValueError, "mismatch"):
             run(0x0C23, (1, 0, 0, 0))
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            run(0x92BE, state[0x92BE][:-1] + (0,))
         c.fn.reset_mock()
-        for pname, values in [(0x8D69, (1, 0)), (0x0C23, (0,)), (0x86A3, (8, 9)),
+        for pname, values in [(0x92BE, (1,) * 7), (0x8D69, (1, 0)), (0x0C23, (0,)), (0x86A3, (8, 9)),
                               (0x8894, (99,)), (0xFFFF, (0,))]:
             with self.subTest(pname=pname), self.assertRaises(ValueError):
                 run(pname, values)

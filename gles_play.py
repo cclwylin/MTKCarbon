@@ -484,6 +484,7 @@ STATE64_SCALARS = frozenset({
     0x0D04, 0x0D05, 0x84E0, 0x8B9A, 0x8B9B, 0x0C02, *range(0x8825, 0x8835),
 })
 STATE64_VECTORS = {
+    0x92BE: 8,  # GL_PRIMITIVE_BOUNDING_BOX, two vec4 corners
     0x0C23: 4, 0x0BA2: 4, 0x0C10: 4, 0x8005: 4, 0x0C22: 4,  # masks, boxes, colors
     0x0D3A: 2, 0x0B70: 2, 0x846D: 2, 0x846E: 2,  # dimensions, depth, point, line
 }
