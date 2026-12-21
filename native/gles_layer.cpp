@@ -3500,6 +3500,26 @@ static void texture3D(GLenum target, GLint level, GLint internal, GLint x, GLint
     }
     packet.append(noErrors);
 }
+// These are framebuffer transfers. Keep the rectangle and destination in
+// the command stream, never the source pixels or an extra readback frame.
+GL_EVENT(glCopyTexImage2D,
+         (GLenum t, GLint level, GLenum fmt, GLint x, GLint y, GLsizei w, GLsizei h, GLint border),
+         (t, level, fmt, x, y, w, h, border),
+         if (textureProbe("copyteximage2d")) {
+             textureProbeCall(0x17, t, level, fmt, x, y, w, h, border);
+         } else {
+             if (t == GL_TEXTURE_2D && !border && level >= 0 && level <= 14 && w > 0 && h > 0) {
+                 GLuint id = state(GL_TEXTURE_BINDING_2D);
+                 if (id) (*texture2D(id))[level] = (Level2D{w, h});
+             }
+             recordGL(0x17, t, level, fmt, x, y, w, h, border);
+         })
+GL_EVENT(glCopyTexSubImage2D,
+         (GLenum t, GLint level, GLint dx, GLint dy, GLint x, GLint y, GLsizei w, GLsizei h),
+         (t, level, dx, dy, x, y, w, h),
+         if (textureProbe("copytexsubimage2d"))
+             textureProbeCall(0x18, t, level, dx, dy, x, y, w, h);
+         else recordGL(0x18, t, level, dx, dy, x, y, w, h))
 GL_EVENT(glCopyTexSubImage3D,
          (GLenum t, GLint level, GLint x, GLint y, GLint z, GLint sx, GLint sy, GLsizei w, GLsizei h),
          (t, level, x, y, z, sx, sy, w, h),
@@ -3652,6 +3672,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
+    HOOK(glCopyTexImage2D);
+    HOOK(glCopyTexSubImage2D);
     if (textureProbe("copytexsubimage3d")) {
         HOOK(glCopyTexSubImage3D);
     }

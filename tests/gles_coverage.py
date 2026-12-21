@@ -713,7 +713,8 @@ def cross_environment(name):
             env.pop("MESA_EXTENSION_OVERRIDE", None)
         api = name.rsplit(".", 1)[-1].split("_", 1)[0]
         if api in ("compressedtexsubimage2d", "compressedteximage3d", "compressedtexsubimage3d",
-                   "teximage3d", "texsubimage3d", "copytexsubimage3d", "texstorage2d", "texstorage3d"):
+                   "teximage3d", "texsubimage3d", "copyteximage2d", "copytexsubimage2d",
+                   "copytexsubimage3d", "texstorage2d", "texstorage3d"):
             env["MTK_GLES_TEXTURE_PROBE"] = api
     if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
                     r"\.texture\.(srgb_decode_)?texparameter(i|f|iv|fv|Iiv|Iuiv)", name):

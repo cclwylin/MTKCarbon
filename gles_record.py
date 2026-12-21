@@ -165,7 +165,7 @@ def texture_upload_probe(log, offset):
         raise ValueError("short GLES texture probe")
     op = struct.unpack_from("<I", log, offset + 4)[0]
     sizes = {0x16: 40, 0x9B: 40, 0x9C: 48, 0xDA: 44, 0xDD: 48,
-             0x9E: 36, 0x21E: 20, 0x21F: 24, 0xDC: 24}
+             0x17: 32, 0x18: 32, 0x9E: 36, 0x21E: 20, 0x21F: 24, 0xDC: 24}
     if op not in sizes:
         raise ValueError("invalid GLES texture probe command")
     end = offset + 8 + sizes[op]
@@ -176,7 +176,7 @@ def texture_upload_probe(log, offset):
     allowed = (0x500, 0x501, 0x502)
     if op in (0x21E, 0x21F, 0xDC):
         allowed += (0,)
-    elif op == 0x9E:
+    elif op in (0x17, 0x18, 0x9E):
         allowed += (0x506,)
     if marker != 0x10A or error not in allowed:
         raise ValueError("unverified GLES texture probe error")
@@ -841,6 +841,9 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             if length < 12 or length % 4 or end > len(log) or log[offset + 11] != 2:
                 raise ValueError("invalid GLES packet")
             op = struct.unpack_from("<I", log, offset + 8)[0] & 0xFFFFFF
+            if op in (0x17, 0x18) and (length != 44 or any(log[end - 8:end])):
+                # Eight scalars, no pixel blob. Error probes use the 0x110 path.
+                raise ValueError("invalid GLES texture copy packet")
             if op == 0x42:
                 if length != 40:
                     raise ValueError("invalid renderbuffer query size")

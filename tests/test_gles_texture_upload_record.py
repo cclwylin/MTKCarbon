@@ -15,10 +15,45 @@ class TextureUploadRecordTests(unittest.TestCase):
         key = "MTK_GLES_TEXTURE_PROBE"
         base = "dEQP-GLES31.functional.debug.negative_coverage."
         for mode in ("callbacks", "log", "get_error"):
-            name = base + mode + ".texture.compressedtexsubimage2d_neg_level"
-            self.assertEqual(cross_environment(name)[key], "compressedtexsubimage2d")
+            for api in ("compressedtexsubimage2d", "copyteximage2d", "copytexsubimage2d"):
+                name = base + mode + ".texture." + api + "_neg_level"
+                self.assertEqual(cross_environment(name)[key], api)
         self.assertNotIn(key, cross_environment(base + "log.texture.teximage2d"))
         self.assertNotIn(key, cross_environment("dEQP-GLES3.functional.texture.teximage3d"))
+        self.assertNotIn(key, cross_environment(
+            "dEQP-GLES2.functional.texture.specification.basic_copyteximage2d.2d_alpha"))
+
+    def test_framebuffer_copies_have_no_pixel_payload_or_extra_frame(self):
+        config = struct.pack("<9I", 0x101, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(268, b"\0")
+        frame = struct.pack("<7I", 15, 0x4000, 0x100, 16, 8, 3, 1)
+        image = struct.pack("<IIiIiiiiiQ", 0x02000017, 0xDE1, 1, 0x1906, 4, 2, 16, 8, 0, 0)
+        sub = struct.pack("<IIiiiiiiiQ", 0x02000018, 0xDE1, 1, 2, 3, 7, 9, 8, 4, 0)
+
+        def packet(data):
+            return struct.pack("<II", 0x102, len(data)) + data
+
+        log = config + packet(image) + packet(sub)
+        calls, size, compute = encode(log + frame, 1)
+        self.assertIn(image + sub, calls)
+        self.assertEqual((size, compute), (512, False))
+        with self.assertRaisesRegex(ValueError, "observed 0"):
+            encode(log, 1)
+        for data in (image, sub):
+            for bad in (data[:-4], data + bytes(4), data[:-8] + struct.pack("<Q", 1)):
+                with self.assertRaisesRegex(ValueError, "texture copy packet"):
+                    encode(config + packet(bad) + frame, 1)
+
+    def test_copy_probes_keep_signed_arguments_and_immediate_errors(self):
+        for op, args in ((0x17, struct.pack("<IiIiiiii", 0xDE1, -1, 0x1908, 1, 2, 3, 4, 1)),
+                         (0x18, struct.pack("<Iiiiiiii", 0x8515, 0, -1, 2, 3, 4, 5, 6))):
+            for error in (0x501, 0x506):
+                log = probe(op, args, error)
+                expected = struct.pack("<I", 0x02000000 | op) + args
+                expected += struct.pack("<QIIQI", 1, error, 0x0200003C, 0, error)
+                self.assertEqual(texture_upload_probe(log, 0), (expected, len(log)))
+            for bad in (log[:-4], probe(op, args, 0), probe(op, args + bytes(4), 0x501)):
+                with self.assertRaisesRegex(ValueError, "texture probe"):
+                    texture_upload_probe(bad, 0)
 
     def test_failed_uploads_preserve_signed_arguments_and_pbo_offsets(self):
         for op, count in ((0x16, 8), (0x9B, 8), (0x9C, 10), (0xDA, 9), (0xDD, 10)):

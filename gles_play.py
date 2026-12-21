@@ -1535,7 +1535,7 @@ class Player:
         ):
             self.buffers(op)
         elif op in (0x17, 0x18, 0x9E):
-            self.copy_texture_probe(op)
+            self.copy_texture(op)
         elif op == 0x95:  # glBlitFramebuffer
             args = s.get("8i2I")
             errors = s.get("Q")
@@ -3096,7 +3096,7 @@ class Player:
         )
         self.reset_uniforms(key, program)
 
-    def copy_texture_probe(self, op):
+    def copy_texture(self, op):
         name, fmt = {
             0x17: ("glCopyTexImage2D", "uiuiiiii"),
             0x18: ("glCopyTexSubImage2D", "uiiiiiii"),
@@ -3104,8 +3104,7 @@ class Player:
         }[op]
         sub = op != 0x17
         args = self.s.get(fmt.replace("u", "I"))
-        require(self.s.get("Q") == 1, "expected a single texture copy error")
-        expected = self.s.get()
+        errors = self.s.get("Q")
         target, level = args[:2]
         # Subimage offsets precede the source rectangle in both dimensions.
         offsets = args[2:-4] if sub else ()
@@ -3116,6 +3115,35 @@ class Player:
             valid_target = target in (0x806F, 0x8C1A, 0x9009)
         else:
             valid_target = target == 0x0DE1 or cube
+        if not errors:
+            # Copy directly from the current read framebuffer. Subimage copies
+            # update a region of the existing level, never its allocation.
+            require(op != 0x9E and valid_target and 0 <= level <= 14
+                    and 0 < w <= 8192 and 0 < h <= 8192
+                    and (sub or (args[2] in (0x1906, 0x1907, 0x1908, 0x1909, 0x190A)
+                                 and args[7] == 0 and (not cube or w == h))),
+                    "expected a single texture copy error for invalid arguments")
+            c = self.ctx
+            live = c.binding(0x8514 if cube else 0x8069)
+            require(live and live in c.textures.values(), "missing texture copy destination")
+            x, y = args[4:6] if sub else args[3:5]
+            width, height = c.color_extent()
+            require(0 <= x <= width - w and 0 <= y <= height - h,
+                    "texture copy outside read framebuffer")
+            limit = c.binding(0x851C if cube else 0x0D33) >> level
+            require(max(w, h) <= limit, "texture copy exceeds mip limit")
+            if sub:
+                dx, dy = offsets
+                width, height = c.levels_2d.get(live, {}).get(level, (limit, limit))
+                require(0 <= dx <= width - w and 0 <= dy <= height - h,
+                        "texture copy outside destination")
+            c.fn(name, fmt)(*args)
+            if not sub and not cube:
+                c.check()
+                c.levels_2d.setdefault(live, {})[level] = w, h
+            return
+        require(errors == 1, "expected a single texture copy error")
+        expected = self.s.get()
         # A max-size probe must exceed the live limit before we let a
         # potentially allocating call through the normal texture size cap.
         if max(w, h) > 8192:
