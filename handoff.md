@@ -26,10 +26,12 @@ Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cro
 GLES 原生第 1346 批的 `local_variable_hides_function_parameter_vertex` 與 `_fragment` 均在不載入錄製器的單例重測中重現編譯失敗。Mesa 回報區域變數 `x` 重複宣告，兩例保留原生 Fail，未送交叉測試。QPA 在 `$WORK/resumed/gles2-scoping-1346`。
 
 本輪的原批次、單例和暫停記號保存在 `$WORK/resumed/` 的 `gles-geometry-query`、`gles-vertex-binding`、`gles-program-uniform`、`gles-blend-coherent`。已逐批確認只替換異常列。獨立對照不加入全量，無讀回與計時案例不算雙向成功。維持 Mesa 單次直接繪製逾 5 秒的 `SlowTimeout` 規則。`make test` 通過 209 項 Python 測試及兩個 C++ 測試程式。
+
 ### 08:15:57 正式快照後的修正
 
 - **08:16 暫停，08:20 恢復。** GLES 第 54 批 `separate_shader.pipeline.different_constant_separate_programs` 原廠錄檔的 `glUseProgramStages`（`0x134`）未被辨識，MTK 漏錄管線操作，反向也出現畫面差異。[修正 c890ab8](https://github.com/cclwylin/MTKCarbon/commit/c890ab851a3aff0d26c0b419edd675c6f53d911b) 支援分離式程式建立、階段綁定、驗證及作用中程式。無效管線的繪製須同時符合驗證失敗與驅動的 `GL_INVALID_OPERATION`。原例重試的 8 張影像共 368,640 bytes，兩向都與暫停前的原生結果一致。原始批次與記號在 `$WORK/resumed/gles-separate-shader`。
 - 獨立測試 `api.active_program_uniform` 時，PVRCarbon 2026 R2 播放原廠與初版 MTK 錄檔均出現 `SIGSEGV`。只有管線提供作用中程式時，MTK 把 `glUniform1f` 寫入錄為指向該程式的 `glProgramUniform1f`，原廠播放器便能完成。未新增單向例外。[41 例獨立對照](reports/gles31-separate-shader.json.gz)有 37 例繪圖共 285 張影像，兩向各 13,132,800 bytes 與原生相同，兩個播放器的完整交換畫面也一致。4 例無讀回。最終 `make test` 通過 212 項 Python 測試與兩個 C++ 測試程式。快照後的全量增量留至下次報告，獨立對照不計入全量。
+- **08:20 暫停，08:23:54 恢復。** Vulkan 的 `00174552` 批次共 55 例，174741、174743、174746 僅 MTK 錄至原廠播的結果不同，首例是 `use_after_copy.r32g32b32_sfloat.general.32x32x2_regions_3d_img_3d_view_linear`。三例單跑通過。重跑末 15 例 8 輪，有 1 輪重現完全相同的三個差異雜湊。第二與第三次提交間，MTK 將 GPU 正在寫入的線性影像誤記為兩段各 8,192 bytes 的主機上傳，重播結果受執行時序影響。[修正 09c73f6](https://github.com/cclwylin/MTKCarbon/commit/09c73f65b205f20d13a829492c9625ad6a07e04f) 只在 `core.use_after_copy` 測項啟用 `MTK_FULL_DEVICE_LINEAR_COPIES=1`。僅對初始布局為 UNDEFINED、整塊獨用且無別名的線性傳輸目的影像略過自動取樣，保留顯式 flush 與一般主機寫入追蹤。[獨立重測](reports/vk-linear-copy.json.gz)中末 15 例連續 12 輪及全批 55 例均通過，後者每向 1,409,024 bytes（不含長度欄位），MTK 自播也與原生相同。全量只重試 3 例，兩向皆符合原生，其餘 52 例原樣保留。原始批次及暫停記號在 `$WORK/resumed/vk-linear-sfloat`。`make test` 通過 212 項 Python 測試與兩個 C++ 測試程式。獨立對照未加入全量。
 
 ### 2026-12-21 07:30 台灣時間的回歸修正
 
