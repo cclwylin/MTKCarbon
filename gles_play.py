@@ -3203,6 +3203,10 @@ class Player:
                 fmt, kind = args[-2:]
                 if fmt == 0x1901:
                     require(kind == 0x1401, "invalid stencil upload type")
+                if kind == 0x8D61:  # GL_HALF_FLOAT_OES
+                    require(fmt in (0x1906, 0x1909, 0x190A, 0x1907, 0x1908),
+                            "invalid half-float OES upload format")
+                    kind = 0x140B  # Same component width. Dispatch with the original args.
                 packed = {
                     0x8363: 2,
                     0x8033: 2,

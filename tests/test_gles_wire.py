@@ -635,6 +635,45 @@ class GLESWireTests(unittest.TestCase):
                 player.gl(opcode)
                 storage.assert_called_with(0x806F, 3, 0x8058, 2, 2, 7)
 
+    def test_half_float_oes_uploads_keep_type_and_validate_aligned_rows(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        for op, name in ((0x69, "glTexImage2D"), (0x6E, "glTexSubImage2D")):
+            for fmt, bpp in ((0x1906, 2), (0x1909, 2), (0x190A, 4), (0x1907, 6), (0x1908, 8)):
+                with self.subTest(op=op, fmt=fmt):
+                    upload = Mock()
+                    player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=upload), check=Mock(),
+                                                 bindings={}, unpack_offsets=set(), unpack_alignment=8)
+                    args = ((0x8516, 0, fmt, 3, 3, 0) if op == 0x69 else (0xDE1, 0, 1, 2, 3, 3))
+                    args += (fmt, 0x8D61)
+                    row = 3 * bpp
+                    stride = (row + 7) & ~7
+                    extent = 2 * stride + row
+                    for length in (extent - 1, 3 * stride + 1, extent):
+                        pixels = bytes(range(length))
+                        player.s = stream(words(*args, PTR, 0, length, 0) + pixels + bytes(-length % 4)
+                                          + words(0, 0, 0x0200003C))
+                        if length != extent:
+                            with self.assertRaisesRegex(ValueError, "texture upload extent"):
+                                player.gl(op)
+                            upload.assert_not_called()
+                        else:
+                            player.gl(op)
+                            self.assertEqual(player.ctx.fn.call_args.args[0], name)
+                            upload.assert_called_once_with(*args, pixels)
+                            self.assertEqual(player.s.get(), 0x0200003C)
+
+    def test_half_float_oes_rejects_integer_and_depth_formats(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock(), bindings={},
+                                     unpack_offsets=set(), unpack_alignment=4)
+        for fmt in (0x8D99, 0x1902, 0x84F9):
+            player.s = stream(words(0x8516, 0, fmt, 1, 1, 0, fmt, 0x8D61, PTR, 0, 8, 0) + bytes(16))
+            with self.assertRaisesRegex(ValueError, "invalid half-float OES"):
+                player.gl(0x69)
+        player.ctx.fn.assert_not_called()
+
     def test_integer_texture_upload_sizes_include_only_inter_row_padding(self):
         player = Player.__new__(Player)
         player.current = 1

@@ -1264,8 +1264,14 @@ extern "C" void GL_APIENTRY glDispatchCompute(GLuint x, GLuint y, GLuint z) {
     gl<decltype(&glDispatchCompute)>("glDispatchCompute")(x, y, z);
     recordGL(0xfc, x, y, z);
 }
+constexpr GLenum halfFloatOes = 0x8D61; // GL_HALF_FLOAT_OES is distinct from GL_HALF_FLOAT.
 // Packed types describe a whole texel, scalar types describe one component.
 static constexpr int texelBytes(GLenum fmt, GLenum type) {
+    if (type == halfFloatOes) {
+        if (fmt != GL_ALPHA && fmt != GL_LUMINANCE && fmt != GL_LUMINANCE_ALPHA &&
+            fmt != GL_RGB && fmt != GL_RGBA) return 0;
+        type = GL_HALF_FLOAT; // Size calculation only. Keep the original token in the packet.
+    }
     if (fmt == GL_STENCIL_INDEX) return type == GL_UNSIGNED_BYTE ? 1 : 0;
     if (fmt == GL_RG_INTEGER || fmt == GL_RGB_INTEGER) {
         const int channels = fmt == GL_RG_INTEGER ? 2 : 3;
@@ -1295,6 +1301,13 @@ static constexpr int texelBytes(GLenum fmt, GLenum type) {
     if (type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV && fmt == GL_DEPTH_STENCIL) bpp = 8;
     return bpp;
 }
+static_assert(texelBytes(GL_ALPHA, halfFloatOes) == 2);
+static_assert(texelBytes(GL_LUMINANCE, halfFloatOes) == 2);
+static_assert(texelBytes(GL_LUMINANCE_ALPHA, halfFloatOes) == 4);
+static_assert(texelBytes(GL_RGB, halfFloatOes) == 6);
+static_assert(texelBytes(GL_RGBA, halfFloatOes) == 8);
+static_assert(texelBytes(GL_RGBA_INTEGER, halfFloatOes) == 0);
+static_assert(texelBytes(GL_DEPTH_COMPONENT, halfFloatOes) == 0);
 static_assert(texelBytes(GL_RED_INTEGER, GL_INT) == 4);
 static_assert(texelBytes(GL_STENCIL_INDEX, GL_UNSIGNED_BYTE) == 1);
 static_assert(texelBytes(GL_RG_INTEGER, GL_UNSIGNED_SHORT) == 4);
