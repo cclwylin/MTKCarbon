@@ -3353,6 +3353,19 @@ class Player:
             require(skip <= 16 << 20 and skip % size == 0 and length % size == 0,
                     "empty draw client layout")
 
+    def read_indirect_buffer(self, target, offset, size):
+        """Read just the live command or element range after the draw barrier."""
+        c = self.ctx
+        key = c.bindings.get(target)
+        require(key and offset + size <= c.buffer_sizes.get(key, 0),
+                "invalid indirect draw buffer range")
+        ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, size, 1)
+        require(ptr, "invalid indirect draw mapping")
+        try:
+            return C.string_at(ptr, size)
+        finally:
+            require(c.fn("glUnmapBuffer", "u", B)(target), "indirect unmap failed")
+
     def draw(self, op):
         """Decode input spans before submitting a draw. Only live GL buffers use offsets."""
         s, c = self.s, self.ctx
@@ -3374,23 +3387,17 @@ class Player:
             # Compute shaders may produce the draw parameters. Read the actual
             # GPU command before checking its ranges, not a stale host upload.
             size = 20 if indexed else 16
-            require(
-                c.bindings.get(0x8F3F) and offset % 4 == 0 and offset <= 128 << 20,
-                "invalid indirect draw buffer",
-            )
-            c.fn("glMemoryBarrier", "u")(0x240)
-            ptr = c.fn("glMapBufferRange", "uqqu", P)(0x8F3F, offset, size, 1)
-            require(ptr, "invalid indirect draw range")
-            data = C.string_at(ptr, size)
-            require(c.fn("glUnmapBuffer", "u", B)(0x8F3F), "indirect unmap failed")
+            require(offset % 4 == 0, "unaligned indirect draw offset")
+            # BUFFER_UPDATE and COMMAND, plus ELEMENT_ARRAY for indexed draws.
+            c.fn("glMemoryBarrier", "u")(0x242 if indexed else 0x240)
+            data = self.read_indirect_buffer(0x8F3F, offset, size)
             if indexed:
                 count, instances, first, base, reserved = struct.unpack("<IIIiI", data)
             else:
                 count, instances, first, reserved = struct.unpack("<4I", data)
-            require(
-                not reserved and 0 < instances <= 4096,
-                "unsupported indirect draw parameters",
-            )
+            # Apply the same total vertex and per-divisor fetch limits as
+            # direct instanced draws below. Small meshes can have many instances.
+            require(not reserved and instances, "unsupported indirect draw parameters")
         elif indexed:
             if ranged:
                 lower, upper = s.get("II")
@@ -3420,11 +3427,14 @@ class Player:
             if ebo:
                 require(not indices, "unexpected index payload")
                 origin = first * step if indirect else token
-                data = c.buffer_data.get(ebo)
-                require(
-                    data and origin + count * step <= len(data), "index buffer range"
-                )
-                indices = memoryview(data)[origin : origin + count * step]
+                if indirect:
+                    # A shader can write indices as well as commands, even
+                    # between draws using the same EBO range.
+                    indices = self.read_indirect_buffer(0x8893, origin, count * step)
+                else:
+                    data = c.buffer_data.get(ebo)
+                    require(data and origin + count * step <= len(data), "index buffer range")
+                    indices = memoryview(data)[origin : origin + count * step]
                 index_arg = origin
             else:
                 require(
@@ -3433,7 +3443,7 @@ class Player:
                 )
                 index_arg = C.create_string_buffer(indices)
             restart = (1 << (step * 8)) - 1 if c.restart else -1
-            ranges = c.index_bounds.setdefault(ebo, {}) if ebo else {}
+            ranges = c.index_bounds.setdefault(ebo, {}) if ebo and not indirect else {}
             key = (origin if ebo else 0, count, step, restart)
             if key not in ranges:
                 values = memoryview(indices).cast({1: "B", 2: "H", 4: "I"}[step])

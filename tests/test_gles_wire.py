@@ -19,6 +19,63 @@ def stream(payload, external=None):
 
 
 class GLESWireTests(unittest.TestCase):
+    def indirect_player(self, indexed, instances=10000, reserved=0):
+        player = Player.__new__(Player)
+        command = words(6, instances, 2, 0, reserved) if indexed else words(6, instances, 0, reserved)
+        buffers = {0x8F3F: ctypes.create_string_buffer(command),
+                   0x8893: ctypes.create_string_buffer(struct.pack("<6H", 0, 1, 2, 1, 3, 2))}
+        draw = Mock()
+        mapping = Mock(side_effect=lambda target, *args: ctypes.addressof(buffers[target]))
+        unmap = Mock(return_value=1)
+        funcs = {"glMemoryBarrier": Mock(), "glMapBufferRange": mapping, "glUnmapBuffer": unmap,
+                 "glDrawArraysIndirect": draw, "glDrawElementsIndirect": draw}
+        player.ctx = SimpleNamespace(
+            fn=lambda name, *args: funcs[name], bindings={0x8F3F: 1, 0x8893: 2},
+            buffer_sizes={1: 4 + len(command), 2: 16, 3: 160000, 4: 64 if indexed else 96},
+            enabled={0, 1}, vao=0, divisors={0: 1}, restart=False,
+            arrays={0: (4, 0x1406, 0, 16, 3, 0), 1: (4, 0x1406, 0, 16, 4, 0)},
+            buffer_data={2: bytes(16)}, index_bounds={2: {(4, 6, 2, -1): (0, 0)}})
+        player.s = stream(words(4, *([0x1403] if indexed else []), 4, 0, 0, 0, 0x0200003C))
+        return player, draw, mapping, unmap, buffers
+
+    def test_large_indirect_instance_count_uses_total_and_divisor_bounds(self):
+        for indexed, op in ((False, 0xFE), (True, 0xFF)):
+            with self.subTest(indexed=indexed):
+                player, draw, mapping, unmap, _ = self.indirect_player(indexed)
+                player.draw(op)
+                mapping.assert_any_call(0x8F3F, 4, 20 if indexed else 16, 1)
+                if indexed:
+                    mapping.assert_called_with(0x8893, 4, 12, 1)
+                    draw.assert_called_once_with(4, 0x1403, 4)
+                else:
+                    draw.assert_called_once_with(4, 4)
+                self.assertEqual(unmap.call_count, 2 if indexed else 1)
+                self.assertEqual(player.s.get(), 0x0200003C)
+                for instances, reserved, reason in ((10000, 0, "vertex buffer bounds"),
+                                                    (10000, 1, "indirect draw parameters"),
+                                                    (2666667, 0, "draw count")):
+                    player, draw, _, _, _ = self.indirect_player(indexed, instances, reserved)
+                    player.ctx.buffer_sizes[3] -= 1
+                    with self.assertRaisesRegex(ValueError, reason):
+                        player.draw(op)
+                    draw.assert_not_called()
+
+    def test_indirect_elements_check_gpu_indices_and_map_extents(self):
+        player, draw, mapping, unmap, buffers = self.indirect_player(True)
+        # The GPU changed the last index after the cached host upload.
+        struct.pack_into("<H", buffers[0x8893], 10, 4)
+        with self.assertRaisesRegex(ValueError, "vertex buffer bounds"):
+            player.draw(0xFF)
+        draw.assert_not_called()
+        unmap.assert_called_with(0x8893)
+        for key in (1, 2):
+            player, draw, mapping, _, _ = self.indirect_player(True)
+            player.ctx.buffer_sizes[key] -= 1
+            with self.assertRaisesRegex(ValueError, "indirect draw buffer range"):
+                player.draw(0xFF)
+            self.assertEqual(mapping.call_count, key - 1)
+            draw.assert_not_called()
+
     def test_direct_compute_dispatch_limits_and_next_barrier(self):
         player = Player.__new__(Player)
         player.current = 1
