@@ -1014,6 +1014,23 @@ class Player:
         elif op == 0x10F:
             c.fn("glMemoryBarrier", "u")(s.get())
             s.take(8)
+        elif op in (0x140, 0x18C, 0x303):  # glCopyImageSubData, EXT, OES
+            args = list(s.get("IIiiiiIIiiiiiii"))
+            require(not s.get("Q"), "recorded copy image error")
+            # Texture and renderbuffer names can coincide, even within a copy.
+            for i in (0, 6):
+                name, target = args[i:i + 2]
+                if target == 0x8D41:
+                    objects = c.rbos
+                else:
+                    require(target in (0xDE1, 0x806F, 0x8513, 0x8C1A, 0x9009, 0x9100, 0x9102),
+                            "invalid copy image target")
+                    objects = c.textures
+                require(name and name in objects, "unknown copy image object")
+                args[i] = objects[name]
+                require(min(args[i + 2:i + 6]) >= 0, "invalid copy image offset or level")
+            require(min(args[12:]) >= 0, "invalid copy image extent")
+            c.fn("glCopyImageSubData", "uuiiiiuuiiiiiii")(*args)
         elif op == 0xF7:
             args = list(s.get("7I"))
             require(not args[1] or args[1] in c.textures, "unknown image texture")

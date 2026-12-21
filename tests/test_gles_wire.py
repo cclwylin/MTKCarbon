@@ -40,6 +40,40 @@ class GLESWireTests(unittest.TestCase):
             dispatch.assert_not_called()
             self.assertFalse(player.dispatched)
 
+    def test_copy_image_aliases_remap_each_object_and_preserve_next_packet(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        for op in (0x140, 0x18C, 0x303):
+            for src, dst, a, b in ((0x806F, 0x8C1A, 17, 23), (0x8D41, 0xDE1, 51, 23),
+                                   (0x8513, 0x8D41, 17, 52), (0x8D41, 0x8D41, 51, 52)):
+                with self.subTest(op=op, src=src, dst=dst):
+                    player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock(),
+                                                 textures={1: 17, 2: 23}, rbos={1: 51, 2: 52})
+                    xyz = (0, 1, 2, 0 if src == 0x8D41 else 3)
+                    dest = (1, 4, 5, 6) if dst == 0x8C1A else (0, 4, 5, 0)
+                    player.s = stream(words(1, src, *xyz, 2, dst, *dest, 65, 63, 1, 0, 0, 0x0200003C))
+                    player.gl(op)
+                    player.ctx.fn.assert_called_once_with("glCopyImageSubData", "uuiiiiuuiiiiiii")
+                    player.ctx.fn.return_value.assert_called_once_with(a, src, *xyz, b, dst, *dest, 65, 63, 1)
+                    self.assertEqual(player.s.get(), 0x0200003C)
+
+    def test_copy_image_rejects_invalid_packets_before_dispatch(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        player.ctx = SimpleNamespace(context=1, fn=Mock(), check=Mock(), textures={1: 17}, rbos={2: 23})
+        args = [1, 0xDE1, 0, 0, 0, 0, 2, 0x8D41, 0, 0, 0, 0, 65, 63, 1, 0, 0]
+        for idx, value in ((0, 0), (1, 0x8D41), (7, 0xDE1), (7, 0xFFFF), (4, 0xFFFFFFFF),
+                           (8, 0xFFFFFFFF), (14, 0xFFFFFFFF), (15, 1)):
+            bad = args.copy()
+            bad[idx] = value
+            player.s = stream(words(*bad))
+            with self.assertRaisesRegex(ValueError, "copy image"):
+                player.gl(0x18C)
+        player.s = stream(words(*args[:-1]))
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            player.gl(0x140)
+        player.ctx.fn.assert_not_called()
+
     def test_indexed_draw_buffer_state_and_blend_barriers(self):
         player = Player.__new__(Player)
         player.current = 1

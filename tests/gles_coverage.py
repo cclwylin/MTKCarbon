@@ -301,9 +301,17 @@ def typed_layout(log):
     return reads, regions
 
 
-def vendor_ssbo(path, env):
+def vendor_ssbo(path, env, *, rgba8_egl=None):
     # The vendor can resolve glMapBufferRange from either EGL or GLES directly.
-    proxy = path / "watch"
+    proxy = path / ("watch_rgba8" if rgba8_egl else "watch")
+    extra = []
+    if rgba8_egl:
+        # Keep the typed observer first. Use the same EGL config selection as
+        # the swap observer for mixed reads. Otherwise Mesa picks RGB10_A2.
+        import gles_record
+
+        extra.append(gles_record.LAYER)
+        env = dict(env, MTK_GLES_EGL=rgba8_egl, MTK_GLES_RGBA8="1", MTK_GLES_D24S8="1")
     proxy.mkdir()
     lib = proxy / "libEGL.so"
     subprocess.run(
@@ -317,6 +325,7 @@ def vendor_ssbo(path, env):
             lib,
             "-ldl",
             "-Wl,--no-as-needed",
+            *extra,
             "-l:libGLESv2.so.2",
             "-l:libEGL.so.1",
         ],
@@ -459,6 +468,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.fbo.color.texcubearray.",
         "dEQP-GLES31.functional.program_interface_query.",
         "dEQP-GLES31.functional.android_extension_pack.",
+        "dEQP-GLES31.functional.copy_image.",
         "dEQP-GLES31.functional.blend_equation_advanced.",
     )) and not any(
         x in name for x in (".primitive_bounding_box.", ".draw_buffers_indexed.")
@@ -652,6 +662,10 @@ def cross(args, name):
                     ("1908", "rgba8"),
                 ):
                     row[label + "_bytes"] = sum(n for kind, n in shapes if kind == tag)
+                if row["rgba8_bytes"]:
+                    # Only vendor playback needs this. The independent native
+                    # control above must use the application's own EGL config.
+                    playback = vendor_ssbo(path, playback, rgba8_egl=args.egl)
         verified_size = count > 0
         flush_probe = not ref and row["observed"] == "Pass" and name in {
             f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.buffer.flush_mapped_buffer_range"

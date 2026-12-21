@@ -78,6 +78,7 @@ void recordRect(GLint x, GLint y, GLsizei width, GLsizei height) {
         std::abort();
 }
 bool dirty = false;
+bool colorAttachmentCleared = false;
 bool justRead = false;
 bool configured = false;
 
@@ -430,6 +431,8 @@ template <class T> void clearValues(uint32_t code, GLenum buffer, GLint drawbuff
         return;
     }
     dirty = true;
+    if (buffer == GL_COLOR)
+        colorAttachmentCleared = true;
     packet.blob(value, count, sizeof(T));
     packet.append(noErrors);
 }
@@ -518,7 +521,8 @@ void setupTypedGraphics() {
     // Register graphics metadata before the first typed read, without a
     // synthetic swap that would convert the client's typed channels to RGBA8.
     static bool typedGraphics = false;
-    if (commands() && graphics && !compute && !typedGraphics) {
+    // Renderbuffer copies can start with color clears and use no shaders.
+    if (commands() && (graphics || colorAttachmentCleared) && !compute && !typedGraphics) {
         shot(false, 0, 0, true);
         typedGraphics = true;
     }
@@ -2076,6 +2080,19 @@ INDEXED_EVENT(glColorMaski, (GLuint i, GLboolean r, GLboolean g, GLboolean b, GL
 
 GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
          recordGL(0x18b, origin, depth))
+// Forward the requested entry point, then serialize the equivalent ES 3.2
+// core command. Carbon 0.17 records EXT but cannot replay its own EXT opcode.
+#define COPY_IMAGE_EVENT(name)                                                                     \
+    GL_EVENT(name, (GLuint src, GLenum srcTarget, GLint srcLevel, GLint sx, GLint sy, GLint sz,   \
+                    GLuint dst, GLenum dstTarget, GLint dstLevel, GLint dx, GLint dy, GLint dz,   \
+                    GLsizei w, GLsizei h, GLsizei d),                                              \
+             (src, srcTarget, srcLevel, sx, sy, sz, dst, dstTarget, dstLevel, dx, dy, dz, w, h, d), \
+             recordGL(0x140, src, srcTarget, srcLevel, sx, sy, sz,                                 \
+                      dst, dstTarget, dstLevel, dx, dy, dz, w, h, d))
+COPY_IMAGE_EVENT(glCopyImageSubData)
+COPY_IMAGE_EVENT(glCopyImageSubDataEXT)
+COPY_IMAGE_EVENT(glCopyImageSubDataOES)
+#undef COPY_IMAGE_EVENT
 GL_EVENT(glCullFace, (GLenum a), (a), recordGL(27, a))
 GL_EVENT(glFrontFace, (GLenum a), (a), recordGL(48, a))
 GL_EVENT(glGenerateMipmap, (GLenum a), (a), recordGL(53, a))
@@ -2319,6 +2336,9 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK_INDEXED(glColorMaski);
 #undef HOOK_INDEXED
     HOOK(glClipControlEXT);
+    HOOK(glCopyImageSubData);
+    HOOK(glCopyImageSubDataEXT);
+    HOOK(glCopyImageSubDataOES);
     HOOK(glCullFace);
     HOOK(glFrontFace);
     HOOK(glGenerateMipmap);

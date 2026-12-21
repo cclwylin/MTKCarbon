@@ -1,8 +1,11 @@
 """Check readback layout and byte boundaries independently of the pixels."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from gles_coverage import cross_environment, direct_regions_match, replay_regions, typed_layout
+from gles_coverage import cross_environment, direct_regions_match, replay_regions, typed_layout, vendor_ssbo
 
 
 class ShaderEnvironmentTests(unittest.TestCase):
@@ -31,6 +34,7 @@ class ShaderEnvironmentTests(unittest.TestCase):
                      "sample_shading.min_sample_shading.multisample_texture_samples_2_color",
                      "fbo.color.texcubearray.rgba32i",
                      "program_interface_query.buffer_limited_query.resource_name_query",
+                     "copy_image.non_compressed.viewclass_128_bits.rgba32f_rgba32f.texture2d_to_texture2d",
                      "blend_equation_advanced.basic.multiply"):
             env = cross_environment(prefix + case)
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
@@ -43,6 +47,24 @@ class ShaderEnvironmentTests(unittest.TestCase):
 
 
 class ReadRegionsTests(unittest.TestCase):
+    def test_mixed_readback_keeps_native_config_and_selects_rgba8_for_vendor_only(self):
+        import gles_record
+
+        with TemporaryDirectory() as tmp, patch("gles_coverage.subprocess.run") as build:
+            path = Path(tmp)
+            native = vendor_ssbo(path, {"WATCH_RGBA8": "1"})
+            self.assertNotIn(gles_record.LAYER, build.call_args.args[0])
+            playback = vendor_ssbo(path, native, rgba8_egl="/host/libEGL.so.1")
+            self.assertNotIn("MTK_GLES_RGBA8", native)
+            self.assertNotEqual(native["LD_PRELOAD"], playback["LD_PRELOAD"])
+            self.assertEqual(playback["WATCH_SSBO"], native["WATCH_SSBO"])
+            self.assertEqual(playback["WATCH_RGBA8"], "1")
+            self.assertEqual(playback["MTK_GLES_RGBA8"], "1")
+            self.assertEqual(playback["MTK_GLES_D24S8"], "1")
+            self.assertEqual(playback["MTK_GLES_EGL"], "/host/libEGL.so.1")
+            command = build.call_args.args[0]
+            self.assertLess(command.index(gles_record.LAYER), command.index("-l:libEGL.so.1"))
+
     def test_normalized_16_bit_read_requires_rectangle(self):
         self.assertEqual(typed_layout("readback 1403 92160 0 0 128 90"),
                          ([("1403", 92160)], [(0, 0, 128, 90)]))
