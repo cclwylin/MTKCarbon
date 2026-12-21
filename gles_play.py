@@ -2931,9 +2931,14 @@ class Player:
               or (not sub and (not internal_format or max(w, h) > mip_limit or d > mip_depth
                                or (cube and w != h) or (target == 0x9009 and d % 6)))):
             reason = 0x501
+        elif (name == "TexImage2D" and internal_format == fmt
+              and fmt in (0x8C40, 0x8C42) and kind == 0x1401):  # EXT_sRGB
+            reason = 0x500
         elif ((target == 0x806F and fmt in (0x1902, 0x84F9))
               or (fmt == 0x1908 and kind == 0x8363)
               or (fmt == 0x1907 and kind in (0x8033, 0x8034, 0x8368))
+              or (name == "TexImage2D" and (internal_format, fmt, kind) in (
+                  (0x1907, 0x1907, 0x8C3B), (0x81A7, 0x1902, 0x1405)))
               or (internal_format == 0x1907 and fmt == 0x1908)
               or (internal_format, fmt, kind) == (0x8D70, 0x8D99, 0x1404)):
             reason = 0x502

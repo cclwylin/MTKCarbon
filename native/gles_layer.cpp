@@ -1280,6 +1280,29 @@ GLenum image2DError(GLenum target, GLint level, GLint internal, GLint x, GLint y
     if (level < 0 || level >= 31 || !(limit >> level) || w < 0 || h < 0 ||
         x < 0 || y < 0 || border || (!sub && (w > (limit >> level) ||
         h > (limit >> level) || (cube && w != h)))) return GL_INVALID_VALUE;
+    // GLES 3 core supports sized R11F_G11F_B10F, DEPTH_COMPONENT32F and
+    // SRGB8, but these FBO probes use distinct extension formats.
+    if (!sub && !unpack && !data) {
+        const char *extension = nullptr;
+        GLenum error = GL_INVALID_OPERATION;
+        if (internal == GL_RGB && fmt == GL_RGB && type == GL_UNSIGNED_INT_10F_11F_11F_REV)
+            extension = "GL_NV_packed_float";
+        else if (internal == 0x81A7 && fmt == GL_DEPTH_COMPONENT && type == GL_UNSIGNED_INT)
+            extension = "GL_OES_depth32";
+        else if ((fmt == 0x8C40 || fmt == 0x8C42) && internal == GLint(fmt) && type == GL_UNSIGNED_BYTE) {
+            extension = "GL_EXT_sRGB";
+            error = GL_INVALID_ENUM;
+        }
+        if (extension) {
+            const auto get = gl<decltype(&glGetString)>("glGetString");
+            const auto *version = reinterpret_cast<const char *>(get(GL_VERSION));
+            const auto *ext = reinterpret_cast<const char *>(get(GL_EXTENSIONS));
+            // GL_EXT_sRGB_write_control does not imply GL_EXT_sRGB.
+            if (version && std::strstr(version, "OpenGL ES 3.") && ext &&
+                (std::string(" ") + ext + " ").find(std::string(" ") + extension + " ") == std::string::npos)
+                return error;
+        }
+    }
     if ((fmt == GL_RGBA && type == GL_UNSIGNED_SHORT_5_6_5) ||
         (fmt == GL_RGB && (type == GL_UNSIGNED_SHORT_4_4_4_4 ||
                             type == GL_UNSIGNED_SHORT_5_5_5_1 ||

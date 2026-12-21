@@ -49,6 +49,30 @@ class Image2DErrors(unittest.TestCase):
                 self.probe(0x69, (*args[:3], 16384, 16384, *args[5:]), 0x501)
         self.assertEqual(self.driver.glTexImage2D.call_count, 2)
 
+    def test_fbo_format_probes_require_live_error_and_preserve_storage(self):
+        self.ctx.levels_2d[16384] = {0: (32, 32)}
+        for internal, fmt, kind, error in (
+                (0x1907, 0x1907, 0x8C3B, 0x502), (0x81A7, 0x1902, 0x1405, 0x502),
+                (0x8C40, 0x8C40, 0x1401, 0x500), (0x8C42, 0x8C42, 0x1401, 0x500)):
+            args = (0xDE1, 0, internal, 64, 64, 0, fmt, kind)
+            self.probe(0x69, args, error)
+            self.driver.glTexImage2D.assert_called_with(*args, None)
+            with self.assertRaisesRegex(ValueError, "error mismatch"):
+                self.probe(0x69, args, error, actual=0)
+            with self.assertRaisesRegex(ValueError, "unexpected texture probe error"):
+                self.probe(0x69, args, error ^ 2)
+            self.assertEqual(self.ctx.levels_2d, {16384: {0: (32, 32)}})
+        self.assertEqual(self.driver.glTexImage2D.call_count, 8)
+
+    def test_core_fbo_formats_are_not_rejected_probes(self):
+        for internal, fmt, kind in (
+                (0x8C3A, 0x1907, 0x8C3B), (0x1907, 0x1907, 0x1401),
+                (0x81A6, 0x1902, 0x1405), (0x8CAC, 0x1902, 0x1406),
+                (0x8C41, 0x1907, 0x1401), (0x8C43, 0x1908, 0x1401)):
+            with self.assertRaisesRegex(ValueError, "unexpected texture probe"):
+                self.probe(0x69, (0xDE1, 0, internal, 64, 64, 0, fmt, kind), 0x502)
+        self.driver.glTexImage2D.assert_not_called()
+
     def test_reject_in_bounds_null_subimage_before_dispatch(self):
         def query(target, level, field, result):
             result._obj.value = {0x1000: 32, 0x1001: 32, 0x1003: 0x1908}[field]
