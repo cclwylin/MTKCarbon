@@ -317,6 +317,42 @@ def run(args, index):
 
     groups = ["compute", *(g for g in stats if g != "compute")]
     resumed = False
+    resource = getattr(args, "retry_resource", None)
+    target = None
+
+    def retry_resource(current):
+        # Only publish a clean, isolated replacement after validating the
+        # entire existing prefix. Never enter a new case in this mode.
+        if target is None:
+            raise ValueError(f"no matching ResourceError checkpoint: {resource}")
+        group, path, batch, pos = target
+        previous = batch["rows"][pos]
+        result = probe(args, [tuple(previous[:2])], env)
+        rows = result["rows"]
+        if len(rows) != 1 or rows[0][:2] != previous[:2]:
+            raise ValueError(f"unexpected resource retry rows: {rows}")
+        status, reason = rows[0][2:]
+        # probe() validates the Mesa timing evidence before emitting SlowTimeout.
+        if not ((status == "Pass" and not reason and not result["cause"]) or
+                (status == "SlowTimeout" and result["cause"] == "draw timeout")):
+            raise ValueError(f"unresolved resource retry: {result}")
+        retry = dict(index=previous[0], previous=previous,
+                     seconds=result["seconds"], cause=result["cause"])
+        if "qpa_upper_ns" in result:
+            retry["qpa_upper_ns"] = result["qpa_upper_ns"]
+        batch.setdefault("retries", []).append(retry)
+        batch["rows"][pos] = result["rows"][0]
+        atomic(path, batch)
+        buckets = [counts[group]]
+        if COMPUTE.search(resource.lower()):
+            buckets.append(cs)
+        for bucket in buckets:
+            bucket[status] += 1
+            bucket["ResourceError"] -= 1
+            if not bucket["ResourceError"]:
+                del bucket["ResourceError"]
+        save(current)
+
     for group in groups:
         directory = args.out / "batches" / group
         directory.mkdir(parents=True, exist_ok=True)
@@ -326,6 +362,9 @@ def run(args, index):
             path = directory / f"{start:08d}.json.gz"
             fresh = not path.exists()
             if fresh:
+                if resource is not None:
+                    retry_resource(group)
+                    return
                 if paused():
                     if args.retry_incomplete:
                         # Publish the isolated retry while the other workers
@@ -349,6 +388,12 @@ def run(args, index):
                 roster = list(itertools.islice(cases, len(rows)))
                 if not rows or [(r[0], r[1]) for r in rows] != roster:
                     raise ValueError(f"checkpoint mismatch: {path}")
+                if resource is not None:
+                    for j, row in enumerate(rows):
+                        if row[1] == resource:
+                            if target is not None or row[2] != "ResourceError":
+                                raise ValueError(f"expected a unique ResourceError: {resource}")
+                            target = group, path, batch, j
                 if args.retry_incomplete:
                     for j, row in enumerate(rows):
                         if row[2] == "Interrupted":
@@ -376,7 +421,10 @@ def run(args, index):
                 for _, case, status, _ in rows:
                     if status == "Interrupted":
                         request_pause(case, status)
-    save(None)
+    if resource is not None:
+        retry_resource(None)
+    else:
+        save(None)
 
 
 def main():
@@ -387,10 +435,15 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--batch", type=int, default=512)
     parser.add_argument("--timeout", type=int, default=300, help="wall seconds per process")
-    parser.add_argument(
+    retry = parser.add_mutually_exclusive_group()
+    retry.add_argument(
         "--retry-incomplete",
         action="store_true",
         help="also retry previously interrupted rows, one process each",
+    )
+    retry.add_argument(
+        "--retry-resource", metavar="CASE",
+        help="retry one exact ResourceError case and accept only a clean Pass or confirmed draw timeout",
     )
     args = parser.parse_args()
     if not 1 <= args.batch <= 10000 or args.timeout < 1:

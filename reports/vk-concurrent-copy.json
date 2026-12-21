@@ -1,0 +1,171 @@
+{
+  "case": "dEQP-VK.image.concurrent_copy.vk_format_r8g8b8a8_unorm.vk_image_tiling_linear.vk_image_type_3d.multiple.random.host.read_and_write.none",
+  "limit_bytes": 4294967296,
+  "batch": "image/00006400.json.gz",
+  "index": 6562,
+  "original": [
+    6562,
+    "dEQP-VK.image.concurrent_copy.vk_format_r8g8b8a8_unorm.vk_image_tiling_linear.vk_image_type_3d.multiple.random.host.read_and_write.none",
+    "ResourceError",
+    "Failed to allocate memory during test execution"
+  ],
+  "probes": {
+    "isolated": {
+      "cases": 1,
+      "changed_prior_results": 0,
+      "vm_peak_kib": 3774300,
+      "maxrss_kib": 90608,
+      "status": "Pass",
+      "cause": ""
+    },
+    "prefix163": {
+      "cases": 163,
+      "changed_prior_results": 0,
+      "vm_peak_kib": null,
+      "maxrss_kib": 101640,
+      "status": "ResourceError",
+      "cause": "exit 1"
+    },
+    "prefix163b": {
+      "cases": 163,
+      "changed_prior_results": 0,
+      "vm_peak_kib": 4193856,
+      "maxrss_kib": 100988,
+      "status": "ResourceError",
+      "cause": "exit 1"
+    },
+    "prefix163c": {
+      "cases": 163,
+      "changed_prior_results": 0,
+      "vm_peak_kib": 3907508,
+      "maxrss_kib": 101696,
+      "status": "Pass",
+      "cause": ""
+    },
+    "single1": {
+      "cases": 1,
+      "changed_prior_results": 0,
+      "vm_peak_kib": null,
+      "maxrss_kib": 98288,
+      "status": "Pass",
+      "cause": ""
+    },
+    "single2": {
+      "cases": 1,
+      "changed_prior_results": 0,
+      "vm_peak_kib": null,
+      "maxrss_kib": 90756,
+      "status": "Pass",
+      "cause": ""
+    },
+    "single3": {
+      "cases": 1,
+      "changed_prior_results": 0,
+      "vm_peak_kib": null,
+      "maxrss_kib": 90820,
+      "status": "Pass",
+      "cause": ""
+    },
+    "small-arenas1": {
+      "cases": 163,
+      "changed_prior_results": 0,
+      "vm_peak_kib": 2531808,
+      "maxrss_kib": 100512,
+      "status": "Pass",
+      "cause": ""
+    },
+    "small-arenas2": {
+      "cases": 163,
+      "changed_prior_results": 0,
+      "vm_peak_kib": 2532184,
+      "maxrss_kib": 101496,
+      "status": "Pass",
+      "cause": ""
+    },
+    "small-arenas3": {
+      "cases": 163,
+      "changed_prior_results": 0,
+      "vm_peak_kib": 2532304,
+      "maxrss_kib": 101112,
+      "status": "Pass",
+      "cause": ""
+    }
+  },
+  "retries": {
+    "trial": {
+      "retry": {
+        "index": 6562,
+        "previous": [
+          6562,
+          "dEQP-VK.image.concurrent_copy.vk_format_r8g8b8a8_unorm.vk_image_tiling_linear.vk_image_type_3d.multiple.random.host.read_and_write.none",
+          "ResourceError",
+          "Failed to allocate memory during test execution"
+        ],
+        "seconds": 0.346,
+        "cause": ""
+      },
+      "totals": {
+        "workloads": 3163559,
+        "entered": 754213,
+        "completed": 754212,
+        "interrupted": 0,
+        "unentered": 2409346,
+        "native": {
+          "NotSupported": 476064,
+          "Pass": 277883,
+          "Fail": 257,
+          "QualityWarning": 8,
+          "SlowTimeout": 1
+        }
+      }
+    },
+    "trial2": {
+      "retry": {
+        "index": 6562,
+        "previous": [
+          6562,
+          "dEQP-VK.image.concurrent_copy.vk_format_r8g8b8a8_unorm.vk_image_tiling_linear.vk_image_type_3d.multiple.random.host.read_and_write.none",
+          "ResourceError",
+          "Failed to allocate memory during test execution"
+        ],
+        "seconds": 0.362,
+        "cause": ""
+      },
+      "totals": {
+        "workloads": 3163559,
+        "entered": 754213,
+        "completed": 754212,
+        "interrupted": 0,
+        "unentered": 2409346,
+        "native": {
+          "NotSupported": 476064,
+          "Pass": 277883,
+          "Fail": 257,
+          "QualityWarning": 8,
+          "SlowTimeout": 1
+        }
+      }
+    }
+  },
+  "scope": "The independent probes and two checkpoint copies do not contribute to the regression totals. Only the single official retry updates the original case.",
+  "method": "Run this case alone or after the same 162 earlier cases under the original 4 GiB address space limit. Only the three small-arenas probes set MALLOC_ARENA_MAX=2.",
+  "original_batch_sha256": "750b3a2a1aff49e9d0f4807af9273ffce13c6095bc80e7af9e9cb190577da57e",
+  "official_retry": {
+    "index": 6562,
+    "previous": [
+      6562,
+      "dEQP-VK.image.concurrent_copy.vk_format_r8g8b8a8_unorm.vk_image_tiling_linear.vk_image_type_3d.multiple.random.host.read_and_write.none",
+      "ResourceError",
+      "Failed to allocate memory during test execution"
+    ],
+    "seconds": 0.384,
+    "cause": "",
+    "result": [
+      6562,
+      "dEQP-VK.image.concurrent_copy.vk_format_r8g8b8a8_unorm.vk_image_tiling_linear.vk_image_type_3d.multiple.random.host.read_and_write.none",
+      "Pass",
+      ""
+    ],
+    "changed_other_rows": 0
+  }
+}
