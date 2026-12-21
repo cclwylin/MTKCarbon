@@ -1,20 +1,35 @@
 # MTKCarbon 交接紀錄
 
-**dEQP 雙向回歸**　台灣時間 2026-12-21 07:57:44（2026-12-20T23:57:44Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
+**dEQP 雙向回歸**　台灣時間 2026-12-21 08:15:57（2026-12-21T00:15:57Z）的[檢查點](reports/deqp-resumed.json)。核對程序時有 4/4 個工作在執行。
 
 ## 全量進度
 
 | API | 原生已處理 / 符合條件 | 原生 Pass | 原生 Fail | 交叉已查 | 雙向相同 | 僅單向 | 無可比讀回 | DriverTiming | Pass 待驗 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vulkan | 330,040 / 3,163,559 | 91,564 | 204 | 54,477 | 50,881 | 4 | 3,592 | 0 | 37,087 |
-| GLES | 48,846 / 100,708 | 45,456 | 130 | 3,224 | 2,295 | 0 | 920 | 9 | 42,232 |
-| 合計 | 378,886 / 3,264,267 | 137,020 | 334 | 57,701 | 53,176 | 4 | 4,512 | 9 | 79,319 |
+| Vulkan | 330,529 / 3,163,559 | 91,985 | 204 | 54,593 | 50,997 | 4 | 3,592 | 0 | 37,392 |
+| GLES | 51,634 / 100,708 | 47,855 | 132 | 3,431 | 2,375 | 0 | 1,047 | 9 | 44,424 |
+| 合計 | 382,163 / 3,264,267 | 139,840 | 336 | 58,024 | 53,372 | 4 | 4,639 | 9 | 81,816 |
 
-相較台灣時間 2026-12-21 07:09:56 的快照，原生已處理 +13,142 例，交叉已查 +14,326 例，雙向相同 +14,261 例。
+相較台灣時間 2026-12-21 07:57:44 的快照，原生已處理 +3,277 例，交叉已查 +323 例，雙向相同 +196 例。
 
 Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。原生單次繪製逾 5 秒共 3 例，未列入 Pass 或交叉檢查。GLES 有 9 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。其他待查交叉問題共 0 例。
 
 <!-- deqp-report-end -->
+
+### 2026-12-21 08:00 台灣時間的回歸修正
+
+- **07:58 暫停，08:04 恢復。** GLES 第 51 批首個異常為 `geometry_shading.query.geometry_linked_vertices_out`。原廠錄檔在 `glGetProgramiv` 回報預期的 `GL_INVALID_OPERATION` 時沒有輸出陣列。MTK 把錯誤碼與下一筆指令誤讀成長度。[修正 de11d65](https://github.com/cclwylin/MTKCarbon/commit/de11d657a5017f3ce25e87267d6c25d92727a4f8) 核對幾何程式查詢值、驅動錯誤和後續的 `glGetError` 指令，也補齊 framebuffer 分層與多重取樣配置。原例重試保留 `NoReference`。延伸測試確認 sample shading 需要 GLSL ES 3.20，交叉環境保留該組的原生擴充，錄製端補記啟用狀態、最小取樣率與多重取樣紋理儲存。[47 例獨立對照](reports/gles31-geometry-sampling.json.gz)含 39 例無讀回與 8 例繪圖。修正前被拒絕的 7 份幾何查詢錄檔均已完整播放，繪圖 40 張影像共 2,621,440 bytes，兩向與 MTK 自播均符合原生。
+- **08:05 暫停，08:07 恢復。** GLES 第 52 批 `vertex_attribute_binding.usage.single_binding.elements_1` 原廠錄至 MTK 播遇到未支援的 `0xF9`，反向因 MTK 漏錄頂點綁定而畫面不同。[修正 278685b](https://github.com/cclwylin/MTKCarbon/commit/278685be9d7e9625a775241c9d8a716981d665df) 補齊 5 種指令，按實際 VAO 的步長、實例除數、綁定與相對位移檢查緩衝區範圍。原例重試兩向符合暫停前的 64×64 原生影像。[31 例獨立對照](reports/gles31-vertex-binding.json.gz)中 19 例兩向各 311,296 bytes 均符合原生，兩個播放器對 MTK 錄檔的整張交換畫面也一致。12 例錯誤參數測試已核對預期的驅動錯誤，沒有讀回。
+- **08:07 暫停，08:11 恢復。** GLES 第 52 批 `program_uniform.by_pointer.get_uniform.basic.float_vertex` 遇到未實作的 `0x112`。原例只查詢 uniform，沒有可比影像，重試保留 `NoReference`。[修正 510a8a2](https://github.com/cclwylin/MTKCarbon/commit/510a8a2a32058bceb92bd794ca89138e0d928ba2) 支援 33 種 `glProgramUniform*` 指令與無號查詢，按指定的程式與位置寫入。原廠部分陣列查詢只記錄第 0 個元素，其他元素長度為零。對這些查詢須核對陣列名稱、有效範圍、位置和先前的寫入，再比對驅動的實際輸出。[154 例獨立對照](reports/gles31-program-uniform.json.gz)核對 183 筆這類元素。43 例繪圖兩向各 176,128 bytes，MTK 自播也與原生一致，另 111 例無讀回。
+- **08:12 暫停，08:14 恢復。** GLES 第 53 批 `blend_equation_advanced.state_query.blend_advanced_coherent_getinteger64` 遇到不支援的 `0x9285`。[修正 edb0183](https://github.com/cclwylin/MTKCarbon/commit/edb01830d3ce68d73ce7d9e6487cbd0db2925aab) 補上 64 位元狀態和布林、32 位元、64 位元索引查詢，檢查繪製緩衝區編號與回傳寬度。保留原生擴充，避免索引查詢回報 `GL_INVALID_ENUM` 和 GLSL ES 3.20 編譯失敗。原例為無讀回。[32 例獨立對照](reports/gles31-advanced-blend.json.gz)有 12 例無讀回、20 例繪圖，100 張影像兩向各 4,899,840 bytes，MTK 自播也與原生一致。
+
+GLES 原生第 1346 批的 `local_variable_hides_function_parameter_vertex` 與 `_fragment` 均在不載入錄製器的單例重測中重現編譯失敗。Mesa 回報區域變數 `x` 重複宣告，兩例保留原生 Fail，未送交叉測試。QPA 在 `$WORK/resumed/gles2-scoping-1346`。
+
+本輪的原批次、單例和暫停記號保存在 `$WORK/resumed/` 的 `gles-geometry-query`、`gles-vertex-binding`、`gles-program-uniform`、`gles-blend-coherent`。已逐批確認只替換異常列。獨立對照不加入全量，無讀回與計時案例不算雙向成功。維持 Mesa 單次直接繪製逾 5 秒的 `SlowTimeout` 規則。`make test` 通過 209 項 Python 測試及兩個 C++ 測試程式。
+### 08:15:57 正式快照後的修正
+
+- **08:16 暫停，08:20 恢復。** GLES 第 54 批 `separate_shader.pipeline.different_constant_separate_programs` 原廠錄檔的 `glUseProgramStages`（`0x134`）未被辨識，MTK 漏錄管線操作，反向也出現畫面差異。[修正 c890ab8](https://github.com/cclwylin/MTKCarbon/commit/c890ab851a3aff0d26c0b419edd675c6f53d911b) 支援分離式程式建立、階段綁定、驗證及作用中程式。無效管線的繪製須同時符合驗證失敗與驅動的 `GL_INVALID_OPERATION`。原例重試的 8 張影像共 368,640 bytes，兩向都與暫停前的原生結果一致。原始批次與記號在 `$WORK/resumed/gles-separate-shader`。
+- 獨立測試 `api.active_program_uniform` 時，PVRCarbon 2026 R2 播放原廠與初版 MTK 錄檔均出現 `SIGSEGV`。只有管線提供作用中程式時，MTK 把 `glUniform1f` 寫入錄為指向該程式的 `glProgramUniform1f`，原廠播放器便能完成。未新增單向例外。[41 例獨立對照](reports/gles31-separate-shader.json.gz)有 37 例繪圖共 285 張影像，兩向各 13,132,800 bytes 與原生相同，兩個播放器的完整交換畫面也一致。4 例無讀回。最終 `make test` 通過 212 項 Python 測試與兩個 C++ 測試程式。快照後的全量增量留至下次報告，獨立對照不計入全量。
 
 ### 2026-12-21 07:30 台灣時間的回歸修正
 
