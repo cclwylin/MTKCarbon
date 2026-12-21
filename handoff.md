@@ -23,6 +23,7 @@ Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdK
 - **GLES uniform**　20:03:05 第 175 批第 37 筆 `callbacks.shader.uniformf_invalid_program` 因預期的 `GL_INVALID_OPERATION` 暫停。位置 -1 在已綁定程式時可以是合法空操作，無程式時會出錯。[核對程式、位置、實際連結型別與元素數量](https://github.com/cclwylin/MTKCarbon/commit/af2370470826420eed036a7ca3028c2677330070)，拒絕的寫入不更新播放端紀錄。[75 個單例](reports/gles31-negative-uniforms.json.gz) 共 90 次位置查詢、606 次寫入呼叫，其中 486 次為預期錯誤。非空指標正規化後，錄製封包及緊接的 `glGetError` 與原廠相同。正式僅重試第 37 筆，前 36 筆不變，無讀回。20:07:18 歸檔記號後續跑。
 - **Transform Feedback**　[修復狀態、物件名稱、陣列及 varying 查詢的負向錄放](https://github.com/cclwylin/MTKCarbon/commit/f138cfe7e67adbaf9a3f5c33f88258393124865d)。[27 個獨立案例](reports/gles31-negative-feedback.json.gz) 的 78 次錯誤逐條核對。原廠錄製 `delete_transform_feedbacks`、`transform_feedback_varyings` 在三種模式均會因未使用的輸入陣列而崩潰。只對這兩個負向案例的原廠錄製，於數量 -1 或比實測上限多 1 時將未使用的陣列改為 NULL，保留其餘參數、順序和錯誤。這 6 例為調整後的對照，27 例均無讀回。正式流程逐檔獨立播放。另以同一 Python 行程連播時，`get_transform_feedback_varying` 訊息文字相同但識別碼 1 與錄檔 2 不同，仍嚴格拒絕。兩個正常繪圖對照共 40 張影像與 20 次映射，每向回饋資料 37,216 bytes，原生、MTK 即時及雙向播放的雜湊一致。
 - **驗證紀錄**　原批次、重測結果與兩個已解決的記號留在工作區 `resumed/sparse38` 及其 `uniform` 子目錄。單獨驗證未加入全量統計。Mesa 單次直接繪製超過 5 秒才標為 `SlowTimeout`。本輪 `make test` 通過 584 項 Python 及 5 項 C++ 測試。
+- **工作區保存**　快照後將舊診斷目錄 `resumed/vk-use-after-msaa/big2` 和 `resumed/vk-resolve-layout` 的 `optimized/173749`、`fixedlarge/173747`、`expanded/173747` 四份 `events` 中間檔改存 gzip，逐檔解壓核對 SHA-256 後釋出約 387 MiB。清單保存在 `resumed/sparse38/scratch-compression.json`。原錄檔、讀回與批次均保留。
 
 ### 2026-12-21 台灣時間 19:29，GLES 3.2 著色器與 Vulkan 可變及推送描述元
 
