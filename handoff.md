@@ -22,6 +22,7 @@ Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdK
 - **單例核對**　原錄檔可完整索引 23,695 筆封包。32 次 transform feedback 映射合計 2,845,872 bytes，連同偏移與長度的 SHA-256 為 `34bf13780e272595ba09269886b5097fdb6a2d74eca6c130a9dfd26b59dc5447`。原生觀測、兩種錄製和 MTK 播放皆相同。原廠自播也取得相同資料，但第 23,170 次呼叫因 `glDisableiOES` 未實作而中止。MTK 錄製沒有完整影格可反向播放，維持 `NoReference`。
 - **恢復與對照**　只重試第 11 筆，核對前 10 筆不變後歸檔暫停記號，21:34:53 從原檢查點恢復。原始批次、重試及單例保留在 `resumed/check41`。[36 筆獨立驗證](reports/gles31-tessellation-feedback.json.gz) 共 1,152 次映射、43,627,224 bytes，原生觀測、兩種錄製及 MTK 播放逐位元組一致。順時針及逆時針兩例都有跨區塊情形。正式第 200 批第 7 至 39 筆均為無可比讀回，另三例仍按原順序待驗。獨立結果未加入全量。
 - **Vulkan**　[原生重測](reports/vk-mesh-emit-control-flow.json) 確認 `mesh_shader/00001792` 索引 1970 的 `emit_in_control_flow_bad_emit_last` 在 llvmpipe 上重現。原生、啟用繪製計時及開啟影像日誌三次都得到左藍右藍，預期為左藍右黑。相鄰索引 1969 三次均通過。保留原生 Fail，未交叉播放。新增 228 筆 Vulkan 交叉檢查中，115 筆無讀回，113 筆的原廠交叉與單例自播均在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。MTK 播放兩份錄檔均符合原生，僅列單向。
+- **快照後的 Vulkan 原生測試**　21:36:28 快照後，`mesh_shader/00026624` 又有 8 筆 `depth_only_*_position_components` 原生 Fail，累計增至 266 筆。關閉錄放層，[8 組配對重測](reports/vk-mesh-depth-components.json.gz) 分別執行原生、計時與輸出影像日誌三種模式。逐組核對 QPA 的網格著色器原始碼，差別僅在 `gl_Position` 的寫入方式。一次寫入完整向量的 8 例均通過，分開寫入 x、y、z、w 的 8 例均重現失敗，每張深度誤差遮罩的 64×32 個像素全部超過門檻。沒有繪製逾時，保留原生 Fail，不進交叉測試。原始批次及單例保存於 `resumed/check41/depth`。本段補充不回寫正式快照。
 
 ### 2026-12-21 台灣時間 21:03，Vulkan 描述元單向核對與 GLES 讀回
 
