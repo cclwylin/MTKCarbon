@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from gles_play import DRAW_APIS
 from writer import field, pack
 
 LAYER = Path(__file__).resolve().parent / "native/libgles.so"
@@ -201,7 +202,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
                     map_queries.append(target)
             if op in (0xFC, 0xFD):
                 dispatched = True
-            if op in (40, 41, 0xA4, 0xA6, 0xA7, 0xFE, 0xFF, 0x309):
+            if op in DRAW_APIS:
                 drawn = True
             if op in (0x97, 0x98, 0x99):
                 # A color attachment can be populated entirely with

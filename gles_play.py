@@ -551,7 +551,19 @@ INDEXED_ALIASES = {
 }
 
 
-# Shared by the draw decoder and the output UID index in gles_trim.
+BASE_VERTEX_APIS = {
+    0x145: "glDrawElementsBaseVertex",
+    0x146: "glDrawElementsInstancedBaseVertex",
+    0x147: "glDrawRangeElementsBaseVertex",
+    0x1A8: "glDrawElementsBaseVertexEXT",
+    0x1A9: "glDrawElementsInstancedBaseVertexEXT",
+    0x1AA: "glDrawRangeElementsBaseVertexEXT",
+    0x309: "glDrawElementsBaseVertexOES",
+    0x30A: "glDrawElementsInstancedBaseVertexOES",
+    0x30B: "glDrawRangeElementsBaseVertexOES",
+}
+
+# Shared by the recorder, draw decoder and output UID index in gles_trim.
 DRAW_APIS = {
     40: "glDrawArrays",
     41: "glDrawElements",
@@ -560,7 +572,7 @@ DRAW_APIS = {
     0xA7: "glDrawRangeElements",
     0xFE: "glDrawArraysIndirect",
     0xFF: "glDrawElementsIndirect",
-    0x309: "glDrawElementsBaseVertexOES",
+    **BASE_VERTEX_APIS,
 }
 
 # Scalar entries. GLboolean parameters occupy a packed, padded byte array.
@@ -3343,7 +3355,12 @@ class Player:
         """Decode input spans before submitting a draw. Only live GL buffers use offsets."""
         s, c = self.s, self.ctx
         mode = s.get()
-        indexed = op in (41, 0x309, 0xFF, 0xA6, 0xA7)
+        # All three families use the same packet layout. The range applies
+        # to raw indices, the signed base only to vertex fetches.
+        ranged = op in (0xA7, 0x147, 0x1AA, 0x30B)
+        instanced = op in (0xA4, 0xA6, 0x146, 0x1A9, 0x30A)
+        base_vertex = op in BASE_VERTEX_APIS
+        indexed = base_vertex or op in (41, 0xA6, 0xA7, 0xFF)
         indirect = op in (0xFE, 0xFF)
         base = 0
         indices = None
@@ -3373,17 +3390,17 @@ class Player:
                 "unsupported indirect draw parameters",
             )
         elif indexed:
-            if op == 0xA7:
+            if ranged:
                 lower, upper = s.get("II")
                 require(lower <= upper, "inverted draw index range")
             count, kind, token = s.get("IIQ")
             indices = s.blob() if token else None
-            if op == 0x309:
-                base = s.get("i")
         else:
             first, count = s.get("II")
-        if op in (0xA4, 0xA6):
+        if instanced:
             instances = s.get()
+        if base_vertex:
+            base = s.get("i")
         if not count or not instances:
             # PVR can still store the full hinted vertex range for a zero
             # count draw between consecutive primitive restart markers.
@@ -3423,7 +3440,7 @@ class Player:
                     high = max((v for v in values if v != restart), default=-1)
                 ranges[key] = low, high
             low, high = ranges[key]
-            if op == 0xA7:
+            if ranged:
                 require(lower <= low and high <= upper, "indices outside declared draw range")
             first, last = low + base, high + base
             require(0 <= first <= last <= 16000000, "unsupported draw index bounds")
@@ -3515,10 +3532,12 @@ class Player:
             c.fn("glDrawRangeElements", "uuuiup")(
                 mode, lower, upper, count, kind, index_arg
             )
-        elif op == 0x309:
-            c.fn("glDrawElementsBaseVertexOES", "uiupi")(
-                mode, count, kind, index_arg, base
-            )
+        elif ranged:
+            c.fn(DRAW_APIS[op], "uuuiupi")(mode, lower, upper, count, kind, index_arg, base)
+        elif instanced:
+            c.fn(DRAW_APIS[op], "uiupii")(mode, count, kind, index_arg, instances, base)
+        elif base_vertex:
+            c.fn(DRAW_APIS[op], "uiupi")(mode, count, kind, index_arg, base)
         elif indexed:
             c.fn("glDrawElements", "uiup")(mode, count, kind, index_arg)
         else:

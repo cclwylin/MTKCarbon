@@ -1219,7 +1219,7 @@ struct IndexRange {
 constexpr GLsizei maxDrawCount = 1000000;
 bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *indices = nullptr,
                    unsigned indexSize = 1, bool buffered = false,
-                   const IndexRange *range = nullptr, int instances = -1) {
+                   const IndexRange *range = nullptr, int instances = -1, GLint baseVertex = 0) {
     auto get = gl<decltype(&glGetVertexAttribiv)>("glGetVertexAttribiv");
     auto pointer = gl<decltype(&glGetVertexAttribPointerv)>("glGetVertexAttribPointerv");
     int limit = state(GL_MAX_VERTEX_ATTRIBS);
@@ -1238,7 +1238,9 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
     packet.append(uint64_t(clients.size()));
     if (clients.empty())
         return true;
-    if (first < 0 || count < 1 || count > maxDrawCount ||
+    // A nonzero base changes the set of client vertex addresses to fetch.
+    // Client indices with buffer-backed attributes need no client vertices.
+    if (baseVertex || first < 0 || count < 1 || count > maxDrawCount ||
         (indexSize != 1 && indexSize != 2 && indexSize != 4))
         return false;
     // With an element buffer and client vertex arrays, indices is an offset.
@@ -1359,7 +1361,7 @@ void drawElements(GLenum mode, GLsizei count, GLenum type, const void *p, bool u
     if (!graphics || !supportedDrawMode(mode) || count < 0 || count > maxDrawCount ||
         (range && range->start > range->end) ||
         (type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_INT) ||
-        (!empty && !buffer && (useBase || !p))) {
+        (!empty && !buffer && !p)) {
         event(0x105u);
         return;
     }
@@ -1377,28 +1379,32 @@ void drawElements(GLenum mode, GLsizei count, GLenum type, const void *p, bool u
         event(0x105u);
         return;
     }
-    Packet packet(range ? 0xa7 : useBase ? 0x309 : instances < 0 ? 41 : 0xa6, mode);
+    // The 0.17 player loses the packet boundary on its own instanced OES
+    // draws. Its core alias has the same arguments and replays correctly.
+    const uint32_t opcode = useBase ? (range ? 0x30b : instances >= 0 ? 0x146 : 0x309)
+                                    : (range ? 0xa7 : instances >= 0 ? 0xa6 : 41);
+    Packet packet(opcode, mode);
     if (range)
         packet.fields(range->start, range->end);
     const uint64_t address = buffer ? uint64_t(p) : p ? token : 0;
     packet.fields(count, type, address);
     if (address)
         packet.blob(p, buffer || empty ? 0 : bytes);
+    if (instances >= 0) packet.append(instances);
     if (useBase)
         packet.append(base);
-    if (instances >= 0) packet.append(instances);
     // Retain empty calls for draw numbering without touching application data.
     if (empty)
         packet.append(uint64_t(0));
-    else if (!appendClients(packet, 0, useBase ? 0 : count,
-                            static_cast<const GLubyte *>(p), unit, buffer, range, instances))
+    else if (!appendClients(packet, 0, count, static_cast<const GLubyte *>(p), unit, buffer,
+                            range, instances, base))
         event(0x105u);
     packet.append(noErrors);
 }
 void drawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type,
-                       const void *indices) {
+                       const void *indices, bool useBase = false, GLint base = 0) {
     const IndexRange range{start, end};
-    drawElements(mode, count, type, indices, false, 0, -1, &range);
+    drawElements(mode, count, type, indices, useBase, base, -1, &range);
 }
 void attribPointer(GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride,
                    const void *data, bool integer = false) {
@@ -1468,6 +1474,21 @@ BASE_VERTEX(glDrawElementsBaseVertex)
 BASE_VERTEX(glDrawElementsBaseVertexOES)
 BASE_VERTEX(glDrawElementsBaseVertexEXT)
 #undef BASE_VERTEX
+#define INSTANCED_BASE_VERTEX(name)                                                              \
+    GL_EVENT(name, (GLenum m, GLsizei n, GLenum t, const void *p, GLsizei instances, GLint b),   \
+             (m, n, t, p, instances, b), if (instances < 0) event(0x105u);                       \
+             else drawElements(m, n, t, p, true, b, instances))
+INSTANCED_BASE_VERTEX(glDrawElementsInstancedBaseVertex)
+INSTANCED_BASE_VERTEX(glDrawElementsInstancedBaseVertexOES)
+INSTANCED_BASE_VERTEX(glDrawElementsInstancedBaseVertexEXT)
+#undef INSTANCED_BASE_VERTEX
+#define RANGE_BASE_VERTEX(name)                                                                  \
+    GL_EVENT(name, (GLenum m, GLuint lo, GLuint hi, GLsizei n, GLenum t, const void *p, GLint b),\
+             (m, lo, hi, n, t, p, b), drawRangeElements(m, lo, hi, n, t, p, true, b))
+RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertex)
+RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertexOES)
+RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertexEXT)
+#undef RANGE_BASE_VERTEX
 GL_EVENT(glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei n, GLsizei count),
          (mode, first, n, count), drawArrays(mode, first, n, count))
 GL_EVENT(glDrawElementsInstanced,
@@ -2467,6 +2488,12 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDrawElementsBaseVertex);
     HOOK(glDrawElementsBaseVertexEXT);
     HOOK(glDrawElementsBaseVertexOES);
+    HOOK(glDrawElementsInstancedBaseVertex);
+    HOOK(glDrawElementsInstancedBaseVertexOES);
+    HOOK(glDrawElementsInstancedBaseVertexEXT);
+    HOOK(glDrawRangeElementsBaseVertex);
+    HOOK(glDrawRangeElementsBaseVertexOES);
+    HOOK(glDrawRangeElementsBaseVertexEXT);
     HOOK(glCreateProgram);
     HOOK(glCreateShader);
     HOOK(glShaderSource);

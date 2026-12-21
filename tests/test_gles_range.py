@@ -17,11 +17,14 @@ def blob(data):
     return struct.pack("<Q", len(data)) + data + bytes(-len(data) % 4)
 
 
-def packet(op, kind=0x1401, count=0, indices=b"", bounds=(0, 209), table=bytes(8)):
-    fields = words(5, *bounds) if op == 0xA7 else words(5)
+def packet(op, kind=0x1401, count=0, indices=b"", bounds=(0, 209), table=bytes(8),
+           *, instances=1, base=0):
+    fields = words(5, *bounds) if op in (0xA7, 0x30B) else words(5)
     fields += struct.pack("<IIQ", count, kind, 0x10000) + blob(indices)
-    if op == 0xA6:
-        fields += words(1)
+    if op in (0xA6, 0x146, 0x30A):
+        fields += words(instances)
+    if op in (0x146, 0x309, 0x30A, 0x30B):
+        fields += struct.pack("<i", base)
     return fields + table + bytes(8)
 
 
@@ -85,6 +88,41 @@ class RangeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "outside declared"):
                     self.read(0xA7, data)
 
+    def test_base_vertex_client_indices_preserve_signed_base_and_instance_order(self):
+        raw = struct.pack("<4H", 2, 3, 4, 0xFFFF)
+        for ops, name, fmt, prefix, suffix in (
+            ((0x145, 0x1A8, 0x309), "glDrawElementsBaseVertex", "uiupi", (5, 4, 0x1403), (-2,)),
+            ((0x146, 0x1A9, 0x30A), "glDrawElementsInstancedBaseVertex", "uiupii", (5, 4, 0x1403), (7, -2)),
+            ((0x147, 0x1AA, 0x30B), "glDrawRangeElementsBaseVertex", "uuuiupi", (5, 2, 4, 4, 0x1403), (-2,)),
+        ):
+            data = packet(ops[-1], 0x1403, 4, raw, (2, 4), instances=7, base=-2)
+            for op, ext in zip(ops, ("", "EXT", "OES"), strict=True):
+                with self.subTest(op=op):
+                    self.read(op, data)
+                    self.ctx.fn.assert_called_with(name + ext, fmt)
+                    args = self.ctx.fn.return_value.call_args.args
+                    self.assertEqual(args[:len(prefix)], prefix)
+                    self.assertEqual(ctypes.string_at(args[len(prefix)], len(raw)), raw)
+                    self.assertEqual(args[len(prefix) + 1:], suffix)
+
+    def test_base_vertex_range_checks_raw_indices_then_adjusted_buffer_bounds(self):
+        c = self.ctx
+        c.bindings, c.buffer_data, c.index_bounds = {0x8893: 9}, {9: bytes([2, 3, 4])}, {}
+        c.enabled, c.arrays, c.buffer_sizes = {0}, {0: (2, 0x1406, 0, 0, 7, 0)}, {7: 24}
+
+        def draw(lo, hi, base):
+            self.read(0x30B, struct.pack("<5IQiQQ", 5, lo, hi, 3, 0x1401, 0, base, 0, 0))
+
+        draw(2, 4, -2)
+        c.fn.return_value.assert_called_once_with(5, 2, 4, 3, 0x1401, 0, -2)
+        with self.assertRaisesRegex(ValueError, "outside declared"):
+            draw(0, 2, -2)
+        with self.assertRaisesRegex(ValueError, "index bounds"):
+            draw(2, 4, -3)
+        with self.assertRaisesRegex(ValueError, "buffer bounds"):
+            draw(2, 4, -1)
+        self.assertEqual(c.fn.return_value.call_count, 1)
+
     def test_invalid_pipeline_draw_requires_both_status_and_error(self):
         c = self.ctx
         c.bound_program, c.bound_pipeline, c.pipelines = 0, 7, {7: 87}
@@ -121,11 +159,13 @@ class RangeTests(unittest.TestCase):
                 self.read(41, packet(41, table=table))
         self.ctx.fn.assert_not_called()
 
-    def test_recorder_accepts_range_draw_as_only_graphics_call(self):
+    def test_recorder_accepts_range_or_base_draw_as_only_graphics_call(self):
         config = words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
-        draw = words(0x020000A7) + packet(0xA7, count=3, indices=bytes([1, 2, 3]))
-        events = words(0x101) + config + words(0x102, len(draw)) + draw
-        output, size, compute = encode(events + words(0x100, 160, 90, 3, 1), 1)
-        self.assertIn(draw, output)
-        self.assertEqual(size, 57600)
-        self.assertFalse(compute)
+        for op in (0xA7, 0x146, 0x309, 0x30A, 0x30B):
+            with self.subTest(op=op):
+                draw = words(0x02000000 | op) + packet(op, count=3, indices=bytes([1, 2, 3]), base=-1)
+                events = words(0x101) + config + words(0x102, len(draw)) + draw
+                output, size, compute = encode(events + words(0x100, 160, 90, 3, 1), 1)
+                self.assertIn(draw, output)
+                self.assertEqual(size, 57600)
+                self.assertFalse(compute)
