@@ -124,6 +124,8 @@
   "vkGetPhysicalDeviceProperties2KHR": 67109056,
   "vkCmdPushDescriptorSetKHR": 67109071,
   "vkGetMemoryFdKHR": 67109075,
+  "vkCreateSamplerYcbcrConversion": 67109130,
+  "vkDestroySamplerYcbcrConversion": 67109132,
   "vkGetDescriptorSetLayoutSupport": 67109136,
   "vkGetPhysicalDeviceExternalBufferProperties": 67109141,
   "vkGetPhysicalDeviceFeatures2": 67109144,

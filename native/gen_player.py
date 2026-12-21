@@ -170,7 +170,7 @@ def command(n):
         key, t = m.findtext("name"), m.findtext("type")
         if n == "vkGetDescriptorEXT":
             print('  s.require(pDescriptorInfo && pDescriptorInfo->sType==VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT, "missing descriptor info");')
-            print("  s.checkDescriptorSize(device,pDescriptorInfo->type,dataSize);")
+            print("  s.checkDescriptorSize(device,*pDescriptorInfo,dataSize);")
             print("  auto expected=s.bytes(dataSize); auto pDescriptor=s.alloc<unsigned char>(dataSize);")
             continue
         if t == "VkDeviceSize":
@@ -300,6 +300,8 @@ def command(n):
         else:
             print(f"  s.bind(tokens_{key},{key});")
     post = {
+        "vkCreateImageView": "s.rememberConversion(*pView,*pCreateInfo);",
+        "vkDestroyImageView": "s.convertedViews.erase(imageView);",
         "vkCreateDescriptorUpdateTemplate": "s.pushTemplates.remember(*pDescriptorUpdateTemplate,pCreateInfo);",
         "vkDestroyDescriptorUpdateTemplate": "s.pushTemplates.layouts.erase(descriptorUpdateTemplate);",
         "vkCreatePipelineLayout": "s.saveRange(*pPipelineLayout, pCreateInfo);",

@@ -432,8 +432,43 @@ struct Stream {
                 break;
             }
     }
+    // VUID-vkGetDescriptorEXT-descriptorType-09469 applies only to image
+    // views created with a YCbCr conversion, not every combined sampler.
+    std::unordered_map<VkImageView, VkFormat> convertedViews;
+    void rememberConversion(VkImageView view, const VkImageViewCreateInfo &info) {
+        convertedViews.erase(view);
+        auto node = static_cast<const VkBaseInStructure *>(info.pNext);
+        for (; node; node = node->pNext) {
+            if (node->sType == VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO &&
+                reinterpret_cast<const VkSamplerYcbcrConversionInfo *>(node)->conversion) {
+                convertedViews.emplace(view, info.format);
+                break;
+            }
+        }
+    }
+    uint32_t combinedCount(VkDevice device, const VkDescriptorImageInfo *image) {
+        if (!image)
+            return 1;
+        auto view = convertedViews.find(image->imageView);
+        if (view == convertedViews.end())
+            return 1;
+        // Query the replay driver. The count is format-dependent and need
+        // not equal the number of planes or the original driver's count.
+        auto gpu = physicalDevices.at(device);
+        VkPhysicalDeviceImageFormatInfo2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+                                              nullptr, view->second, VK_IMAGE_TYPE_2D,
+                                              VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT, 0};
+        VkSamplerYcbcrConversionImageFormatProperties conversion{
+            VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_IMAGE_FORMAT_PROPERTIES, nullptr, 0};
+        VkImageFormatProperties2 props{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, &conversion, {}};
+        auto get = proc<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
+            "vkGetPhysicalDeviceImageFormatProperties2", gpu);
+        require(get(gpu, &query, &props) == VK_SUCCESS && conversion.combinedImageSamplerDescriptorCount,
+                "missing YCbCr descriptor count");
+        return conversion.combinedImageSamplerDescriptorCount;
+    }
     std::unordered_map<VkDevice, VkPhysicalDeviceDescriptorBufferPropertiesEXT> descriptorProperties;
-    void checkDescriptorSize(VkDevice device, VkDescriptorType type, U n) {
+    void checkDescriptorSize(VkDevice device, const VkDescriptorGetInfoEXT &descriptor, U n) {
         auto &p = descriptorProperties[device];
         if (!p.sType) {
             auto gpu = physicalDevices.at(device);
@@ -444,9 +479,14 @@ struct Stream {
             proc<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2", gpu)(gpu, &info);
         }
         size_t size = 0, robust = 0;
-        switch (type) {
+        switch (descriptor.type) {
         case VK_DESCRIPTOR_TYPE_SAMPLER: size = p.samplerDescriptorSize; break;
-        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: size = p.combinedImageSamplerDescriptorSize; break;
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: {
+            auto count = combinedCount(device, descriptor.data.pCombinedImageSampler);
+            require(p.combinedImageSamplerDescriptorSize <= (1u << 20) / count, "oversized combined sampler");
+            size = p.combinedImageSamplerDescriptorSize * count;
+            break;
+        }
         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: size = p.inputAttachmentDescriptorSize; break;
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: size = p.sampledImageDescriptorSize; break;
         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: size = p.storageImageDescriptorSize; break;

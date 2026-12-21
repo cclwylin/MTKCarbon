@@ -68,8 +68,74 @@ static void pushLayouts() {
     assert(!PushTemplates::supported(&ci));
 }
 
+// Use a format count different from the plane count. The replay device's
+// query determines the descriptor size, not the trace or an enum suffix.
+static uint32_t formatCount = 3;
+static VkResult formatStatus = VK_SUCCESS;
+static VKAPI_ATTR VkResult VKAPI_CALL formatProperties(
+    VkPhysicalDevice, const VkPhysicalDeviceImageFormatInfo2 *query, VkImageFormatProperties2 *out) {
+    assert(query->format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM);
+    assert(query->type == VK_IMAGE_TYPE_2D && query->usage == VK_IMAGE_USAGE_SAMPLED_BIT);
+    auto *conversion = static_cast<VkSamplerYcbcrConversionImageFormatProperties *>(out->pNext);
+    assert(conversion && conversion->sType == VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_IMAGE_FORMAT_PROPERTIES);
+    conversion->combinedImageSamplerDescriptorCount = formatCount;
+    return formatStatus;
+}
+
+extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name) {
+    assert(!std::strcmp(name, "vkGetPhysicalDeviceImageFormatProperties2"));
+    return reinterpret_cast<PFN_vkVoidFunction>(formatProperties);
+}
+
+static void convertedSamplers() {
+    Stream stream(__FILE__, "/dev/null");
+    auto device = reinterpret_cast<VkDevice>(1);
+    auto gpu = reinterpret_cast<VkPhysicalDevice>(2);
+    stream.physicalDevices[device] = gpu;
+    stream.instanceOf[Stream::U(gpu)] = reinterpret_cast<VkInstance>(3);
+    auto &props = stream.descriptorProperties[device];
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
+    props.combinedImageSamplerDescriptorSize = 256;
+    VkDescriptorImageInfo image{};
+    image.imageView = reinterpret_cast<VkImageView>(4);
+    VkDescriptorGetInfoEXT descriptor{};
+    descriptor.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    descriptor.data.pCombinedImageSampler = &image;
+    auto check = [&](size_t size) { stream.checkDescriptorSize(device, descriptor, size); };
+    check(256);
+    rejects([&] { check(768); });
+    VkSamplerYcbcrConversionInfo conversion{VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+        nullptr, reinterpret_cast<VkSamplerYcbcrConversion>(5)};
+    VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+                                     &conversion, VK_IMAGE_USAGE_SAMPLED_BIT};
+    VkImageViewCreateInfo info{};
+    info.pNext = &usage;
+    info.format = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
+    stream.rememberConversion(image.imageView, info);
+    check(768);
+    rejects([&] { check(512); });
+    rejects([&] { check(256); });
+    formatCount = 2;
+    check(512);
+    formatStatus = VK_ERROR_FORMAT_NOT_SUPPORTED;
+    rejects([&] { check(512); });
+    formatStatus = VK_SUCCESS;
+    formatCount = 0;
+    rejects([&] { check(256); });
+    formatCount = UINT32_MAX;
+    rejects([&] { check(256); });
+    // Reusing a view handle without a conversion must restore the ordinary size.
+    conversion.conversion = VK_NULL_HANDLE;
+    stream.rememberConversion(image.imageView, info);
+    check(256);
+    assert(stream.convertedViews.empty());
+    descriptor.data.pCombinedImageSampler = nullptr;
+    check(256);
+}
+
 int main() {
     pushLayouts();
+    convertedSamplers();
     using U = Stream::U;
     using Byte = Stream::Byte;
     Stream stream(__FILE__, "/dev/null");
