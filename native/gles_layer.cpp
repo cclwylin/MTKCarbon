@@ -450,7 +450,7 @@ void names(uint32_t code, GLsizei n, const GLuint *ids, bool create) {
     if (!commands() || !n)
         return;
     const bool bufferNames = code == 28 || code == 49 || code == 29 || code == 50 ||
-                             code == 31 || code == 51;
+                             code == 31 || code == 51 || code == 33 || code == 52;
     if (bufferNames && n == -1 && !ids) {
         Packet(code, n, uint64_t(0), uint64_t(1), uint32_t(GL_INVALID_VALUE));
         return;
@@ -1120,19 +1120,89 @@ static size_t pixelBytes(GLsizei w, GLsizei h, GLenum fmt, GLenum type, GLsizei 
     size_t total = (size_t(h) * depth - 1) * stride + row;
     return total <= maxBuffer ? total : 0;
 }
+namespace {
+GLint state(GLenum key);
+
+// Preserve the application's error flag. Classify only rejected transfers
+// whose arguments or current texture / unpack state establish the failure.
+GLenum image2DError(GLenum target, GLint level, GLint internal, GLint x, GLint y,
+                    GLsizei w, GLsizei h, GLint border, GLenum fmt, GLenum type,
+                    bool sub, bool unpack, const void *data) {
+    const bool cube = target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+                      target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+    if (!target || !type || fmt == GL_TRIANGLES) return GL_INVALID_ENUM;
+    if (!cube && target != GL_TEXTURE_2D) return GL_NO_ERROR;
+    const GLint limit = state(cube ? GL_MAX_CUBE_MAP_TEXTURE_SIZE : GL_MAX_TEXTURE_SIZE);
+    if (level < 0 || level >= 31 || !(limit >> level) || w < 0 || h < 0 ||
+        x < 0 || y < 0 || border || (!sub && (w > (limit >> level) ||
+        h > (limit >> level) || (cube && w != h)))) return GL_INVALID_VALUE;
+    if ((fmt == GL_RGBA && type == GL_UNSIGNED_SHORT_5_6_5) ||
+        (fmt == GL_RGB && (type == GL_UNSIGNED_SHORT_4_4_4_4 ||
+                            type == GL_UNSIGNED_SHORT_5_5_5_1 ||
+                            type == GL_UNSIGNED_INT_2_10_10_10_REV)) ||
+        (internal == GL_RGB && fmt == GL_RGBA) ||
+        (internal == GL_RGBA32UI && fmt == GL_RGBA_INTEGER && type == GL_INT))
+        return GL_INVALID_OPERATION;
+    if (sub && !unpack && !data && target == GL_TEXTURE_2D) {
+        const auto *version = reinterpret_cast<const char *>(
+            gl<decltype(&glGetString)>("glGetString")(GL_VERSION));
+        if (version && (std::strstr(version, "OpenGL ES 3.1") ||
+                        std::strstr(version, "OpenGL ES 3.2"))) {
+            auto query = gl<decltype(&glGetTexLevelParameteriv)>("glGetTexLevelParameteriv");
+            GLint width = 0, height = 0, format = 0;
+            query(target, level, GL_TEXTURE_WIDTH, &width);
+            query(target, level, GL_TEXTURE_HEIGHT, &height);
+            query(target, level, GL_TEXTURE_INTERNAL_FORMAT, &format);
+            if ((format == GL_RGBA || format == GL_RGBA8) &&
+                (fmt == GL_RGBA_INTEGER || (fmt == GL_RGB && type == GL_FLOAT)))
+                return GL_INVALID_OPERATION;
+            if (width && height && (int64_t(x) + w > width || int64_t(y) + h > height))
+                return GL_INVALID_VALUE;
+        }
+    }
+    if (unpack) {
+        GLint capacity = 0, active = 0;
+        auto get = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
+        get(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_SIZE, &capacity);
+        get(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_MAPPED, &active);
+        const size_t bytes = pixelBytes(w, h, fmt, type);
+        const uintptr_t offset = uintptr_t(data);
+        if (active || ((type == GL_UNSIGNED_SHORT_4_4_4_4 ||
+                        type == GL_UNSIGNED_SHORT_5_5_5_1) && offset % 2) ||
+            (bytes && !state(GL_UNPACK_ROW_LENGTH) &&
+             (offset > size_t(capacity) || bytes > size_t(capacity) - offset)))
+            return GL_INVALID_OPERATION;
+    }
+    return GL_NO_ERROR;
+}
+
+// An offset into a bound PBO is not a client pointer. For rejected client
+// uploads, only a null pointer has a known (empty) payload.
+template <class... Args>
+bool recordUnpack2D(unsigned op, GLenum error, bool unpack, const void *data, Args... args) {
+    if (!error && !unpack) return false;
+    if (!unpack && data) {
+        event(0xffffffffu);
+        return true;
+    }
+    Packet rec(op, args..., uint64_t(data));
+    if (data) rec.append(uint64_t(0));
+    rec.append(uint64_t(error != GL_NO_ERROR));
+    if (error) rec.append(error);
+    return true;
+}
+} // namespace
+
 extern "C" void GL_APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w,
                                             GLsizei h, GLenum fmt, GLenum type, const void *data) {
     gl<decltype(&glTexSubImage2D)>("glTexSubImage2D")(target, level, x, y, w, h, fmt, type, data);
     if (!commands())
         return;
-    GLint unpack = 0;
-    gl<decltype(&glGetIntegerv)>("glGetIntegerv")(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
-    if (unpack) {
-        Packet rec(0x6e, target, level, x, y, w, h, fmt, type, uint64_t(data));
-        if (data) rec.append(uint64_t(0));
-        rec.append(noErrors);
+    const bool unpack = state(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+    const GLenum error = image2DError(target, level, 0, x, y, w, h, 0, fmt, type,
+                                      true, unpack, data);
+    if (recordUnpack2D(0x6e, error, unpack, data, target, level, x, y, w, h, fmt, type))
         return;
-    }
     const auto size = pixelBytes(w, h, fmt, type);
     if (!size || !data) {
         event(0xffffffffu);
@@ -1716,25 +1786,23 @@ VERTEX_ARRAY()
 VERTEX_ARRAY(OES)
 #undef VERTEX_ARRAY
 
-// Only bound, known pixel formats can be dereferenced. Pixel-unpack
-// buffers carry offsets, not host addresses, so reject that path explicitly.
+// A rejected allocation must not replace the FBO's current image dimensions.
 extern "C" void GL_APIENTRY glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w,
                                          GLsizei h, GLint border, GLenum fmt, GLenum type,
                                          const void *data) {
     gl<decltype(&glTexImage2D)>("glTexImage2D")(target, level, internal, w, h, border, fmt, type,
                                                 data);
-    if (target == GL_TEXTURE_2D) {
+    const bool unpack = commands() && state(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+    const GLenum error = image2DError(target, level, internal, 0, 0, w, h, border, fmt,
+                                      type, false, unpack, data);
+    if (!error && target == GL_TEXTURE_2D) {
         GLuint id = state(GL_TEXTURE_BINDING_2D);
         if (id) (*texture2D(id))[level] = {w, h};
     }
-    if (!commands() || (!w && !h && !data))
+    if (!commands() || (!error && !w && !h && !data))
         return;
-    if (state(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
-        Packet rec(0x69, target, level, internal, w, h, border, fmt, type, uint64_t(data));
-        if (data) rec.append(uint64_t(0));
-        rec.append(noErrors);
+    if (recordUnpack2D(0x69, error, unpack, data, target, level, internal, w, h, border, fmt, type))
         return;
-    }
     if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || border ||
         (data && (!pixelBytes(w, h, fmt, type) || state(GL_UNPACK_ROW_LENGTH) ||
                   state(GL_UNPACK_SKIP_ROWS) || state(GL_UNPACK_SKIP_PIXELS)))) {
@@ -1982,7 +2050,16 @@ GL_EVENT(glDeleteTextures, (GLsizei n, const GLuint *ids), (n, ids),
          names(0x21, n, ids, false))
 GL_EVENT(
     glBindTexture, (GLenum t, GLuint id), (t, id),
-    if (commands() && id) textureTargets.emplace(id, t);
+    if (commands() && id) {
+        if (t == GL_NONE || t == GL_FRAMEBUFFER) {
+            Packet(6, t, id, uint64_t(1), uint32_t(GL_INVALID_ENUM));
+            return;
+        }
+        if (textureTargets.emplace(id, t).first->second != t) {
+            Packet(6, t, id, uint64_t(1), uint32_t(GL_INVALID_OPERATION));
+            return;
+        }
+    }
     if (commands() && (id || graphics)) {
         GLint unit = state(GL_ACTIVE_TEXTURE);
         if (unit != activeTexture) {
@@ -2135,7 +2212,7 @@ INDEXED_EVENT(glColorMaski, (GLuint i, GLboolean r, GLboolean g, GLboolean b, GL
 
 GL_EVENT(glClipControlEXT, (GLenum origin, GLenum depth), (origin, depth),
          recordGL(0x18b, origin, depth))
-// Negative copy and blit probes query glGetError immediately after each
+// Negative copy, blit and mipmap probes query glGetError immediately after each
 // call. Defer only these packets so the application sees its original error.
 static bool awaitingProbeError = false;
 // Forward the requested entry point, then serialize the equivalent ES 3.2
@@ -2157,11 +2234,26 @@ COPY_IMAGE_EVENT(glCopyImageSubDataOES)
 #undef COPY_IMAGE_EVENT
 GL_EVENT(glCullFace, (GLenum a), (a), recordGL(27, a))
 GL_EVENT(glFrontFace, (GLenum a), (a), recordGL(48, a))
-GL_EVENT(glGenerateMipmap, (GLenum a), (a), recordGL(53, a))
+GL_EVENT(glGenerateMipmap, (GLenum a), (a),
+         if (commands() && std::getenv("MTK_GLES_MIPMAP_PROBE")) {
+             event(0x10du, a);
+             awaitingProbeError = true;
+         } else recordGL(53, a))
 GL_EVENT(glPatchParameteri, (GLenum a, GLint b), (a, b), recordGL(0x212, a, b))
 GL_EVENT(glPatchParameteriEXT, (GLenum a, GLint b), (a, b), recordGL(0x212, a, b))
 GL_EVENT(glPatchParameteriOES, (GLenum a, GLint b), (a, b), recordGL(0x212, a, b))
-GL_EVENT(glPixelStorei, (GLenum a, GLint b), (a, b), recordGL(90, a, b))
+GL_EVENT(glPixelStorei, (GLenum a, GLint b), (a, b), if (commands()) {
+    const bool alignment = a == GL_PACK_ALIGNMENT || a == GL_UNPACK_ALIGNMENT;
+    const bool offset = a == GL_PACK_ROW_LENGTH || a == GL_PACK_SKIP_ROWS ||
+                        a == GL_PACK_SKIP_PIXELS || a == GL_UNPACK_ROW_LENGTH ||
+                        a == GL_UNPACK_SKIP_ROWS || a == GL_UNPACK_SKIP_PIXELS ||
+                        a == GL_UNPACK_IMAGE_HEIGHT || a == GL_UNPACK_SKIP_IMAGES;
+    if (a == GL_NONE)
+        Packet(90, a, b, uint64_t(1), uint32_t(GL_INVALID_ENUM));
+    else if ((alignment && b != 1 && b != 2 && b != 4 && b != 8) || (offset && b < 0))
+        Packet(90, a, b, uint64_t(1), uint32_t(GL_INVALID_VALUE));
+    else recordGL(90, a, b);
+})
 GL_EVENT(glPolygonOffset, (GLfloat a, GLfloat b), (a, b), recordGL(91, a, b))
 GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d), recordGL(100, a, b, c, d))
 GL_EVENT(glStencilMaskSeparate, (GLenum a, GLuint b), (a, b), recordGL(102, a, b))
@@ -2172,12 +2264,47 @@ GL_EVENT(glUniform2i, (GLint a, GLint b, GLint c), (a, b, c), recordGL(117, a, b
 GL_EVENT(glUniform3f, (GLint a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(119, a, b, c, d))
 GL_EVENT(glUniform3i, (GLint a, GLint b, GLint c, GLint d), (a, b, c, d), recordGL(121, a, b, c, d))
 GL_EVENT(glUniform4i, (GLint a, GLint b, GLint c, GLint d, GLint e), (a, b, c, d, e), recordGL(125, a, b, c, d, e))
+// Do not consume the application's glGetError or copy client bytes for a
+// rejected upload. A null pointer with an unpack buffer bound is offset zero.
+static GLenum compressedImage2DError(GLenum t, GLint level, GLenum fmt, GLsizei w,
+                                     GLsizei h, GLint border, GLsizei size, bool pbo) {
+    const bool face = t >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && t <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+    if ((!face && t != GL_TEXTURE_2D) || fmt == GL_NONE || fmt == GL_RGBA || fmt == GL_RGBA32F)
+        return GL_INVALID_ENUM;
+    const GLint limit = state(face ? GL_MAX_CUBE_MAP_TEXTURE_SIZE : GL_MAX_TEXTURE_SIZE);
+    if (level < 0 || level >= 31 || !(limit >> level) || w < 0 || h < 0 ||
+        w > (limit >> level) || h > (limit >> level) || (face && w != h) || border || size < 0)
+        return GL_INVALID_VALUE;
+    if (fmt >= 0x9270 && fmt <= 0x9279) { // EAC / ETC2
+        const int block = fmt == 0x9272 || fmt == 0x9273 || fmt >= 0x9278 ? 16 : 8;
+        if (((int64_t(w) + 3) / 4) * ((int64_t(h) + 3) / 4) * block != size)
+            return GL_INVALID_VALUE;
+    } else if ((fmt >= 0x93b0 && fmt <= 0x93bd) || (fmt >= 0x93d0 && fmt <= 0x93dd)) {
+        // Every ASTC footprint stores a 1x1 image in one 16-byte block.
+        if (size % 16 || (w == 1 && h == 1 && size != 16))
+            return GL_INVALID_VALUE;
+    }
+    if (pbo) {
+        GLint capacity = 0, active = 0;
+        auto get = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
+        get(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_SIZE, &capacity);
+        get(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_MAPPED, &active);
+        if (active || size > capacity) return GL_INVALID_OPERATION;
+    }
+    return GL_NO_ERROR;
+}
 GL_EVENT(glCompressedTexImage2D,
          (GLenum t, GLint level, GLenum fmt, GLsizei w, GLsizei h, GLint border,
           GLsizei size, const void *p),
          (t, level, fmt, w, h, border, size, p),
          if (commands()) {
-             if (!p || size <= 0 || size_t(size) > maxBuffer || state(GL_PIXEL_UNPACK_BUFFER_BINDING))
+             const bool pbo = state(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+             const GLenum error = compressedImage2DError(t, level, fmt, w, h, border, size, pbo);
+             if (!p && error)
+                 Packet(21, t, level, fmt, w, h, border, size, uint64_t(0), uint64_t(1), error);
+             else if (!p && !pbo && !w && !h && !size && fmt >= 0x9270 && fmt <= 0x9279)
+                 Packet(21, t, level, fmt, w, h, border, size, uint64_t(0), noErrors);
+             else if (error || !p || size <= 0 || size_t(size) > maxBuffer || pbo)
                  event(0xffffffffu);
              else {
                  Packet record(21, t, level, fmt, w, h, border, size, token);
@@ -2435,7 +2562,9 @@ GL_EVENT(glTexSubImage3D,
           GLenum fmt, GLenum type, const void *p),
          (t, level, x, y, z, w, h, d, fmt, type, p),
          texture3D(t, level, 0, x, y, z, w, h, d, 0, fmt, type, p, true))
-GL_EVENT(glActiveTexture, (GLenum t), (t), if (graphics) {
+GL_EVENT(glActiveTexture, (GLenum t), (t), if (commands() && GLenum(state(GL_ACTIVE_TEXTURE)) != t) {
+             Packet(0, t, uint64_t(1), uint32_t(GL_INVALID_ENUM));
+         } else if (graphics) {
              recordGL(0, t);
              activeTexture = t;
          })
@@ -2529,7 +2658,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDrawBuffers);
     HOOK(glBlitFramebuffer);
     if (!std::strcmp(name, "glGetError") &&
-        (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE")))
+        (std::getenv("MTK_GLES_BLIT_PROBE") || std::getenv("MTK_GLES_COPY_PROBE") ||
+         std::getenv("MTK_GLES_MIPMAP_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);

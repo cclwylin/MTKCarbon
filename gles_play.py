@@ -852,6 +852,25 @@ class Player:
                 args = s.take(4)[: len(fmt)]
             else:
                 args = [s.get(t if t in ("i", "f") else "I") for t in fmt]
+            errors = s.get("Q")
+            if errors and op in (0, 0x35, 90):
+                # A failed pixel-store call must leave the unpack state intact.
+                expected = s.get()
+                key = args[0]
+                if op == 0:
+                    valid = expected == 0x500 and (
+                        key == 0xFFFFFFFF or key == 0x84C0 + c.binding(0x8B4D))
+                elif op == 0x35:
+                    valid = (key == 0 and expected == 0x500) or (
+                        key in (0xDE1, 0x8513) and expected == 0x502)
+                else:
+                    offset = key in (0xD02, 0xD03, 0xD04, 0xCF2, 0xCF3, 0xCF4, 0x806D, 0x806E)
+                    alignment = key in (0xD05, 0xCF5)
+                    valid = (key == 0 and expected == 0x500) or (expected == 0x501 and (
+                        (offset and args[1] < 0) or (alignment and args[1] not in (1, 2, 4, 8))))
+                require(errors == 1 and valid, f"invalid gl{name} error")
+                self.buffer_probe_error("gl" + name, fmt, args, expected)
+                return
             if op == 0xEF:
                 c.divisors[args[0]] = args[1]
             if op == 90 and args[0] == 0xCF5:
@@ -878,7 +897,6 @@ class Player:
             if op == 39:
                 c.enabled.discard(args[0])
             c.fn("gl" + name, fmt)(*args)
-            errors = s.get("Q")
             if errors:
                 expected = s.get()
                 # Deleting the active GL_ANY_SAMPLES_PASSED query ends it.
@@ -1104,6 +1122,8 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
+        elif op in (0x17, 0x18):
+            self.copy_texture_probe(op)
         elif op == 0x95:  # glBlitFramebuffer
             args = s.get("8i2I")
             errors = s.get("Q")
@@ -1650,6 +1670,14 @@ class Player:
             # Allocate in the replay namespace just as for an explicit glGen*.
             errors = s.get("Q")
             if errors:
+                if op == 6:
+                    expected = s.get()
+                    invalid_target = target in (0, 0x8D40) and expected == 0x500
+                    mismatch = target in (0xDE1, 0x8513, 0x806F, 0x8C1A, 0x9009) and expected == 0x502
+                    require(errors == 1 and objects.get(obj) and (invalid_target or mismatch),
+                            "invalid glBindTexture error")
+                    self.buffer_probe_error("glBindTexture", "uu", (target, objects[obj]), expected)
+                    return
                 invalid = {4: (0xFFFFFFFF, 0x8D41), 5: (0xFFFFFFFF, 0x8D40)}
                 require(not obj and target in invalid.get(op, ()) and errors == 1
                         and s.get() == 0x500, "recorded GL object binding error")
@@ -2162,6 +2190,33 @@ class Player:
         )
         self.reset_uniforms(key, program)
 
+    def copy_texture_probe(self, op):
+        sub = op == 0x18
+        fmt = "uiiiiiii" if sub else "uiuiiiii"
+        args = self.s.get(fmt.replace("u", "I"))
+        require(self.s.get("Q") == 1, "expected a single texture copy error")
+        expected = self.s.get()
+        target, level = args[:2]
+        w, h = args[6:8] if sub else args[5:7]
+        cube = 0x8515 <= target <= 0x851A
+        # A max-size probe must exceed the live limit before we let a
+        # potentially allocating call through the normal texture size cap.
+        if max(w, h) > 8192:
+            limit = self.ctx.binding(0x851C if cube else 0x0D33)
+            require(expected == 0x501 and 0 < limit < max(w, h), "unsafe texture copy size")
+        if (target != 0x0DE1 and not cube) or (not sub and not args[2]):
+            allowed = (0x500,)
+        elif (min(level, w, h) < 0 or (sub and min(args[2:4]) < 0)
+              or (not sub and (args[7] or (cube and w != h)))):
+            allowed = (0x501,)
+        else:
+            # Level limits, destination extent and read FBO state depend
+            # on the current context. Verify each actual error on the driver.
+            allowed = (0x501, 0x502, 0x506)
+        require(expected in allowed, "invalid texture copy error")
+        name = "glCopyTexSubImage2D" if sub else "glCopyTexImage2D"
+        self.buffer_probe_error(name, fmt, args, expected)
+
     def image(self, op):
         s, c = self.s, self.ctx
         if op in (0x133, 0x165, 0x325):
@@ -2215,28 +2270,36 @@ class Player:
                 0x6E: ("TexSubImage2D", "uiiiiiuu"),
                 0xDD: ("TexSubImage3D", "uiiiiiiiuu"),
             }[op]
-            args = s.get(f"{len(argspec)}I")
+            image_2d = op in (105, 0x6E)
+            args = s.get("I5iII" if image_2d else f"{len(argspec)}I")
             w, h, d = {
                 105: (args[3], args[4], 1),
                 0xDA: (args[3], args[4], args[5]),
                 0x6E: (args[4], args[5], 1),
                 0xDD: (args[5], args[6], args[7]),
             }[op]
-            require(
-                w <= 8192 and h <= 8192 and d <= 2048 and w * h * d <= 64 << 20,
-                "texture extent",
-            )
             token = s.get("Q")
             data = None
             # NULL texture allocation consumes no client pixels. With a PBO,
             # however, zero is a real byte offset, so still enforce the layout.
-            if token or c.bindings.get(0x88EC):
+            unpack = c.bindings.get(0x88EC)
+            if token or unpack:
                 require(not c.unpack_offsets, "nontrivial texture unpack layout")
-            if c.bindings.get(0x88EC):
+            if unpack:
                 if token:
                     require(not s.blob(), "unexpected pixel buffer payload")
                 data = token
-            elif token:
+            if image_2d and (unpack or not token):
+                count = s.get("Q")
+                if count:
+                    require(count == 1, "unexpected texture error count")
+                    self.image_2d_error(name, args, data, s.get())
+                    return
+            require(
+                0 <= w <= 8192 and 0 <= h <= 8192 and d <= 2048 and w * h * d <= 64 << 20,
+                "texture extent",
+            )
+            if token and not unpack:
                 fmt, kind = args[-2:]
                 if fmt == 0x1901:
                     require(kind == 0x1401, "invalid stencil upload type")
@@ -2283,16 +2346,17 @@ class Player:
                     (h * d - 1) * stride + w * size <= len(data) <= h * d * stride,
                     "texture upload extent",
                 )
-            else:
-                require(
-                    op in (105, 0xDA) or w * h * d == 0,
-                    "missing texture subimage payload",
-                )
+            elif not unpack:
+                require(op in (105, 0xDA) or w * h * d == 0, "missing texture subimage payload")
+            if image_2d and token and not unpack:
+                require(not s.get("Q"), "recorded texture upload error")
             c.fn("gl" + name, argspec + "p")(*args, data)
             if op == 105 and args[0] == 0x0DE1:
                 live = c.binding(0x8069)  # GL_TEXTURE_BINDING_2D
                 if live:
                     c.levels_2d.setdefault(live, {})[args[1]] = w, h
+            if image_2d:
+                return
         elif op in (0x15, 0x16, 0x9B, 0x9C):
             require(not c.unpack_offsets, "nontrivial texture unpack layout")
             name, fmt = {
@@ -2301,14 +2365,16 @@ class Player:
                 0x9B: ("CompressedTexImage3D", "uiuiiiii"),
                 0x9C: ("CompressedTexSubImage3D", "uiiiiiiiui"),
             }[op]
-            args = s.get(f"{len(fmt)}I")
-            require(args[-1] <= 128 << 20, "oversized compressed texture")
+            args = s.get("IiIiiii" if op == 0x15 else f"{len(fmt)}I")
+            token = s.get("Q")
+            if op == 0x15 and not token:
+                return self.compressed_image_2d_null(args)
+            require(0 <= args[-1] <= 128 << 20, "oversized compressed texture")
             if op in (0x9B, 0x9C):
                 w, h, d = args[3:6] if op == 0x9B else args[5:8]
                 require(args[0] in (0x806F, 0x8C1A, 0x9009) and w <= 8192
                         and h <= 8192 and d <= 2048 and (op != 0x9B or args[6] == 0),
                         "invalid compressed texture dimensions")
-            token = s.get("Q")
             if c.bindings.get(0x88EC):
                 if op in (0x9B, 0x9C):
                     require(token + args[-1] <= c.buffer_sizes.get(c.bindings[0x88EC], 0),
@@ -2413,6 +2479,114 @@ class Player:
                 s.tag(c.fn("glCheckFramebufferStatus", "u", U)(target))
             return
         s.take(8)
+
+    def image_2d_error(self, name, args, data, expected):
+        """Validate a rejected NULL upload or PBO offset before calling Mesa."""
+        c = self.ctx
+        target, level, *params, fmt, kind = args
+        sub = name == "TexSubImage2D"
+        if sub:
+            x, y, w, h = params
+            internal_format = border = 0
+        else:
+            internal_format, w, h, border = params
+            x = y = 0
+        face = 0x8515 <= target <= 0x851A
+        limit = c.binding(0x851C if face else 0x0D33)
+        require((target in (0, 0xDE1) or face) and limit > 0 and max(x, y) <= 8192 and
+                (max(w, h) <= 8192 or (not sub and max(w, h) == limit + 1)),
+                "unsafe texture probe extent")
+        key = c.bindings.get(0x88EC)
+        mapped = key and c.mapped and c.mapped[0] == 0x88EC
+        capacity = c.buffer_sizes.get(key, 0)
+        if key:
+            # A nonzero token can only be passed to GL as a real buffer offset.
+            require(c.binding(0x88EF) and 0 <= data <= 128 << 20 and fmt == 0x1908
+                    and kind in (0x1401, 0x8033, 0x8034) and 0 < min(w, h)
+                    and max(w, h) <= 8192 and not c.unpack_offsets, "unsafe unpack probe")
+            size = 4 if kind == 0x1401 else 2
+            stride = (w * size + c.unpack_alignment - 1) & -c.unpack_alignment
+            require(mapped or (size == 2 and data % 2)
+                    or data + stride * (h - 1) + w * size > capacity, "valid unpack transfer")
+            reason = 0x502
+        elif not target or not kind or fmt == 4:
+            reason = 0x500
+        elif (not 0 <= level < limit.bit_length() or min(w, h, x, y) < 0 or border
+              or (not sub and (max(w, h) > limit >> level or (face and w != h)))):
+            reason = 0x501
+        elif ((fmt == 0x1908 and kind == 0x8363)
+              or (fmt == 0x1907 and kind in (0x8033, 0x8034, 0x8368))
+              or (internal_format == 0x1907 and fmt == 0x1908)
+              or (internal_format, fmt, kind) == (0x8D70, 0x8D99, 0x1404)):
+            reason = 0x502
+        else:
+            # Passing NULL for an in-bounds subimage may dereference it.
+            # Check the actual image before replaying a storage-dependent error.
+            require(sub and target == 0xDE1, "unexpected texture probe")
+            query = c.fn("glGetTexLevelParameteriv", "uiup")
+            width, height, internal = I(), I(), I()
+            for field, value in ((0x1000, width), (0x1001, height), (0x1003, internal)):
+                query(target, level, field, C.byref(value))
+            if internal.value in (0x1908, 0x8058) and (fmt, kind) in (
+                    (0x8D99, 0x1405), (0x1907, 0x1406)):
+                reason = 0x502
+            else:
+                require(width.value and height.value and (x + w > width.value or y + h > height.value),
+                        "in-bounds null subimage")
+                reason = 0x501
+        require(expected == reason, "unexpected texture probe error")
+        self.unpack_probe_error("gl" + name, "uiiiiiuup", (*args, data), expected, mapped, capacity)
+
+    def compressed_image_2d_null(self, args):
+        """Validate null data (or unpack buffer offset zero) before replaying a probe."""
+        s, c = self.s, self.ctx
+        t, level, fmt, w, h, border, size = args
+        name, sig = "glCompressedTexImage2D", "uiuiiiip"
+        count = s.get("Q")
+        if not count:
+            require(0 <= size <= 128 << 20, "oversized compressed texture")
+            c.fn(name, sig)(*args, None)
+            return
+        require(count == 1, "unexpected compressed texture error count")
+        expected = s.get()
+        face = 0x8515 <= t <= 0x851A
+        limit = c.binding(0x851C if face else 0x0D33)
+        # A deliberately oversized level has no payload. Never waive the
+        # upload limit for a level the current driver could actually allocate.
+        require(size <= 128 << 20 or max(w, h) > limit, "oversized compressed texture")
+        key = c.bindings.get(0x88EC)
+        capacity = c.buffer_sizes.get(key, 0)
+        mapped = key and c.mapped and c.mapped[0] == 0x88EC
+        if (not face and t != 0xDE1) or fmt in (0, 0x1908, 0x8814):
+            reason = 0x500
+        elif (not 0 <= level < limit.bit_length() or min(w, h, size) < 0 or border
+              or max(w, h) > limit >> level or (face and w != h)):
+            reason = 0x501
+        else:
+            if 0x9270 <= fmt <= 0x9279:  # EAC / ETC2
+                block = 16 if fmt in (0x9272, 0x9273, 0x9278, 0x9279) else 8
+                invalid = size != ((w + 3) // 4) * ((h + 3) // 4) * block
+            else:
+                require(0x93B0 <= fmt <= 0x93BD or 0x93D0 <= fmt <= 0x93DD,
+                        "unexpected compressed probe format")
+                invalid = size % 16 or (w == h == 1 and size != 16)
+            require(invalid or (key and (mapped or size > capacity)), "valid compressed upload")
+            reason = 0x501 if invalid else 0x502
+        require(expected == reason, "unexpected compressed texture error")
+        self.unpack_probe_error(name, sig, (*args, None), expected, mapped, capacity)
+
+    def unpack_probe_error(self, name, sig, args, expected, mapped, capacity):
+        c = self.ctx
+        # The player normally postpones write mappings until glUnmapBuffer.
+        if mapped:
+            _, base, length, access = c.mapped
+            require(access == 2 and base + length <= capacity, "invalid unpack mapping")
+            require(c.fn("glMapBufferRange", "uqqu", P)(*c.mapped), "unpack remap failed")
+        try:
+            self.buffer_probe_error(name, sig, args, expected)
+        finally:
+            if mapped:
+                require(c.fn("glUnmapBuffer", "u", B)(0x88EC), "unpack unmap failed")
 
     def patch_buffer(self, target, offset, source):
         key = self.ctx.bindings.get(target)
@@ -2595,7 +2769,7 @@ class Player:
                 objects, kind = c.textures, "Textures"
             generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
-            if op in (28, 49, 29, 50, 31, 51) and n == 0xFFFFFFFF and not p:
+            if op in (28, 49, 29, 50, 31, 51, 33, 52) and n == 0xFFFFFFFF and not p:
                 require(s.get("QI") == (1, 0x501), "invalid negative buffer count error")
                 name = ("glGen" if generate else "glDelete") + kind
                 self.buffer_probe_error(name, "ip", (-1, None), 0x501)
