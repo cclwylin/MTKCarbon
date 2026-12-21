@@ -1,62 +1,62 @@
 {
-  "updated_utc": "2026-12-21T21:53:53Z",
+  "updated_utc": "2026-12-21T22:08:02Z",
   "totals": {
     "native": {
       "eligible": 3264267,
-      "processed": 1563826,
-      "complete_qpa": 1563822,
-      "pass": 664949,
+      "processed": 1576370,
+      "complete_qpa": 1576366,
+      "pass": 677493,
       "not_supported": 897972,
       "slow_skipped": 4,
       "fail": 707,
       "warnings": 194,
       "other": 0,
-      "pending": 1700441,
+      "pending": 1687897,
       "catalogue": 3335832,
       "excluded": 71565
     },
     "cross": {
-      "checked": 122202,
-      "both": 105390,
-      "mtk_only": 1030,
-      "no_reference": 13201,
-      "pending_native_pass": 542747,
-      "pvr_to_mtk": 107958,
-      "mtk_to_pvr": 105394,
+      "checked": 122922,
+      "both": 105930,
+      "mtk_only": 1052,
+      "no_reference": 13359,
+      "pending_native_pass": 554571,
+      "pvr_to_mtk": 108498,
+      "mtk_to_pvr": 105934,
       "one_direction": 2572,
-      "neither": 13210,
-      "worker_pending": 542747,
-      "new_native_pass": 0
+      "neither": 13368,
+      "worker_pending": 554315,
+      "new_native_pass": 256
     }
   },
   "apis": {
     "Vulkan": {
       "native": {
         "eligible": 3163559,
-        "processed": 1463118,
-        "complete_qpa": 1463117,
-        "pass": 570007,
+        "processed": 1475662,
+        "complete_qpa": 1475661,
+        "pass": 582551,
         "not_supported": 892526,
         "slow_skipped": 1,
         "fail": 558,
         "warnings": 26,
         "other": 0,
-        "pending": 1700441,
+        "pending": 1687897,
         "catalogue": 3229764,
         "excluded": 66205
       },
       "cross": {
-        "checked": 101019,
-        "both": 91222,
-        "mtk_only": 1030,
+        "checked": 101197,
+        "both": 91378,
+        "mtk_only": 1052,
         "no_reference": 6195,
-        "pending_native_pass": 468988,
-        "pvr_to_mtk": 93790,
-        "mtk_to_pvr": 91226,
+        "pending_native_pass": 481354,
+        "pvr_to_mtk": 93946,
+        "mtk_to_pvr": 91382,
         "one_direction": 2572,
         "neither": 6195,
-        "worker_pending": 468988,
-        "new_native_pass": 0
+        "worker_pending": 481098,
+        "new_native_pass": 256
       }
     },
     "GLES": {
@@ -75,44 +75,44 @@
         "excluded": 5360
       },
       "cross": {
-        "checked": 21183,
-        "both": 14168,
+        "checked": 21725,
+        "both": 14552,
         "mtk_only": 0,
-        "no_reference": 7006,
-        "pending_native_pass": 73759,
-        "pvr_to_mtk": 14168,
-        "mtk_to_pvr": 14168,
+        "no_reference": 7164,
+        "pending_native_pass": 73217,
+        "pvr_to_mtk": 14552,
+        "mtk_to_pvr": 14552,
         "one_direction": 0,
-        "neither": 7015,
-        "worker_pending": 73759,
+        "neither": 7173,
+        "worker_pending": 73217,
         "new_native_pass": 0
       }
     }
   },
-  "updated_taipei": "2026-12-22T05:53:53+08:00",
+  "updated_taipei": "2026-12-22T06:08:02+08:00",
   "snapshot_sources": {
-    "vk_cross": "2026-12-21T21:53:52Z",
-    "gles_cross": "2026-12-21T21:53:53Z",
-    "vk": "2026-12-21T21:53:48Z",
-    "gles": "2026-12-21T21:51:03Z"
+    "vk_cross": "2026-12-21T22:07:58Z",
+    "gles_cross": "2026-12-21T22:08:02Z",
+    "vk": "2026-12-21T22:07:59Z",
+    "gles": "2026-12-21T22:06:52Z"
   },
   "verified_outputs": {
-    "Vulkan": 410807,
-    "Vulkan_mtk_only_readbacks": 3090,
+    "Vulkan": 411275,
+    "Vulkan_mtk_only_readbacks": 3156,
     "Vulkan_bda_placement_cases": 2524,
-    "GLES_typed_cases": 3087,
-    "GLES_typed_bytes": 516205232,
-    "GLES_images": 60205
+    "GLES_typed_cases": 3307,
+    "GLES_typed_bytes": 533344208,
+    "GLES_images": 61657
   },
   "vk_cross_status": {
     "no_readback": 6195,
-    "pass": 91222,
+    "pass": 91378,
     "cross_error": 2572,
-    "mtk_only": 1030
+    "mtk_only": 1052
   },
   "gles_cross_status": {
-    "NoReference": 7006,
-    "Both": 14168,
+    "NoReference": 7164,
+    "Both": 14552,
     "DriverTiming": 9
   },
   "vendor_recording_failures": [
@@ -28980,27 +28980,27 @@
   ],
   "pause_requested": false,
   "delta": {
-    "since_utc": "2026-12-21T21:29:08Z",
+    "since_utc": "2026-12-21T21:53:53Z",
     "totals": {
-      "processed": 25088,
-      "pass": 16732,
-      "checked": 1806,
-      "both": 1364,
-      "mtk_only": 192
+      "processed": 12544,
+      "pass": 12544,
+      "checked": 720,
+      "both": 540,
+      "mtk_only": 22
     },
     "apis": {
       "Vulkan": {
-        "processed": 25088,
-        "pass": 16732,
-        "checked": 921,
-        "both": 729,
-        "mtk_only": 192
+        "processed": 12544,
+        "pass": 12544,
+        "checked": 178,
+        "both": 156,
+        "mtk_only": 22
       },
       "GLES": {
         "processed": 0,
         "pass": 0,
-        "checked": 885,
-        "both": 635,
+        "checked": 542,
+        "both": 384,
         "mtk_only": 0
       }
     }
