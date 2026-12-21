@@ -597,6 +597,16 @@ DRAW_APIS = {
     **BASE_VERTEX_APIS,
 }
 
+# ES 3.2 texture buffers use sized single-, two-, three- and four-channel
+# formats. Three-channel buffers allow only the 32-bit component formats.
+TEXTURE_BUFFER_FORMATS = frozenset({
+    0x8229, 0x822B, *range(0x822D, 0x823D),  # R, RG
+    0x8815, 0x8D83, 0x8D71,                 # RGB
+    0x8058, 0x881A, 0x8814, 0x8D8E, 0x8D88, 0x8D82, 0x8D7C, 0x8D76, 0x8D70,
+})
+TEXTURE_BUFFER_QUERIES = (0x8C2D, 0x919D, 0x919E)  # data store binding, offset, size
+
+
 TEXTURE_PARAMETERS = {
     106: ("glTexParameterf", "f"), 107: ("glTexParameterfv", "f"),
     108: ("glTexParameteri", "i"), 109: ("glTexParameteriv", "i"),
@@ -1225,20 +1235,28 @@ class Player:
             require(target in (0x8D40, 0x8CA8, 0x8CA9) and 0x9310 <= pname <= 0x9314
                     and param >= 0 and not errors, "invalid framebuffer default")
             c.fn("glFramebufferParameteri", "uui")(target, pname, param)
-        elif op in (0x103, 0x42, 0x10D):
-            # Each of these layer or sample counts is a single GLint.
+        elif op in (0x21B, 0x21C):
+            self.texture_buffer(op)
+        elif op in (0x103, 0x42, 0x10D, 0x10C):
+            # These layer, sample and texture buffer queries return one scalar.
             target = s.get()
-            args = (target, s.get("i")) if op == 0x10D else (target,)
+            args = (target, s.get("i")) if op in (0x10C, 0x10D) else (target,)
             pname, out, errors = s.get("IQQ")
             query, fmt, param = {
                 0x103: ("glGetFramebufferParameteriv", "uup", 0x9312),
                 0x42: ("glGetRenderbufferParameteriv", "uup", 0x8CAB),
                 0x10D: ("glGetTexLevelParameteriv", "uiup", 0x9106),
+                0x10C: ("glGetTexLevelParameterfv", "uiup", None),
             }[op]
-            require(pname == param and out and not errors, f"invalid {query} parameters")
+            buffer_query = (op in (0x10C, 0x10D) and pname in TEXTURE_BUFFER_QUERIES
+                            and target in (0x0DE1, 0x8C2A) and args[1] == 0)
+            require((pname == param or buffer_query) and out and not errors, f"invalid {query} parameters")
             require(s.get("Q") == 1, f"invalid {query} result length")
-            expected = s.get("i")
-            value = I(~expected)
+            expected = s.get("f" if op == 0x10C else "i")
+            if buffer_query and pname == 0x8C2D and expected:
+                require(expected in c.buffers, "unknown queried texture buffer")
+                expected = c.buffers[expected]
+            value = F(float("nan")) if op == 0x10C else I(~expected)
             c.fn(query, fmt)(*args, pname, C.byref(value))
             require(value.value == expected, f"{query} result differs from capture")
         elif op == 0x3E:
@@ -1737,6 +1755,51 @@ class Player:
         else:
             self.shader(op)
         c.check()
+
+    def texture_buffer(self, op):
+        s, c = self.s, self.ctx
+        target, internal, key = s.get("III")
+        region = s.get("qq") if op == 0x21C else ()
+        require(not s.get("Q") and target == 0x8C2A and internal in TEXTURE_BUFFER_FORMATS,
+                "invalid texture buffer parameters")
+        require(key and key in c.buffers and c.buffer_sizes.get(key)
+                and c.binding(0x8C2C) in c.textures.values(),
+                "missing texture buffer or texture")
+        if region:
+            offset, size = region
+            alignment = c.binding(0x919F)
+            require(alignment and offset >= 0 and offset % alignment == 0 and size > 0
+                    and offset + size <= c.buffer_sizes[key], "invalid texture buffer range")
+            c.fn("glTexBufferRange", "uuuqq")(target, internal, c.buffers[key], offset, size)
+        else:
+            c.fn("glTexBuffer", "uuu")(target, internal, c.buffers[key])
+
+    def texture_buffer_upload(self, offset, length, access, token, initial):
+        """A dEQP texture buffer map modifies an input. It is not an image readback."""
+        s, c = self.s, self.ctx
+        target = 0x8C2A
+        key = c.bindings.get(target)
+        require(key and token and key in c.buffers and c.binding(target) == c.buffers[key]
+                and offset + length <= c.buffer_sizes.get(key, 0)
+                and (access == 3 or (access & 2 and not access & ~0x2E))
+                and (not initial or (access == 3 and len(initial) == length)),
+                "invalid texture buffer mapping")
+        # The CTS checks for errors between mapping and unmapping. No GL
+        # command that might change the source binding may intervene.
+        if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+            require(s.get("IQI") == (0x0200003C, 0, 0), "texture buffer map error")
+        require(s.get() in (0x02000311, 0x020000EE) and s.get() == target, "texture buffer unmap")
+        upload = s.blob(limit=length)
+        require(len(upload) == length and s.get("QI") == (0, 1), "invalid texture buffer upload")
+        ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, access)
+        require(ptr, "texture buffer map failed")
+        try:
+            if initial:
+                require(C.string_at(ptr, length) == initial, "texture buffer mapped input differs")
+            C.memmove(ptr, bytes(upload), length)
+        finally:
+            require(c.fn("glUnmapBuffer", "u", B)(target), "texture buffer unmap failed")
+        self.patch_buffer(target, offset, upload)
 
     def texture_parameter(self, op):
         s, c = self.s, self.ctx
@@ -3206,6 +3269,7 @@ class Player:
                     0x88EB,
                     0x88EC,
                     0x8C8E,
+                    0x8C2A,
                     0x8F36,
                     0x8F37,
                 ),
@@ -3297,6 +3361,7 @@ class Player:
                     0x88EB,
                     0x88EC,
                     0x8C8E,
+                    0x8C2A,
                     0x8F36,
                     0x8F37,
                 )
@@ -3311,10 +3376,10 @@ class Player:
             # An element buffer can be reallocated via a copy target. Cached
             # index bounds belong to the allocation, not the binding target.
             c.index_bounds.pop(key, None)
-            # GLES 3.0 allows a store allocated through either pixel buffer
-            # target or UNIFORM_BUFFER to be rebound for vertex/index uploads.
+            # A store allocated through a pixel, uniform or texture buffer
+            # binding can be rebound for vertex/index uploads.
             if target in (0x8892, 0x8893, 0x8F3F, 0x8F36, 0x8F37, 0x8C8E,
-                          0x88EB, 0x88EC, 0x8A11):
+                          0x88EB, 0x88EC, 0x8A11, 0x8C2A):
                 c.buffer_data[key] = data if data else bytearray(size)
             else:
                 c.buffer_data.pop(key, None)
@@ -3340,12 +3405,13 @@ class Player:
                     0x8893,
                     0x88EC,
                     0x8C8E,
+                    0x8C2A,
                     0x8F36,
                     0x8F37,
                 )
                 and 0 <= offset and offset + length <= 128 << 20
                 and 0 < length <= 16 << 20
-                and (access == 1 or access & 3 == 2)
+                and (access == 1 or access & 3 == 2 or (target == 0x8C2A and access == 3))
                 and not c.mapped,
                 "unsupported storage map",
             )
@@ -3353,6 +3419,8 @@ class Player:
             # The recorder may have embedded a copy of the read mapping.
             # Consume its extent only. Return bytes from the replay device.
             captured = s.blob()
+            if target == 0x8C2A:
+                return self.texture_buffer_upload(offset, length, access, _token, captured)
             if os.getenv("MTK_GLES_BUFFER_READ") == "1":
                 return self.read_uploaded_buffer(target, offset, length, access, _token, captured)
             if self.mapped_queries(

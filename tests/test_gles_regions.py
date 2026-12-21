@@ -61,6 +61,18 @@ class ShaderEnvironmentTests(unittest.TestCase):
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
             self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
 
+    def test_texture_cube_array_and_buffer_shaders_preserve_es32(self):
+        prefix = "dEQP-GLES31.functional.texture."
+        for case in ("format.unsized.alpha_cube_array_pot", "format.sized.cube_array.rgba32f_pot",
+                     "format.buffer.r8_pot", "texture_buffer.render.as_vertex_array.buffer_size_512"):
+            with self.subTest(case=case):
+                env = cross_environment(prefix + case)
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+        for case in ("filtering.cube_array.formats.rgba8_nearest", "gather.basic.2d.rgba8"):
+            self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + case))
+        self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment("dEQP-GLES3.functional.texture.format.buffer"))
+
     def test_glsl_320_keeps_native_extensions(self):
         prefix = "dEQP-GLES31.functional."
         for stage in ("geometry", "tess_control", "tess_eval", "compute"):

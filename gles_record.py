@@ -14,7 +14,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from gles_play import DRAW_APIS, TEXTURE_PARAMETERS, texture_parameter_error
+from gles_play import (
+    DRAW_APIS, TEXTURE_BUFFER_FORMATS, TEXTURE_BUFFER_QUERIES, TEXTURE_PARAMETERS,
+    texture_parameter_error,
+)
 from writer import field, pack
 
 LAYER = Path(__file__).resolve().parent / "native/libgles.so"
@@ -309,6 +312,23 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             if length < 12 or length % 4 or end > len(log) or log[offset + 11] != 2:
                 raise ValueError("invalid GLES packet")
             op = struct.unpack_from("<I", log, offset + 8)[0] & 0xFFFFFF
+            if op in (0x21B, 0x21C):
+                if length != (24 if op == 0x21B else 40) or any(log[end-8:end]):
+                    raise ValueError("invalid texture buffer packet")
+                target, internal, name = struct.unpack_from("<III", log, offset + 12)
+                if target != 0x8C2A or internal not in TEXTURE_BUFFER_FORMATS or not name:
+                    raise ValueError("invalid texture buffer attachment")
+                if op == 0x21C:
+                    start, count = struct.unpack_from("<qq", log, offset + 24)
+                    if start < 0 or count <= 0 or start + count > 128 << 20:
+                        raise ValueError("invalid texture buffer range")
+            if op in (0x10C, 0x10D):
+                if length != 44:
+                    raise ValueError("invalid texture buffer query size")
+                target, level, pname, ptr, errors, count = struct.unpack_from("<IiIQQQ", log, offset + 12)
+                if (target not in (0x0DE1, 0x8C2A) or level or pname not in TEXTURE_BUFFER_QUERIES
+                        or not ptr or errors or count != 1):
+                    raise ValueError("invalid texture buffer query")
             if buffer_read and op == 3:
                 if length != 20 or any(log[end-8:end]):
                     raise ValueError("invalid buffer read binding")

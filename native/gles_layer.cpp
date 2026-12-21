@@ -521,7 +521,7 @@ bool bufferTarget(GLenum target) {
            target == GL_ATOMIC_COUNTER_BUFFER || target == GL_DISPATCH_INDIRECT_BUFFER ||
            target == GL_PIXEL_PACK_BUFFER || target == GL_PIXEL_UNPACK_BUFFER || target == GL_ARRAY_BUFFER ||
            target == GL_ELEMENT_ARRAY_BUFFER || target == GL_DRAW_INDIRECT_BUFFER ||
-           target == GL_TRANSFORM_FEEDBACK_BUFFER;
+           target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_TEXTURE_BUFFER;
 }
 struct Mapping {
     GLenum target;
@@ -1043,7 +1043,10 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
                                       (probe || target == GL_ARRAY_BUFFER ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
                                       GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
-    bool writing = (access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess);
+    // A texture-buffer read/modify/write is an upload. Only the committed
+    // bytes at unmap belong in the capture, not a second readback.
+    bool writing = ((access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess)) ||
+                   (target == GL_TEXTURE_BUFFER && access == (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT));
     if (!ptr || offset < 0 || length <= 0 || size_t(length) > maxBuffer ||
         (access != GL_MAP_READ_BIT && !writing) || mapped.address) {
         event(0xffffffffu);
@@ -1729,6 +1732,7 @@ extern "C" void GL_APIENTRY glCopyBufferSubData(GLenum src, GLenum dst, GLintptr
         case GL_PIXEL_PACK_BUFFER: return GL_PIXEL_PACK_BUFFER_BINDING;
         case GL_PIXEL_UNPACK_BUFFER: return GL_PIXEL_UNPACK_BUFFER_BINDING;
         case GL_TRANSFORM_FEEDBACK_BUFFER: return GL_TRANSFORM_FEEDBACK_BUFFER_BINDING;
+        case GL_TEXTURE_BUFFER: return GL_TEXTURE_BUFFER_BINDING;
         case GL_UNIFORM_BUFFER: return GL_UNIFORM_BUFFER_BINDING;
         default: return GL_NONE;
         }
@@ -2090,7 +2094,7 @@ GL_EVENT(glGenBuffers, (GLsizei n, GLuint *ids), (n, ids), names(49, n, ids, tru
 GL_EVENT(glDeleteBuffers, (GLsizei n, const GLuint *ids), (n, ids), names(28, n, ids, false))
 GL_EVENT(glBindBuffer, (GLenum target, GLuint id), (target, id),
          if (id || graphics || target == GL_ARRAY_BUFFER || target == GL_ELEMENT_ARRAY_BUFFER ||
-             target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER ||
+             target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER || target == GL_TEXTURE_BUFFER ||
              target == GL_PIXEL_UNPACK_BUFFER || (pboBound && target == GL_PIXEL_PACK_BUFFER))
              recordGL(3, target, id);
          if (target == GL_PIXEL_PACK_BUFFER) pboBound = id != 0)
@@ -2208,6 +2212,36 @@ GL_EVENT(
         }
     } if (id || textureBound || graphics) recordGL(6, t, id);
     textureBound = id != 0)
+// A buffer texture references a buffer object by name, independent of
+// glBindBuffer(GL_TEXTURE_BUFFER). Keep that relationship across uploads.
+#define TEX_BUFFER_EVENTS(suffix)                                                                  \
+    GL_EVENT(glTexBuffer##suffix, (GLenum t, GLenum fmt, GLuint id), (t, fmt, id),                 \
+             recordGL(0x21b, t, fmt, id))                                                          \
+    GL_EVENT(glTexBufferRange##suffix,                                                             \
+             (GLenum t, GLenum fmt, GLuint id, GLintptr offset, GLsizeiptr size),                  \
+             (t, fmt, id, offset, size), recordGL(0x21c, t, fmt, id, int64_t(offset), int64_t(size)))
+TEX_BUFFER_EVENTS()
+TEX_BUFFER_EVENTS(EXT)
+TEX_BUFFER_EVENTS(OES)
+#undef TEX_BUFFER_EVENTS
+template <class T>
+static void textureBufferQuery(unsigned op, GLenum t, GLint level, GLenum pname, const T *value) {
+    // dEQP checks the initial zero value on a 2D texture first.
+    if (!commands() || (t != GL_TEXTURE_BUFFER && t != GL_TEXTURE_2D) || level != 0 ||
+        (pname != GL_TEXTURE_BUFFER_DATA_STORE_BINDING && pname != GL_TEXTURE_BUFFER_OFFSET &&
+         pname != GL_TEXTURE_BUFFER_SIZE))
+        return;
+    if (!value) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet packet(op, t, level, pname, token, noErrors);
+    packet.blob(value, 1, sizeof(T));
+}
+GL_EVENT(glGetTexLevelParameterfv, (GLenum t, GLint level, GLenum pname, GLfloat *value),
+         (t, level, pname, value), textureBufferQuery(0x10c, t, level, pname, value))
+GL_EVENT(glGetTexLevelParameteriv, (GLenum t, GLint level, GLenum pname, GLint *value),
+         (t, level, pname, value), textureBufferQuery(0x10d, t, level, pname, value))
 // Only the API under test is followed by glGetError. Setup can use
 // other upload APIs without a query, so leave their packets alone.
 static bool textureProbe(const char *name) {
@@ -3082,6 +3116,14 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glGenTextures);
     HOOK(glDeleteTextures);
     HOOK(glBindTexture);
+    HOOK(glTexBuffer);
+    HOOK(glTexBufferEXT);
+    HOOK(glTexBufferOES);
+    HOOK(glTexBufferRange);
+    HOOK(glTexBufferRangeEXT);
+    HOOK(glTexBufferRangeOES);
+    HOOK(glGetTexLevelParameterfv);
+    HOOK(glGetTexLevelParameteriv);
     HOOK(glTexStorage2D);
     HOOK(glTexStorage2DMultisample);
     HOOK(glTexParameteri);
