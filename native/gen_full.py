@@ -53,18 +53,24 @@ VkPhysicalDeviceVulkan14Features
 VkPhysicalDevice4444FormatsFeaturesEXT
 VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT
 VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT
+VkPhysicalDeviceBlendOperationAdvancedFeaturesEXT
 VkPhysicalDeviceBorderColorSwizzleFeaturesEXT
 VkPhysicalDeviceColorWriteEnableFeaturesEXT
 VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR
 VkPhysicalDeviceConditionalRenderingFeaturesEXT
+VkPhysicalDeviceCooperativeMatrix2FeaturesNV
+VkPhysicalDeviceCooperativeMatrixFeaturesKHR
 VkPhysicalDeviceCustomBorderColorFeaturesEXT
+VkPhysicalDeviceDepthBiasControlFeaturesEXT
 VkPhysicalDeviceDepthClipControlFeaturesEXT
 VkPhysicalDeviceDepthClipEnableFeaturesEXT
 VkPhysicalDeviceDescriptorBufferFeaturesEXT
 VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT
 VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT
+VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT
 VkPhysicalDeviceImage2DViewOf3DFeaturesEXT
 VkPhysicalDeviceImageSlicedViewOf3DFeaturesEXT
+VkPhysicalDeviceImageViewMinLodFeaturesEXT
 VkPhysicalDeviceLegacyVertexAttributesFeaturesEXT
 VkPhysicalDeviceMaintenance4Features
 VkPhysicalDeviceMaintenance5Features
@@ -88,13 +94,16 @@ VkPhysicalDeviceRobustness2FeaturesEXT
 VkPhysicalDeviceShaderAtomicFloat2FeaturesEXT
 VkPhysicalDeviceShaderAtomicFloatFeaturesEXT
 VkPhysicalDeviceShaderClockFeaturesKHR
+VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT
 VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR
+VkPhysicalDeviceShaderQuadControlFeaturesKHR
 VkPhysicalDeviceShaderRelaxedExtendedInstructionFeaturesKHR
 VkPhysicalDeviceShaderReplicatedCompositesFeaturesEXT
 VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT
 VkPhysicalDeviceTexelBufferAlignmentFeaturesEXT
 VkPhysicalDeviceTransformFeedbackFeaturesEXT
 VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT
+VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR
 VkPhysicalDeviceSamplerYcbcrConversionFeatures VkSamplerYcbcrConversionInfo
 VkPhysicalDeviceYcbcr2Plane444FormatsFeaturesEXT
 VkPhysicalDeviceYcbcrImageArraysFeaturesEXT
@@ -129,6 +138,29 @@ def canonical(table, n):
     while table[n].get("alias"):
         n = table[n].get("alias")
     return n
+
+
+# dEQP enables these features on newer lavapipe. Keep older registries
+# buildable, and resolve promoted EXT aliases before reading their members.
+new_features = """
+VkPhysicalDeviceCopyMemoryIndirectFeaturesKHR
+VkPhysicalDeviceMaintenance9FeaturesKHR
+VkPhysicalDeviceMaintenance10FeaturesKHR
+VkPhysicalDeviceShaderUntypedPointersFeaturesKHR
+VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR
+VkPhysicalDeviceZeroInitializeDeviceMemoryFeaturesEXT
+""".split()
+# PVRCarbon 2026 R2 writes just the original sType after a nested
+# placeholder for these features. Keep normal MTK recordings lossless.
+carbon_omitted_features = {
+    "VkPhysicalDeviceDescriptorHeapFeaturesEXT": 1000135009,
+    "VkPhysicalDeviceDeviceAddressCommandsFeaturesKHR": 1000318006,
+    "VkPhysicalDeviceMaintenance11FeaturesKHR": 1000657000,
+    "VkPhysicalDeviceMultisampledRenderToSwapchainFeaturesEXT": 1000616000,
+    "VkPhysicalDevicePrimitiveRestartIndexFeaturesEXT": 1000678000,
+}
+extensions.extend(t for t in (*new_features, *carbon_omitted_features) if t in types)
+extensions = [canonical(types, t) for t in extensions]
 
 
 def skip_record(name):
@@ -212,8 +244,11 @@ def manifest_nodes():
             condition = 'm.has("VK_AMDX_shader_enqueue", VK_AMDX_SHADER_ENQUEUE_SPEC_VERSION)'
         elif name in manifest_extensions:
             condition = f'm.has("{name}")'
-        elif name in ("VK_VERSION_1_1", "VK_VERSION_1_2", "VK_VERSION_1_3", "VK_VERSION_1_4"):
-            condition = "api >= " + name.replace("VK_VERSION_", "VK_API_VERSION_")
+        elif (source.tag == "feature" and "vulkan" in source.get("api", "").split(",")
+              and source.get("number") in ("1.1", "1.2", "1.3", "1.4")):
+            # Recent registries split each core version into base, compute
+            # and graphics sections sharing the same API version number.
+            condition = "api >= VK_API_VERSION_" + source.get("number").replace(".", "_")
         else:
             continue
         for item in source.findall("require/type"):
@@ -662,6 +697,19 @@ def writer():
         tag = fields(types[t])[0].get("values")
         # Querying more device properties must not widen the set of inputs
         # accepted for application commands. Their player has its own codec.
+        if t in carbon_omitted_features:
+            print(f"""  case {tag}: {{
+    const char *compat = std::getenv("MTK_FULL_PVR_2026_R2");
+    if (compat && std::strcmp(compat, "1") == 0 && !e.inManifest) {{
+      e.put(uint32_t(0xefffffff));
+      chain(e, p->pNext);
+      e.put(p->sType);
+    }} else {{
+      pack(e, *reinterpret_cast<const {t}*>(p));
+    }}
+    return true;
+  }}""")
+            continue
         guard = "" if t in extensions else "if (!e.inManifest) return false; "
         print(f"  case {tag}: {guard}pack(e,*reinterpret_cast<const {t}*>(p)); return true;")
     print("  default: return false; } }")

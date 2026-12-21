@@ -463,6 +463,9 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                     VK_LAYER_PATH=f"{ROOT}/native:{args.out}/{kind}",
                     VK_INSTANCE_LAYERS="VK_LAYER_MTK_full:" + LAYER,
                     MTK_FULL_LOG=work / "events",
+                    # The 2026 R2 player accepts only its own feature
+                    # placeholders for five newer vkCreateDevice nodes.
+                    MTK_FULL_PVR_2026_R2="1",
                 )
             )
             if tag == "pvr" and bda_placement:

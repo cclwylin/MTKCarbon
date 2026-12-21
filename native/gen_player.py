@@ -5,6 +5,7 @@ import sys
 
 from gen_full import (
     canonical,
+    carbon_omitted_features,
     commands,
     decl,
     descriptor_members,
@@ -64,6 +65,7 @@ VkPhysicalDeviceFragmentShadingRatePropertiesKHR
 VkPhysicalDeviceShaderObjectPropertiesEXT
 """.split()
 )
+extensions = [canonical(types, t) for t in extensions]
 structures = shapes(
     names
     + [
@@ -149,6 +151,8 @@ def command(n):
     args = ", ".join(m.findtext("name") for m in params)
     if frame_api:
         print(f"void {n}(Stream& s) {{")
+        # Frame projects call these functions directly without the replay loop.
+        print(f"  s.op = {opcodes[n]:#x};")
     else:
         print(f"case {opcodes[n]:#x}: {{")
     print(f'  s.name="{n}";')
@@ -393,6 +397,21 @@ print("static void* read_chain(Stream& s) { if(!s.get<uint64_t>()) return nullpt
 print('  s.require(++s.depth<128,"extension chain too deep"); void* result=nullptr;')
 print("  switch(s.peek<uint32_t>()) {")
 print("  case 47: case 48: s.skip(4); break;")
+print("""  case 0xefffffff: {
+    // Carbon 2026 R2 emits a marker, the rest of the chain, then only
+    // the original sType. No feature values were captured for this node.
+    s.require(s.op == 0x0400000b, "unexpected device feature marker");
+    s.skip(4);
+    result = read_chain(s);
+    switch (s.get<uint32_t>()) {
+""")
+for name, tag in carbon_omitted_features.items():
+    print(f"      case {tag}: // {name}")
+print("""        break;
+      default: throw std::runtime_error("unknown omitted device feature");
+    }
+    break;
+  }""")
 for t in extensions:
     tag = fields(types[t])[0].get("values")
     print(f"  case {tag}: result=read_object<{t}>(s); break;")
@@ -407,7 +426,7 @@ else:
 for n in names:
     command(n)
 if frame_api:
-    print("void auxiliary(Stream& s, uint32_t op) { switch(op) {")
+    print("void auxiliary(Stream& s, uint32_t op) { s.op = op; switch(op) {")
 print("""
 case 0x04000000: {
     s.name="vkCreateInstance";
