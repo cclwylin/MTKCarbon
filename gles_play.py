@@ -1015,6 +1015,8 @@ class Player:
             0x10B,
         ):
             self.buffers(op)
+        elif op == 0x9D:
+            self.copy_buffer()
         elif op in (0xF6, 0x107, 0x134, 0x135):
             self.pipeline(op)
         elif op in (0x8E, 0x92, 0x93, 0xF8, 0x327):
@@ -2223,6 +2225,39 @@ class Player:
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
 
+    def copy_buffer(self, mapped=None):
+        s, c = self.s, self.ctx
+        args = s.get("IIqqq")
+        src, dst, start, offset, size = args
+        require((src, dst) == (0x8F36, 0x8F37) and
+                all(-128 << 20 <= n <= 128 << 20 for n in args[2:]), "invalid copy parameters")
+        a, b = c.bindings.get(src), c.bindings.get(dst)
+        errors = s.get("Q")
+        expected = 0
+        if not a or not b or mapped in (src, dst):
+            expected = 0x502
+        else:
+            require(a in c.buffer_sizes and b in c.buffer_sizes, "unknown copy capacity")
+            if (min(start, offset, size) < 0 or start + size > c.buffer_sizes[a]
+                    or offset + size > c.buffer_sizes[b]
+                    or (a == b and abs(start - offset) < size)):
+                expected = 0x501
+        if expected:
+            require(errors == 1 and s.get() == expected, "wrong copy error")
+            self.buffer_probe_error("glCopyBufferSubData", "uuqqq", args, expected)
+            return
+        require(not errors and not c.mapped, "unexpected copy failure or mapping")
+        # Keep tracked vertex/index bytes and cached bounds coherent.
+        source = c.buffer_data.get(a)
+        if b in c.buffer_data:
+            require(source is not None and start + size <= len(source), "unknown copy source")
+        c.fn("glCopyBufferSubData", "uuqqq")(*args)
+        c.check()
+        if b in c.buffer_data:
+            self.patch_buffer(dst, offset, source[start:start + size])
+        else:
+            c.index_bounds.pop(b, None)
+
     def clear_buffer(self, op, name, fmt, args, errors):
         if not errors:
             self.ctx.fn(name, fmt)(*args)
@@ -2541,6 +2576,7 @@ class Player:
                     0x88EC,
                     0x8C8E,
                     0x8F36,
+                    0x8F37,
                 )
                 and offset + length <= 128 << 20
                 and 0 < length <= 16 << 20
@@ -2556,7 +2592,28 @@ class Player:
                 target, offset, length, access, errors, _token, captured
             ):
                 return
-            require(target != 0x8F36, "unsupported copy read mapping")
+            if target in (0x8F36, 0x8F37):
+                key = c.bindings.get(target)
+                require(key and _token and not errors and (offset, length, access) == (0, 4, 1)
+                        and len(captured) in (0, length) and length <= c.buffer_sizes.get(key, 0),
+                        "unsupported copy read mapping")
+                ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, access)
+                require(ptr, "copy map failed")
+                try:
+                    data = C.string_at(ptr, length)
+                    require(not captured or data == captured, "copy control bytes differ")
+                    if path := os.getenv("MTK_GLES_DEBUG_MAP"):
+                        with Path(path).open("ab") as trace:
+                            trace.write(data)
+                    s.tag(0x0200009D)
+                    self.copy_buffer(mapped=target)
+                    if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                        require(s.get("IQI") == (0x0200003C, 0, 0x502), "unexpected mapped copy error")
+                    require(s.get() in (0x02000311, 0x020000EE) and s.get() == target
+                            and not s.blob(limit=0) and s.get("QI") == (0, 1), "invalid copy unmap")
+                finally:
+                    require(c.fn("glUnmapBuffer", "u", B)(target), "copy unmap failed")
+                return
             if target == 0x88EB and access == 1:
                 pending = c.pack_read
                 require(

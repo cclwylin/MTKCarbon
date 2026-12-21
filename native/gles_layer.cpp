@@ -482,7 +482,9 @@ bool stateMap(GLenum target) {
                        target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_UNIFORM_BUFFER);
 }
 bool bufferTarget(GLenum target) {
-    return stateMap(target) || target == GL_SHADER_STORAGE_BUFFER || target == GL_UNIFORM_BUFFER ||
+    const bool copyProbe = (target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER) &&
+                           std::getenv("MTK_GLES_DEBUG_MAP");
+    return stateMap(target) || copyProbe || target == GL_SHADER_STORAGE_BUFFER || target == GL_UNIFORM_BUFFER ||
            target == GL_ATOMIC_COUNTER_BUFFER || target == GL_DISPATCH_INDIRECT_BUFFER ||
            target == GL_PIXEL_PACK_BUFFER || target == GL_PIXEL_UNPACK_BUFFER || target == GL_ARRAY_BUFFER ||
            target == GL_ELEMENT_ARRAY_BUFFER || target == GL_DRAW_INDIRECT_BUFFER ||
@@ -930,8 +932,9 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     // The negative subdata probe maps uninitialized storage only to provoke
     // GL_INVALID_OPERATION. Keep the bytes for an independent control check.
     if (const char *path = std::getenv("MTK_GLES_DEBUG_MAP"); path && *path &&
-        target == GL_ARRAY_BUFFER && !offset && length == 5 && access == GL_MAP_READ_BIT &&
-        !graphics && !compute) {
+        ((target == GL_ARRAY_BUFFER && length == 5) ||
+         ((target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER) && length == 4)) &&
+        !offset && access == GL_MAP_READ_BIT && !graphics && !compute) {
         FILE *out = std::fopen(path, "ab");
         if (!out || std::fwrite(ptr, 1, length, out) != size_t(length) || std::fclose(out))
             std::abort();
@@ -1402,6 +1405,31 @@ GL_EVENT(glDrawElementsInstanced,
 GL_EVENT(glDrawRangeElements,
          (GLenum mode, GLuint start, GLuint end, GLsizei n, GLenum type, const void *p),
          (mode, start, end, n, type, p), drawRangeElements(mode, start, end, n, type, p))
+extern "C" void GL_APIENTRY glCopyBufferSubData(GLenum src, GLenum dst, GLintptr from,
+                                                 GLintptr to, GLsizeiptr n) {
+    gl<decltype(&glCopyBufferSubData)>("glCopyBufferSubData")(src, dst, from, to, n);
+    if (!commands()) return;
+    if (src != GL_COPY_READ_BUFFER || dst != GL_COPY_WRITE_BUFFER) {
+        event(0xffffffffu);
+        return;
+    }
+    Packet record(0x9d, src, dst, int64_t(from), int64_t(to), int64_t(n));
+    const GLint a = state(src), b = state(dst);
+    if (!a || !b || (mapped.address && (mapped.target == src || mapped.target == dst))) {
+        record.fields(uint64_t(1), uint32_t(GL_INVALID_OPERATION));
+        return;
+    }
+    auto get = gl<decltype(&glGetBufferParameteri64v)>("glGetBufferParameteri64v");
+    GLint64 r = 0;
+    GLint64 w = 0;
+    get(src, GL_BUFFER_SIZE, &r);
+    get(dst, GL_BUFFER_SIZE, &w);
+    if (from < 0 || to < 0 || n < 0 || from > r || to > w || n > r - from || n > w - to ||
+        (a == b && from < to + n && to < from + n))
+        record.fields(uint64_t(1), uint32_t(GL_INVALID_VALUE));
+    else
+        record.append(noErrors);
+}
 GL_EVENT(glBufferSubData, (GLenum t, GLintptr start, GLsizeiptr size, const void *p),
          (t, start, size, p), if (commands() && size) {
              if (!p && (t == GL_ARRAY_BUFFER || t == 0xffffffffu)) {
@@ -1661,6 +1689,7 @@ GL_EVENT(glGenBuffers, (GLsizei n, GLuint *ids), (n, ids), names(49, n, ids, tru
 GL_EVENT(glDeleteBuffers, (GLsizei n, const GLuint *ids), (n, ids), names(28, n, ids, false))
 GL_EVENT(glBindBuffer, (GLenum target, GLuint id), (target, id),
          if (id || graphics || target == GL_ARRAY_BUFFER || target == GL_ELEMENT_ARRAY_BUFFER ||
+             target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER ||
              target == GL_PIXEL_UNPACK_BUFFER || (pboBound && target == GL_PIXEL_PACK_BUFFER))
              recordGL(3, target, id);
          if (target == GL_PIXEL_PACK_BUFFER) pboBound = id != 0)
@@ -2154,6 +2183,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDeleteVertexArraysOES);
     HOOK(glDrawRangeElements);
     HOOK(glBufferSubData);
+    HOOK(glCopyBufferSubData);
     HOOK(glBindAttribLocation);
     HOOK(glDrawArrays);
     HOOK(glDrawElements);

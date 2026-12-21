@@ -504,7 +504,7 @@ def cross(args, name):
         # glBufferData(NULL) followed by a read map sets up an illegal update.
         # Compare this control separately from any rendered or computed result.
         debug_map = (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and
-                     name.endswith(".buffer.buffer_sub_data"))
+                     name.endswith((".buffer.buffer_sub_data", ".buffer.copy_buffer_sub_data")))
         map_stages = ("observed", "mtk_play", "mtk_record")
 
         def run(stage, command, variables):
@@ -797,7 +797,8 @@ def cross(args, name):
             row["mtk_to_pvr"] = "CaptureError"
         if debug_map:
             controls = [path / (stage + ".map") for stage in map_stages]
-            if (all(p.is_file() and p.stat().st_size == 5 for p in controls)
+            expected_size = 8 if name.endswith(".buffer.copy_buffer_sub_data") else 5
+            if (all(p.is_file() and p.stat().st_size == expected_size for p in controls)
                     and len({p.read_bytes() for p in controls}) == 1):
                 row["debug_map_control_sha256"] = digest(controls[0])
             else:

@@ -101,3 +101,44 @@ class NegativeBuffers(unittest.TestCase):
         self.calls["glBindBufferRange"].assert_called_once_with(0x8A11, 0, 41, 0, 8)
         self.assertEqual(self.ctx.bindings[0x8A11], 1)
         self.assertEqual(stream.get(), 0x0200003C)
+
+
+class CopyBufferTests(unittest.TestCase):
+    def setUp(self):
+        self.player = Player.__new__(Player)
+        self.driver = {"glGetError": Mock(), "glCopyBufferSubData": Mock()}
+        self.ctx = self.player.ctx = SimpleNamespace(
+            bindings={0x8F36: 1, 0x8F37: 2}, buffer_sizes={1: 8, 2: 8},
+            buffer_data={1: b"01234567", 2: bytes(8)}, index_bounds={2: {}}, mapped=None,
+            check=Mock(), fn=lambda name, *_: self.driver[name],
+        )
+
+    def copy(self, start, offset, size, error=0, **kw):
+        s = self.player.s = Stream.__new__(Stream)
+        s.pos = 0
+        s.data = struct.pack("<IIqqqQ", 0x8F36, 0x8F37, start, offset, size, int(bool(error)))
+        if error:
+            s.data += struct.pack("<IIQI", error, 0x0200003C, 0, error)
+        self.driver["glGetError"].return_value = error
+        self.player.copy_buffer(**kw)
+
+    def test_success_and_failed_copy_preserve_shadow(self):
+        self.copy(1, 4, 4)
+        self.assertEqual(self.ctx.buffer_data[2], bytes(4) + b"1234")
+        self.assertNotIn(2, self.ctx.index_bounds)
+        for args in ((-1, 0, 4), (0, -1, 4), (0, 0, -4), (0, 5, 4), (5, 0, 4)):
+            self.copy(*args, 0x501)
+        self.copy(0, 0, 4, 0x502, mapped=0x8F36)
+        self.assertEqual(self.ctx.buffer_data[2], bytes(4) + b"1234")
+        self.ctx.bindings[0x8F37] = 1
+        self.copy(0, 1, 4, 0x501)
+        self.assertEqual(self.ctx.buffer_data[1], b"01234567")
+        self.copy(0, 4, 4)
+        self.assertEqual(self.ctx.buffer_data[1], b"01230123")
+
+    def test_wrong_copy_error_is_rejected_before_dispatch(self):
+        with self.assertRaisesRegex(ValueError, "wrong copy error"):
+            self.copy(0, -1, 4, 0x502)
+        with self.assertRaisesRegex(ValueError, "unexpected copy failure"):
+            self.copy(0, 0, 4, 0x501)
+        self.driver["glCopyBufferSubData"].assert_not_called()
