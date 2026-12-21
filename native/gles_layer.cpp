@@ -1602,12 +1602,16 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
     if (baseVertex || first < 0 || count < 1 || count > maxDrawCount ||
         (indexSize != 1 && indexSize != 2 && indexSize != 4))
         return false;
+    const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+    const bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
+    // A plain draw still fetches instance zero for every nonzero divisor.
+    // The -1 sentinel selects a non-instanced opcode, not a negative span.
+    const int instanceCount = instances < 0 ? 1 : instances;
     // With an element buffer and client vertex arrays, indices is an offset.
     // Fetch the real index span after the draw before walking host addresses.
     std::vector<GLubyte> indexCopy;
     if (buffered) {
-        const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
-        if (!version || !std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3."))
+        if (!es3)
             return false;
         indexCopy.resize(size_t(count) * indexSize);
         auto map = gl<decltype(&glMapBufferRange)>("glMapBufferRange");
@@ -1619,12 +1623,8 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
             return false;
         indices = indexCopy.data();
     }
-    bool restart = false;
-    if (indices) {
-        const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
-        if (version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3."))
-            restart = gl<decltype(&glIsEnabled)>("glIsEnabled")(GL_PRIMITIVE_RESTART_FIXED_INDEX);
-    }
+    const bool restart = indices && es3 &&
+                         gl<decltype(&glIsEnabled)>("glIsEnabled")(GL_PRIMITIVE_RESTART_FIXED_INDEX);
     const uint32_t restartIndex = UINT32_MAX >> (8 * (4 - indexSize));
     constexpr size_t maxSpan = 16u << 20;
     auto get = gl<decltype(&glGetVertexAttribiv)>("glGetVertexAttribiv");
@@ -1641,24 +1641,26 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
             return false;
         const size_t step = stride ? size_t(stride) : width;
         GLint divisor = 0;
-        if (instances > 0)
+        if (es3 || instances > 0)
             get(i, GL_VERTEX_ATTRIB_ARRAY_DIVISOR, &divisor);
         if (divisor < 0)
             return false;
-        const size_t begin = range ? range->start : 0;
+        // The declared index range applies only to per-vertex attributes.
+        const bool ranged = range && !divisor;
+        const size_t begin = ranged ? range->start : 0;
         const size_t origin = divisor ? 0 : size_t(first);
         // Client attributes are tightly packed on the wire. Both the skip
         // and the stored extent use element width, not the application stride.
         packet.fields(i, uint64_t(origin + begin) * width);
         std::vector<GLubyte> vertices;
-        if (range) {
+        if (ranged) {
             // PowerVR sizes client arrays by the declared index range. Fill
             // holes with zeros and only fetch vertices actually referenced.
             if (range->end >= maxSpan / width)
                 return false;
             vertices.resize((size_t(range->end) - begin + 1) * width);
         }
-        const int used = divisor ? (instances - 1) / divisor + 1 : count;
+        const int used = divisor ? (instanceCount - 1) / divisor + 1 : count;
         for (int k = 0; k < used; ++k) {
             uint32_t key = k;
             if (indices && !divisor) {
@@ -1667,7 +1669,7 @@ bool appendClients(Packet &packet, GLint first, GLsizei count, const GLubyte *in
                 if (restart && key == restartIndex)
                     continue;
             }
-            if ((range && (key < range->start || key > range->end)) ||
+            if ((ranged && (key < range->start || key > range->end)) ||
                 origin + key > (maxSpan - width) / step || key >= maxSpan / width)
                 return false;
             const size_t offset = (origin + key) * step;
