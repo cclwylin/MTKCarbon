@@ -34,6 +34,63 @@ static void VKAPI_CALL subresource(VkDevice, VkImage, const VkImageSubresource *
 }
 
 static bool resolved = false;
+static VkResult VKAPI_CALL createPass2(VkDevice, const VkRenderPassCreateInfo2 *info,
+                                       const VkAllocationCallbacks *, VkRenderPass *out) {
+    assert(info->attachmentCount == 1 && info->subpassCount == 1);
+    *out = reinterpret_cast<VkRenderPass>(0x1234);
+    return VK_SUCCESS;
+}
+
+// Carbon 0.17 uses different core/KHR opcodes and the same nested layout.
+static void stencilLayouts(VkDevice device, const void *table, FILE *file) {
+    VkAttachmentDescriptionStencilLayout stencil{};
+    stencil.sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_STENCIL_LAYOUT;
+    stencil.stencilInitialLayout = VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL;
+    stencil.stencilFinalLayout = VK_IMAGE_LAYOUT_STENCIL_READ_ONLY_OPTIMAL;
+    VkAttachmentDescription2 attachment{};
+    attachment.sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
+    attachment.pNext = &stencil;
+    attachment.format = VK_FORMAT_D24_UNORM_S8_UINT;
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    attachment.initialLayout = attachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    VkAttachmentReferenceStencilLayout layout{};
+    layout.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_STENCIL_LAYOUT;
+    layout.stencilLayout = VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference2 ref{};
+    ref.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2;
+    ref.pNext = &layout;
+    ref.layout = attachment.initialLayout;
+    VkSubpassDescription2 sub{};
+    sub.sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2;
+    sub.pDepthStencilAttachment = &ref;
+    VkRenderPassCreateInfo2 info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2;
+    info.attachmentCount = info.subpassCount = 1;
+    info.pAttachments = &attachment;
+    info.pSubpasses = &sub;
+    for (bool khr : {false, true}) {
+        const char *name = khr ? "vkCreateRenderPass2KHR" : "vkCreateRenderPass2";
+        full_layer::dispatch().devices[table].commands[name] =
+            reinterpret_cast<PFN_vkVoidFunction>(createPass2);
+        auto create = reinterpret_cast<PFN_vkCreateRenderPass2>(generated(name));
+        VkRenderPass pass{};
+        auto start = std::ftell(file);
+        assert(create && create(device, &info, nullptr, &pass) == VK_SUCCESS);
+        uint32_t words[78];
+        assert(std::ftell(file) == start + 312);
+        assert(std::fseek(file, start, SEEK_SET) == 0);
+        assert(std::fread(words, 1, sizeof words, file) == sizeof words);
+        assert(words[0] == (khr ? 0x04000134u : 0x04000175u));
+        assert(words[5] == info.sType && words[14] == attachment.sType);
+        assert(words[17] == stencil.sType && words[20] == stencil.stencilInitialLayout);
+        assert(words[21] == stencil.stencilFinalLayout && words[36] == sub.sType);
+        assert(words[52] == ref.sType && words[55] == layout.sType);
+        assert(words[58] == layout.stencilLayout && words[60] == ref.layout);
+        assert(words[75] == VK_SUCCESS && words[76] == 0x1234 && words[77] == 0);
+        assert(std::fseek(file, 0, SEEK_END) == 0);
+    }
+}
+
 static void VKAPI_CALL resolveImage(VkCommandBuffer, VkImage, VkImageLayout,
                                     VkImage, VkImageLayout, uint32_t count,
                                     const VkImageResolve *regions) {
@@ -168,6 +225,7 @@ int main() {
     assert(packet[12] == 2 && packet[13] == 0);
     static_assert(sizeof(VkImageResolve) == 68);
     assert(std::memcmp(packet + 14, regions, sizeof regions) == 0);
+    stencilLayouts(device, table, s.file);
     std::fclose(s.file);
     s.file = nullptr;
 
