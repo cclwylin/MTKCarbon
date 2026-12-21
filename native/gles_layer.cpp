@@ -1299,8 +1299,7 @@ static void uniformArray(uint32_t code, GLint location, GLsizei count, const voi
                          unsigned components, int transpose = -1, const GLuint *program = nullptr) {
     if (!commands() || !count || location == -1)
         return;
-    if (!data || count < 0 || unsigned(count) > 65536 / components ||
-        transpose > (program ? 1 : 0)) {
+    if (!data || count < 0 || unsigned(count) > 65536 / components || transpose > 1) {
         event(0xffffffffu);
         return;
     }
@@ -2151,6 +2150,11 @@ PROGRAM_MATRIX(glProgramUniformMatrix4x3fv, 0x131, 12)
 
 GL_EVENT(glUniform1ui, (GLint location, GLuint value), (location, value),
          recordGL(0xdf, location, value))
+GL_EVENT(glUniform2ui, (GLint i, GLuint x, GLuint y), (i, x, y), recordGL(0xe1, i, x, y))
+GL_EVENT(glUniform3ui, (GLint i, GLuint x, GLuint y, GLuint z), (i, x, y, z),
+         recordGL(0xe3, i, x, y, z))
+GL_EVENT(glUniform4ui, (GLint i, GLuint x, GLuint y, GLuint z, GLuint w), (i, x, y, z, w),
+         recordGL(0xe5, i, x, y, z, w))
 GL_EVENT(glUniformBlockBinding, (GLuint program, GLuint index, GLuint slot), (program, index, slot),
          recordGL(0xe7, program, index, slot))
 GL_EVENT(glMemoryBarrier, (GLbitfield flags), (flags), recordGL(0x10f, flags))
@@ -3028,6 +3032,9 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glUniformMatrix4x2fv);
     HOOK(glUniformMatrix4x3fv);
     HOOK(glUniform1ui);
+    HOOK(glUniform2ui);
+    HOOK(glUniform3ui);
+    HOOK(glUniform4ui);
     HOOK(glUniformBlockBinding);
 #define HOOK_PROGRAM_UNIFORMS(suffix)                                                              \
     HOOK(glProgramUniform1##suffix); HOOK(glProgramUniform1##suffix##v);                           \

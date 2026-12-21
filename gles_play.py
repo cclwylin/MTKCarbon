@@ -251,7 +251,10 @@ class Context:
         self.uniform_locations = {}
         self.uniform_names = {}
         self.uniform_writes = {}
+        self.uniform_arrays = {}
         self.array_bindings = {}
+        self.shaders_without_bindings = set()
+        self.program_shaders = {}
         self.program_binary = None
         self.mapped = None
         self.arrays = {}
@@ -266,10 +269,24 @@ class Context:
         self.pack_read = None
         self.debug_tokens = (0, 0)
 
-    def uniform_location(self, loc):
+    def uniform_target(self, loc):
         # A nonzero glUseProgram overrides the pipeline's active program.
         program = self.bound_program or self.active_programs.get(self.bound_pipeline, 0)
-        return self.uniform_locations.get((program, loc), I(loc).value)
+        return self.objects.get(program), self.uniform_locations.get((program, loc), I(loc).value)
+
+    def remember_uniform(self, program, location, kind, data, count=1, transpose_columns=0):
+        if not program or location < 0 or not count:
+            return
+        width = len(data) // count
+        writes = self.uniform_writes.setdefault(program, {})
+        for i in range(count):
+            item = data[i * width:(i + 1) * width]
+            if transpose_columns:
+                # The original upload stays row-major. glGetUniform* returns
+                # each matrix in column-major order, including nonsquare ones.
+                item = b"".join(item[j:j + 4] for col in range(transpose_columns)
+                                for j in range(4 * col, width, 4 * transpose_columns))
+            writes[location + i] = (kind, item)
 
     def bind_array(self, key):
         self.vertex_state[self.vao] = (
@@ -1004,21 +1021,25 @@ class Player:
                 actual = c.fn("glGetAttribLocation", "up", I)(c.objects[program], name)
                 require(actual == I(loc).value, "different shader attribute location")
             else:
-                c.uniform_names[program, loc] = name.value
-                c.uniform_locations[program, loc] = c.fn(
-                    "glGetUniformLocation", "up", I
-                )(c.objects[program], name)
+                actual = c.fn("glGetUniformLocation", "up", I)(c.objects[program], name)
+                # A recorded -1 is a no-op even if this driver found a slot.
+                if loc != 0xFFFFFFFF:
+                    c.uniform_names[program, loc] = name.value
+                    c.uniform_locations[program, loc] = actual
         elif 0x111 <= op <= 0x131:
             self.program_uniform(op)
-        elif op in (0x6F, 0x73, 0x77, 0x7B, 0x71, 0x75, 0x79, 0x7D):
+        elif op in (0x6F, 0x73, 0x77, 0x7B, 0x71, 0x75, 0x79, 0x7D, 0xDF, 0xE1, 0xE3, 0xE5):
             loc = s.get()
-            kind = "i" if (op - 0x6F) & 2 else "f"
-            n = (op - 0x6F) // 4 + 1
-            values = [s.get(kind) for _ in range(n)]
-            c.fn(f"glUniform{n}{kind}", "i" + kind * n)(
-                c.uniform_location(loc), *values
-            )
-            s.take(8)
+            if op >= 0xDF:
+                n, kind = (op - 0xDF) // 2 + 1, "ui"
+            else:
+                n, kind = (op - 0x6F) // 4 + 1, "i" if (op - 0x6F) & 2 else "f"
+            data = s.take(n * 4)
+            values = struct.unpack("<" + ("I" if kind == "ui" else kind) * n, data)
+            require(not s.get("Q"), "recorded uniform error")
+            program, location = c.uniform_target(loc)
+            c.fn(f"glUniform{n}{kind}", "i" + ("u" if kind == "ui" else kind) * n)(location, *values)
+            c.remember_uniform(program, location, kind, data)
         elif op in (
             0x70,
             0x74,
@@ -1041,12 +1062,10 @@ class Player:
             require(token and count <= 4096, "unsupported GL uniform count")
             data = s.blob(4, 65536)
             require(len(data) == count * 4 * components, "GL uniform array length")
-            c.fn(f"glUniform{components}{kind}v", "iip")(
-                c.uniform_location(loc),
-                count,
-                C.create_string_buffer(data),
-            )
-            s.take(8)
+            require(not s.get("Q"), "recorded uniform error")
+            program, location = c.uniform_target(loc)
+            c.fn(f"glUniform{components}{kind}v", "iip")(location, count, C.create_string_buffer(data))
+            c.remember_uniform(program, location, kind, data, count)
         elif op in (0x7F, 0x80, 0x81, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED):
             dims = {
                 0x7F: (2, 2),
@@ -1062,25 +1081,16 @@ class Player:
             columns, rows = dims[op]
             loc, count, transpose, token = s.get("IIIQ")
             require(
-                token and count <= 1024 and transpose == 0,
+                token and count <= 1024 and transpose in (0, 1),
                 "unsupported GL matrix count or transpose",
             )
             data = s.blob(4, 65536)
             require(len(data) == columns * rows * count * 4, "GL matrix array length")
             dim = str(rows) if columns == rows else f"{columns}x{rows}"
-            c.fn(f"glUniformMatrix{dim}fv", "iibp")(
-                c.uniform_location(loc),
-                count,
-                transpose,
-                C.create_string_buffer(data),
-            )
-            s.take(8)
-        elif op == 0xDF:
-            loc, value = s.get("II")
-            c.fn("glUniform1ui", "iu")(
-                c.uniform_location(loc), value
-            )
-            s.take(8)
+            require(not s.get("Q"), "recorded uniform matrix error")
+            program, location = c.uniform_target(loc)
+            c.fn(f"glUniformMatrix{dim}fv", "iibp")(location, count, transpose, C.create_string_buffer(data))
+            c.remember_uniform(program, location, "f", data, count, columns if transpose else 0)
         elif op in (0xAA, 0xF5, 0x9A, 0xA1):
             self.sync(op)
         elif op == 0x10F:
@@ -1439,10 +1449,9 @@ class Player:
                     bytes(values) == expected.ljust(C.sizeof(values), bytes([fill])),
                     "uniform result differs",
                 )
-            if op == 0x4C and len(expected) == 4:
-                name = c.uniform_names.get((program, loc), b"")
-                if name.endswith(b"[0]"):
-                    c.array_bindings[program, name] = (location, int.from_bytes(expected, "little", signed=True))
+            name = c.uniform_names.get((program, loc), b"")
+            if name.endswith(b"[0]"):
+                c.array_bindings[program, name] = (location, loc, op, expected)
         elif op in (58, 61, 63):  # Boolean, float or integer query
             pname, out, errors = s.get("IQQ")
             if pname == 0x826D:  # GL_DEBUG_GROUP_STACK_DEPTH
@@ -2128,7 +2137,7 @@ class Player:
             "transform feedback varying differs",
         )
 
-    def link_interface(self):
+    def link_interface(self, arrays=None):
         """The link packet ends with tagged uniform/attribute/block tables."""
         s = self.s
         attributes = []
@@ -2153,9 +2162,11 @@ class Player:
                             s.blob(limit=4096)
                             s.take(32)
                 elif section == 0x44E:
-                    _kind, locations = s.get("IQ")
+                    kind, locations = s.get("IQ")
                     require(locations <= 65536, "too many GL uniform locations")
-                    s.take(locations * 4)
+                    slots = s.take(locations * 4)
+                    if arrays is not None and locations > 1:
+                        arrays[name] = (kind, slots)
                 else:
                     _kind, length, location = s.get("III")
                     # Built-in vertex inputs such as gl_InstanceID have no bindable location.
@@ -3561,6 +3572,7 @@ class Player:
         # Relinking also invalidates locations and array writes from the old executable.
         c = self.ctx
         c.uniform_writes.pop(program, None)
+        c.uniform_arrays.pop(key, None)
         for table in (c.uniform_locations, c.uniform_names, c.array_bindings):
             for entry in [entry for entry in table if entry[0] == key]:
                 del table[entry]
@@ -3583,9 +3595,7 @@ class Player:
                 require(not s.get("Q"), "recorded program uniform error")
                 arg = "u" if kind == "ui" else fmt
                 c.fn(name, "ui" + arg * width)(program, location, *values)
-                if location >= 0:
-                    raw = struct.pack("<" + fmt * width, *values)
-                    c.uniform_writes.setdefault(program, {})[location] = (kind, raw)
+                c.remember_uniform(program, location, kind, struct.pack("<" + fmt * width, *values))
                 return
             count, token = s.get("IQ")
             require(count <= 4096, "unsupported program uniform count")
@@ -3605,22 +3615,13 @@ class Player:
         require(not s.get("Q"), "recorded program uniform error")
         c.fn(name, fmt)(program, location, *args, C.create_string_buffer(data))
 
-        if location < 0:
-            return
-        writes = c.uniform_writes.setdefault(program, {})
-        for i in range(count):
-            item = data[4 * width * i:4 * width * (i + 1)]
-            if op >= 0x129 and transpose:
-                # Row-major uploads are queried in column-major order.
-                cols = int(dim[0])
-                item = b"".join(item[j:j + 4] for col in range(cols)
-                                for j in range(4 * col, 4 * width, 4 * cols))
-            writes[location + i] = (kind, item)
+        c.remember_uniform(program, location, kind, data, count,
+                           int(dim[0]) if op >= 0x129 and transpose else 0)
 
     def uniform_array_element(self, key, loc, location, op):
         # Carbon 2026 R2 sometimes records a zero count for u[1] and later.
-        # Require an explicit write or a verified layout binding for [0].
-        # Every element is compared with a fresh driver query above.
+        # Reconstruct only values justified by a write, a linked zero-initialized
+        # array or a verified layout binding. The caller checks every component.
         c = self.ctx
         program = c.objects[key]
         name = c.uniform_names.get((key, loc), b"")
@@ -3635,7 +3636,7 @@ class Player:
             require(element and write[0] == {0x4B: "f", 0x4C: "i", 0xC5: "ui"}[op],
                     "unverified uniform array element")
         else:
-            require(element and op == 0x4C and anchor and 0 <= anchor[1] < 65536,
+            require(element and anchor and anchor[2] == op,
                     "unverified uniform array element")
         get_location = c.fn("glGetUniformLocation", "up", I)
         start = get_location(program, first)
@@ -3650,11 +3651,26 @@ class Player:
         query(program, 1, C.byref(index), 0x8A37, C.byref(typ))  # GL_UNIFORM_TYPE
         require(element < size.value and typ.value, "uniform array index out of range")
         if not write:
+            live_base, recorded_base, _, first_result = anchor
+            require(live_base == start and start not in c.uniform_writes.get(program, {}),
+                    "unverified uniform array base")
+            linked = c.uniform_arrays.get(key, {}).get(base)
+            if linked and not any(first_result):
+                # The first element's full width and zero bits were verified by
+                # glGetUniform*v. Check both recorded and live array locations.
+                kind, slots = linked
+                require(kind == typ.value and len(slots) == 4 * size.value
+                        and struct.unpack_from("<I", slots)[0] == recorded_base
+                        and struct.unpack_from("<I", slots, 4 * element)[0] == loc,
+                        "uniform array link metadata mismatch")
+                return first_result
             # GLSL layout(binding=N) assigns consecutive units to sampler
             # and image array elements without a glProgramUniform write.
-            require(anchor[0] == start and typ.value in (0x8B5E, 0x8B5F, 0x904D, 0x904E),
+            unit = int.from_bytes(first_result, "little", signed=True)
+            require(op == 0x4C and len(first_result) == 4 and 0 <= unit < 65536
+                    and typ.value in (0x8B5E, 0x8B5F, 0x904D, 0x904E),
                     "unsupported uniform binding array")
-            return struct.pack("<i", anchor[1] + element)
+            return struct.pack("<i", unit + element)
         kind, data = write
         if 0x8B56 <= typ.value <= 0x8B59:  # GL_BOOL through GL_BOOL_VEC4
             fmt = {"f": "f", "i": "i", "ui": "I"}[kind]
@@ -3727,8 +3743,10 @@ class Player:
                     "unsupported shader stage",
                 )
                 obj = c.fn("glCreateShader", "u", U)(shader_type)
+                c.shaders_without_bindings.discard(obj)
             else:
                 obj = c.fn("glCreateProgram", "", U)()
+                c.program_shaders[obj] = set()
             s.take(8)
             key = s.get()
             require(obj and key, "could not create GL object")
@@ -3754,6 +3772,13 @@ class Player:
             sources = (C.c_char_p * count)(*texts)
             sizes = (I * count)(*map(len, texts))
             c.fn("glShaderSource", "uipp")(shader, count, sources, sizes)
+            # An implicit sampler array starts entirely at zero, whereas
+            # layout(binding=0) starts at zero and advances one unit per slot.
+            # Do not infer an implicit binding if any stage could specify one.
+            if b"binding" in b"".join(texts):
+                c.shaders_without_bindings.discard(shader)
+            else:
+                c.shaders_without_bindings.add(shader)
         elif op == 20:
             shader = object_id()
             s.take(8)
@@ -3779,9 +3804,13 @@ class Player:
             require(actual.value == len(expected) and ids[:actual.value] == expected,
                     "attached shader mismatch")
         elif op in (1, 37):
-            c.fn("glAttachShader" if op == 1 else "glDetachShader", "uu")(
-                object_id(), object_id()
-            )
+            program, shader = object_id(), object_id()
+            c.fn("glAttachShader" if op == 1 else "glDetachShader", "uu")(program, shader)
+            stages = c.program_shaders.setdefault(program, set())
+            if op == 1:
+                stages.add(shader)
+            else:
+                stages.discard(shader)
             s.take(8)
         elif op == 2:
             program = object_id()
@@ -3810,7 +3839,8 @@ class Player:
                 self.failed_link(key, program)
                 return
             require(result == 0x44C, "unknown program link result")
-            attributes = self.link_interface()
+            arrays = {}
+            attributes = self.link_interface(arrays)
             c.program_binary = None
             # A link table describes the resulting slots, not explicit bindings.
             # Injecting a redundant binding changes Mesa's serialized program.
@@ -3823,6 +3853,12 @@ class Player:
                 require(
                     self.link_matches(program, attributes), "program attribute mismatch"
                 )
+            if arrays:
+                stages = c.program_shaders.get(program)
+                if not stages or not stages.issubset(c.shaders_without_bindings):
+                    arrays = {name: info for name, info in arrays.items()
+                              if info[0] not in (0x8B5E, 0x8B5F, 0x8B60, 0x904D, 0x904E)}
+                c.uniform_arrays[key] = arrays
         elif op in (30, 32):
             if op == 30:
                 c.program_binary = None

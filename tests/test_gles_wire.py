@@ -273,7 +273,7 @@ class GLESWireTests(unittest.TestCase):
         calls = {"glLinkProgram": link, "glGetProgramiv": query, "glGetProgramInfoLog": log}
         player.ctx = SimpleNamespace(
             context=1, objects={1: 31}, program_binary=b"cached", bound_program=int(active),
-            uniform_locations={(1, 4): 8}, uniform_names={}, uniform_writes={31: {}},
+            uniform_locations={(1, 4): 8}, uniform_names={}, uniform_writes={31: {}}, uniform_arrays={},
             array_bindings={}, fn=lambda name, *_: calls[name], check=Mock(),
         )
         return player, link
@@ -353,6 +353,7 @@ class GLESWireTests(unittest.TestCase):
         ctx = player.ctx = SimpleNamespace(
             context=1, objects={1: 31, 2: 32}, program_binary=None,
             uniform_locations={(1, 3): 4, (2, 5): 7}, uniform_names={}, uniform_writes={}, array_bindings={},
+            uniform_arrays={},
             fn=lambda name, *_: calls[name], check=Mock()
         )
         get = struct.pack("<II4QIIQ", 1, 5, PTR, PTR, PTR, 0, 5, fmt, 5)
@@ -1287,11 +1288,12 @@ class GLESWireTests(unittest.TestCase):
         player = Player.__new__(Player)
         for stage in (0x8DD9, 0x8E88, 0x8E87):
             create = Mock(return_value=11)
-            player.ctx = SimpleNamespace(objects={}, fn=Mock(return_value=create))
+            player.ctx = SimpleNamespace(objects={}, fn=Mock(return_value=create), shaders_without_bindings={11})
             player.s = stream(words(stage, 0, 0, 7, 0x02000062))
             player.shader(26)
             create.assert_called_once_with(stage)
             self.assertEqual(player.ctx.objects, {7: 11})
+            self.assertFalse(player.ctx.shaders_without_bindings)
             self.assertEqual(player.s.get(), 0x02000062)
         player.s = stream(words(0x8E72, 0, 0, 7))
         with self.assertRaisesRegex(ValueError, "unsupported shader stage"):
