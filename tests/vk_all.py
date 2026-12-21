@@ -59,6 +59,14 @@ SPARSE_TRACE_EXCEPTIONS = (
 )
 
 
+# The 16 sparse buffer requirement probes create and destroy buffers, without
+# drawing. Mesa 25.0.7 faults while tracing buffer_subdata on sparse unmap.
+# Keep ordinary buffer, sparse image and multiplane image probes traced.
+SPARSE_BUFFER_REQUIREMENTS = re.compile(
+    r"dEQP-VK\.memory\.requirements\.(?:core|create_info|dedicated_allocation|extended)"
+    r"\.buffer\.sparse(?:_residency)?(?:_aliased)?"
+)
+
 # Only the 36 opaque-fd import cases crash Mesa 25.0.7 under Gallium
 # tracing. Keep tracing maintenance5 and the export-only controls.
 OPAQUE_FD_IMPORT = re.compile(
@@ -81,6 +89,7 @@ def needs_qpa_bounds(name):
     # controls still use tracing. A QPA bound can only rule out a slow draw.
     return (
         OPAQUE_FD_IMPORT.fullmatch(name) is not None
+        or SPARSE_BUFFER_REQUIREMENTS.fullmatch(name) is not None
         or name == "dEQP-VK.api.buffer.basic.max_size_sparse"
         or name == "dEQP-VK.dgc.ext.graphics.misc.sparse_vbo_token"
         or name.startswith(SPARSE_TRACE_EXCEPTIONS)

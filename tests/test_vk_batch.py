@@ -163,6 +163,25 @@ class BatchTests(unittest.TestCase):
         self.assertFalse(vk_all.needs_qpa_bounds(prefix + "zero"))
         self.assertFalse(vk_all.needs_qpa_bounds("dEQP-VK.other.create.binding"))
 
+    def test_sparse_buffer_requirements_bound_only_the_sixteen_native_probes(self):
+        prefix = "dEQP-VK.memory.requirements."
+        for method in ("core", "create_info", "dedicated_allocation", "extended"):
+            family = prefix + method + "."
+            names = [family + "buffer.sparse" + suffix for suffix in (
+                "", "_aliased", "_residency", "_residency_aliased",
+            )]
+            controls = [family + "buffer.regular", family + "image.sparse_tiling_optimal",
+                        family + "image.sparse_residency_aliased_tiling_optimal",
+                        names[-1] + "_other", prefix + "multiplane_image.sparse_optimal",
+                        prefix + "other.buffer.sparse"]
+            self.assertTrue(all(vk_all.needs_qpa_bounds(n) for n in names))
+            self.assertFalse(any(vk_all.needs_qpa_bounds(n) for n in controls))
+            self.assertTrue(all(vk_all.disposition(n) is None for n in names))
+            cases = list(enumerate(controls[:1] + names + controls[1:]))
+            self.assertEqual(vk_all.batch_length(cases), 1)
+            self.assertEqual(vk_all.batch_length(cases[1:]), 4)
+            self.assertEqual(vk_all.batch_length(cases, cross=True), len(cases))
+
     def test_sparse_memory_requirements_stay_separate_from_controls(self):
         prefix = "dEQP-VK.api.buffer_memory_requirements.create_"
         suffix = ".ext_mem_flags_excluded.method1.acc_struct_usage_bits"
