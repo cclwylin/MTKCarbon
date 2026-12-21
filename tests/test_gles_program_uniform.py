@@ -138,3 +138,33 @@ class ProgramUniformTests(unittest.TestCase):
         self.assertEqual(c.uniform_names, {})
         with self.assertRaisesRegex(ValueError, "empty uniform result"):
             self.replay(0x4B, absent)
+
+    def test_binding_layout_uses_verified_first_sampler_and_checks_each_unit(self):
+        c = self.player.ctx
+        c.uniform_names = {(1, 3): b"tex[0]"}
+        kind = 0x8B5E
+        units = {7: 125, 8: 126}
+
+        def metadata(program, count, index, pname, result):
+            result._obj.value = {0x8A38: 2, 0x8A37: kind}[pname]
+
+        calls = {
+            "glGetUniformLocation": lambda p, n: 7,
+            "glGetUniformIndices": lambda p, n, names, index: setattr(index._obj, "value", 1),
+            "glGetActiveUniformsiv": metadata,
+            "glGetUniformiv": lambda p, loc, out: out.__setitem__(0, units[loc]),
+        }
+        c.fn.side_effect = lambda name, *_: calls[name]
+        self.replay(0x4C, struct.pack("<QQQi", 1, 0, 1, 125))
+        c.uniform_names[1, 3] = b"tex[1]"
+        c.uniform_locations[1, 3] = 8
+        absent = struct.pack("<QQQ", 1, 0, 0)
+        self.replay(0x4C, absent)
+        units[8] = 128
+        with self.assertRaisesRegex(ValueError, "uniform result differs"):
+            self.replay(0x4C, absent)
+        kind = 0x1404  # An ordinary integer array has no consecutive-unit rule.
+        with self.assertRaisesRegex(ValueError, "unsupported uniform binding"):
+            self.replay(0x4C, absent)
+        self.player.reset_uniforms(1, 31)
+        self.assertEqual(c.array_bindings, {})

@@ -251,6 +251,7 @@ class Context:
         self.uniform_locations = {}
         self.uniform_names = {}
         self.uniform_writes = {}
+        self.array_bindings = {}
         self.program_binary = None
         self.mapped = None
         self.arrays = {}
@@ -1343,6 +1344,10 @@ class Player:
                     bytes(values) == expected.ljust(C.sizeof(values), bytes([fill])),
                     "uniform result differs",
                 )
+            if op == 0x4C and len(expected) == 4:
+                name = c.uniform_names.get((program, loc), b"")
+                if name.endswith(b"[0]"):
+                    c.array_bindings[program, name] = (location, int.from_bytes(expected, "little", signed=True))
         elif op in (58, 61, 63):  # Boolean, float or integer query
             pname, out, errors = s.get("IQQ")
             if pname == 0x826D:  # GL_DEBUG_GROUP_STACK_DEPTH
@@ -3023,7 +3028,7 @@ class Player:
         # Relinking also invalidates locations and array writes from the old executable.
         c = self.ctx
         c.uniform_writes.pop(program, None)
-        for table in (c.uniform_locations, c.uniform_names):
+        for table in (c.uniform_locations, c.uniform_names, c.array_bindings):
             for entry in [entry for entry in table if entry[0] == key]:
                 del table[entry]
 
@@ -3081,8 +3086,8 @@ class Player:
 
     def uniform_array_element(self, key, loc, location, op):
         # Carbon 2026 R2 sometimes records a zero count for u[1] and later.
-        # Require a named, active array and a matching explicit uniform write.
-        # The driver result is still checked for both length and exact bytes.
+        # Require an explicit write or a verified layout binding for [0].
+        # Every element is compared with a fresh driver query above.
         c = self.ctx
         program = c.objects[key]
         name = c.uniform_names.get((key, loc), b"")
@@ -3091,9 +3096,14 @@ class Player:
                 and len(suffix) <= 10, "empty uniform result")
         element = int(suffix[:-1])
         write = c.uniform_writes.get(program, {}).get(location)
-        require(element and write and write[0] == {0x4B: "f", 0x4C: "i", 0xC5: "ui"}[op],
-                "unverified uniform array element")
         first = base + b"[0]"
+        anchor = c.array_bindings.get((key, first))
+        if write:
+            require(element and write[0] == {0x4B: "f", 0x4C: "i", 0xC5: "ui"}[op],
+                    "unverified uniform array element")
+        else:
+            require(element and op == 0x4C and anchor and 0 <= anchor[1] < 65536,
+                    "unverified uniform array element")
         get_location = c.fn("glGetUniformLocation", "up", I)
         start = get_location(program, first)
         require(start >= 0 and start + element == location, "uniform array location mismatch")
@@ -3106,6 +3116,12 @@ class Player:
         query(program, 1, C.byref(index), 0x8A38, C.byref(size))  # GL_UNIFORM_SIZE
         query(program, 1, C.byref(index), 0x8A37, C.byref(typ))  # GL_UNIFORM_TYPE
         require(element < size.value and typ.value, "uniform array index out of range")
+        if not write:
+            # GLSL layout(binding=N) assigns consecutive units to sampler
+            # and image array elements without a glProgramUniform write.
+            require(anchor[0] == start and typ.value in (0x8B5E, 0x8B5F, 0x904D, 0x904E),
+                    "unsupported uniform binding array")
+            return struct.pack("<i", anchor[1] + element)
         kind, data = write
         if 0x8B56 <= typ.value <= 0x8B59:  # GL_BOOL through GL_BOOL_VEC4
             fmt = {"f": "f", "i": "i", "ui": "I"}[kind]
