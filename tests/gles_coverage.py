@@ -456,6 +456,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.tessellation_geometry_interaction.",
         "dEQP-GLES31.functional.sample_shading.",
         "dEQP-GLES31.functional.fbo.color.texcubearray.",
+        "dEQP-GLES31.functional.program_interface_query.",
         "dEQP-GLES31.functional.blend_equation_advanced.",
     )) and not any(
         x in name for x in (".primitive_bounding_box.", ".draw_buffers_indexed.")

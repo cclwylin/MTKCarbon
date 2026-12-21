@@ -21,6 +21,7 @@ class ShaderEnvironmentTests(unittest.TestCase):
                      "tessellation_geometry_interaction.render.scatter.geometry_scatter_layers",
                      "sample_shading.min_sample_shading.multisample_texture_samples_2_color",
                      "fbo.color.texcubearray.rgba32i",
+                     "program_interface_query.buffer_limited_query.resource_name_query",
                      "blend_equation_advanced.basic.multiply"):
             env = cross_environment(prefix + case)
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)

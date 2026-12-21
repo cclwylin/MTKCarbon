@@ -916,6 +916,8 @@ class Player:
             require(program in c.objects, "unknown program for uniform block")
             c.fn("glUniformBlockBinding", "uuu")(c.objects[program], index, binding)
             s.take(8)
+        elif op == 0x109:
+            self.resource_query(op)
         elif op in (0x39, 0x4A):
             program, token = s.get("IQ")
             require(
@@ -1236,12 +1238,13 @@ class Player:
             if out:
                 s.blob(4)
         elif op == 0x105:
-            # glGetProgramInterfaceiv is a query with a captured result array.
-            s.take(12)
-            out = s.get("Q")
-            s.take(8)
-            if out:
-                s.blob(4)
+            program, interface, pname, token, errors = s.get("IIIQQ")
+            require(program in c.objects and token and not errors, "invalid program interface query")
+            expected = s.blob(4, 4)
+            require(len(expected) == 4, "program interface query length")
+            value = I(~int.from_bytes(expected, "little"))
+            c.fn("glGetProgramInterfaceiv", "uuup")(c.objects[program], interface, pname, C.byref(value))
+            require(bytes(value) == expected, "program interface value differs")
         elif op in (0xDE, 0xC4):
             key, n, ptr, count = s.get("IIQQ")
             require(
@@ -2943,29 +2946,71 @@ class Player:
             s.take(8)
             if out:
                 s.blob(4)
-        elif op == 0x108:
-            s.take(8)
-            if s.get("Q"):
-                s.blob()
-            s.take(12)
-        elif op == 0x10A:
-            s.take(16)
-            length, name = s.get("QQ")
-            s.take(8)
-            if length:
-                s.blob(4, 4)
-            if name:
-                s.blob()
-        elif op == 0x10B:
-            s.take(16)
-            if s.get("Q"):
-                s.blob(4)
-            size, length, params = s.get("IQQ")
-            s.take(8)
-            if length:
-                s.blob(4, 4)
-            if params:
-                s.blob(4)
+        elif op in (0x108, 0x10A, 0x10B):
+            self.resource_query(op)
+
+    def resource_query(self, op):
+        s, c = self.s, self.ctx
+        key, interface = s.get("II")
+        require(key in c.objects, "unknown program for resource query")
+        program = c.objects[key]
+        if op in (0x108, 0x109):
+            require(s.get("Q"), "missing resource name")
+            name = s.blob(limit=4096)
+            require(b"\0" not in name and not s.get("Q"), "invalid resource lookup")
+            location = op == 0x109
+            fn = "glGetProgramResourceLocation" if location else "glGetProgramResourceIndex"
+            expected = s.get("i" if location else "I")
+            query = c.fn(fn, "uup", I if location else U)
+            actual = query(program, interface, C.create_string_buffer(name))
+            require(actual == expected, f"{fn} result differs")
+            return
+
+        index = s.get()
+        if op == 0x10B:
+            count, token = s.get("iQ")
+            require(token and 0 < count <= 256, "resource property count")
+            properties = s.blob(4, 4 * count)
+            require(len(properties) == 4 * count, "resource property array")
+        capacity, length, output, errors = s.get("iQQQ")
+        require(output and not errors and 0 <= capacity <= 4096, "invalid resource output")
+        recorded = s.blob(4, 4) if length else None
+        require(not length or len(recorded) == 4, "invalid resource length")
+        written = I(-1)
+        if op == 0x10A:
+            expected = s.blob(limit=4096)
+            # A zero-size query writes nothing. PVR may still serialize
+            # preexisting contents of the application's output buffer.
+            buf = C.create_string_buffer(max(1, capacity))
+            C.memset(buf, 0xFF, len(buf))
+            c.fn("glGetProgramResourceName", "uuuipp")(
+                program, interface, index, capacity, C.byref(written) if length else None, buf)
+            if capacity:
+                require(len(expected) < capacity and buf.value == expected, "resource name differs")
+            else:
+                require(buf.raw == b"\xff", "zero-sized resource name changed")
+            n = len(expected) if capacity else 0
+        else:
+            expected = s.blob(4, 4096 * 4)
+            require(len(expected) == capacity * 4, "resource parameter extent")
+            query = c.fn("glGetProgramResourceiv", "uuuipipp")
+            buf = (I * max(1, capacity))()
+            # The recorder stores capacity integers even when fewer were
+            # returned. Obtain the actual length separately for a null length
+            # argument and compare only the initialized prefix.
+            args = program, interface, index, count, C.create_string_buffer(properties), capacity
+            poison = bytes(b ^ 255 for b in expected)
+            C.memmove(buf, poison, len(poison))
+            query(*args, C.byref(written), buf)
+            n = written.value
+            require(0 <= n <= capacity and bytes(buf)[:n * 4] == expected[:n * 4],
+                    "resource parameters differ")
+            if not length:
+                C.memmove(buf, poison, len(poison))
+                query(*args, None, buf)
+                require(bytes(buf)[:n * 4] == expected[:n * 4], "null-length resource result differs")
+        if length:
+            require(written.value == n and bytes(written) == recorded, "resource length differs")
 
     def reset_uniforms(self, key, program):
         # Relinking also invalidates locations and array writes from the old executable.
