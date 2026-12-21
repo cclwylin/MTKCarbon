@@ -596,6 +596,36 @@ DRAW_APIS = {
     0xFF: "glDrawElementsIndirect",
     **BASE_VERTEX_APIS,
 }
+RANGED_DRAWS = frozenset((0xA7, 0x147, 0x1AA, 0x30B))
+INSTANCED_DRAWS = frozenset((0xA4, 0xA6, 0x146, 0x1A9, 0x30A))
+
+
+def direct_draw_probe_error(op, mode, count, kind=None, instances=1, base=0, first=0, lower=0, upper=1):
+    """Only the direct draws in the vertex_array negative probes. Counts are signed."""
+    indexed = op not in (40, 0xA4)
+    require(op in DRAW_APIS and op not in (0xFE, 0xFF) and first == 0
+            and base == int(op in BASE_VERTEX_APIS), "unexpected direct draw probe")
+    if base and (mode, count, kind, instances, lower, upper) == (4, 1, 0x1405, 1, 0, 1):
+        return 0x502  # Playback must also verify the live geometry input primitive.
+    normal = 0x1401 if indexed else None
+    if op in (0x145, 0x1A8, 0x309):
+        normal = 0x1405
+    require(mode in (0, 0xFFFFFFFF) or (not base and mode == 4), "unexpected direct draw mode")
+    if mode == 0xFFFFFFFF or kind != normal:
+        invalid = kind == normal if mode == 0xFFFFFFFF else indexed and kind in (0xFFFFFFFF, 0x1406)
+        require(invalid and (lower, upper, count, instances) == (0, 1, 1, 1), "invalid draw enum probe")
+        return 0x500
+    if (lower, upper) != (0, 1):
+        require(op in RANGED_DRAWS and (lower, upper, count, instances) == (1, 0, 1, 1),
+                "invalid draw range probe")
+        return 0x501
+    if (count, instances) == (1, 1):
+        return 0x506  # Only with a confirmed incomplete draw framebuffer.
+    require((count, instances) == (-1, 1) or
+            (op in INSTANCED_DRAWS and instances == -1 and count == (11 if indexed else 1)),
+            "invalid draw count probe")
+    return 0x501
+
 
 # ES 3.2 texture buffers use sized single-, two-, three- and four-channel
 # formats. Three-channel buffers allow only the 32-bit component formats.
@@ -730,6 +760,36 @@ def raster_error(op, args, max_draw_buffers):
                 return 0
             return 0x501 if 0xFFFFFFFF not in args else 0
     return 0x500 if 0xFFFFFFFF in args[:_RASTER_ENUMS[op]] else 0
+
+
+def attrib_format_result(op, index, size, kind, norm, offset, client, vao, limit, relative):
+    """Recognize the ES 3.1 pointer/format probes against the actual VAO and limits."""
+    require(limit > 1 and relative > 0 and norm == int(op == 0x8C), "invalid attribute probe state")
+    packed = kind in (0x8D9F, 0x8368)
+    if op in (0x8C, 0xF4):
+        if client:
+            require(vao and (index, size, kind, offset) == (0, 1, 0x1400, 0),
+                    "invalid non-VBO attribute probe")
+            return 0x502
+        require(not vao, "unexpected pointer probe VAO")
+        if not index and not offset:
+            if (kind, size) == (0, 1) or (op == 0xF4 and packed and size == 4):
+                return 0x500
+            if op == 0x8C and packed and size in (2, 4):
+                return 0x502 if size == 2 else 0
+        if kind == 0x1400 and (index, size, offset) in ((limit, 1, 0), (0, 0, 0), (0, 1, -1)):
+            return 0x501
+    elif op in (0x137, 0x138) and not client:
+        typ, rel, invalid = (0x1406, relative, 1) if op == 0x137 else (0x1404, 0, 0x1406)
+        if vao and kind == typ and (index, size, offset) in (
+                (limit, 4, rel), (1, 0, rel), (1, 4, relative + 1)):
+            return 0x501
+        if index == 1 and not offset:
+            if vao and size == 4 and kind == invalid:
+                return 0x500
+            if (not vao and size == 4 and kind == typ) or (vao and op == 0x137 and packed and size == 3):
+                return 0x502
+    raise ValueError("unexpected vertex attribute probe")
 
 
 def attribute_bytes(components, typ):
@@ -960,6 +1020,9 @@ class Player:
             else:
                 args = [s.get(t if t in ("i", "f") else "I") for t in fmt]
             errors = s.get("Q")
+            if errors and op in (0x84, 0x86, 0x88, 0x8A, 0xF0, 0xF2):
+                self.rejected_attrib_value("gl" + name, fmt, args, errors)
+                return
             if errors and op == 0xA8:
                 target = args[0]
                 require(errors == 1 and target in (0xFFFFFFFF, 0x8C2F, 0x8C88), "recorded glEndQuery error")
@@ -997,6 +1060,10 @@ class Player:
                         (offset and args[1] < 0) or (alignment and args[1] not in (1, 2, 4, 8))))
                 require(errors == 1 and valid, f"invalid gl{name} error")
                 self.buffer_probe_error("gl" + name, fmt, args, expected)
+                return
+            if errors and op in (39, 43, 0xEF):
+                require(errors == 1 and 0 < c.binding(0x8869) <= args[0], "invalid vertex array index error")
+                self.probe_error_query("gl" + name, fmt, args, 0x501)
                 return
             if op == 0xEF:
                 c.divisors[args[0]] = args[1]
@@ -1037,6 +1104,12 @@ class Player:
                 )
         elif op in (0x328, 0x329):
             count, pointer = s.get("IQ")
+            if count == 0xFFFFFFFF:
+                generate = op == 0x329
+                require(bool(pointer) == generate and s.get("Q") == 1, "invalid negative vertex array count")
+                fn = "glGenVertexArrays" if generate else "glDeleteVertexArrays"
+                self.probe_error_query(fn, "ip", (-1, C.byref(U()) if generate else None), 0x501)
+                return
             require(pointer and 1 <= count <= 64, "invalid vertex array count")
             if op == 0x329:
                 s.take(8)
@@ -1388,23 +1461,24 @@ class Player:
             s.take(8)
             if out:
                 s.blob(4)
-        elif op in (0xF1, 0xF3):
-            # The integer setters carry a counted vector. Preserve all four
-            # raw components, including negative and high-bit values.
-            idx, pointer = s.get("IQ")
-            require(pointer, "missing integer attribute vector")
-            raw = s.blob(4, 16)
-            require(len(raw) == 16, "invalid integer attribute vector size")
-            require(s.get("Q") == 0, "recorded integer attribute error")
-            fn = "glVertexAttribI4iv" if op == 0xF1 else "glVertexAttribI4uiv"
-            c.fn(fn, "up")(idx, C.create_string_buffer(raw))
-        elif op in (0x85, 0x87, 0x89, 0x8B):
+        elif op in (0x85, 0x87, 0x89, 0x8B, 0xF1, 0xF3):
+            # Integer setters carry a counted vector, floats are inline.
             idx, pointer = s.get("IQ")
             require(pointer, "missing attribute vector")
-            n = (op - 0x85) // 2 + 1
-            values = C.create_string_buffer(s.take(n * 4))
-            c.fn(f"glVertexAttrib{n}fv", "up")(idx, values)
-            s.take(8)
+            if op in (0xF1, 0xF3):
+                raw = s.blob(4, 16)
+                require(len(raw) == 16, "invalid integer attribute vector size")
+                fn = "glVertexAttribI4iv" if op == 0xF1 else "glVertexAttribI4uiv"
+            else:
+                n = (op - 0x85) // 2 + 1
+                raw = s.take(n * 4)
+                fn = f"glVertexAttrib{n}fv"
+            args = (idx, C.create_string_buffer(raw))
+            errors = s.get("Q")
+            if errors:
+                self.rejected_attrib_value(fn, "up", args, errors)
+            else:
+                c.fn(fn, "up")(*args)
         elif op == 0x96:
             target, idx, depth, stencil, errors = s.get("IifiQ")
             self.clear_buffer(op, "glClearBufferfi", "uifi", (target, idx, depth, stencil), errors)
@@ -1788,15 +1862,33 @@ class Player:
             # Integer input attributes preserve their values, unlike the float
             # conversion performed by glVertexAttribPointer(normalized=False).
             if op == 0xF4:
-                index, size, kind, stride, _token = s.get("4IQ")
-                require(0x1400 <= kind <= 0x1405, "invalid integer attribute type")
+                index, size, kind, stride, _token = s.get("IiIiQ")
                 normalized = None
             else:
-                index, size, kind, normalized, stride, _token = s.get("5IQ")
-                attribute_bytes(size, kind)  # Validate before binding a VBO pointer.
+                index, size, kind, normalized, stride, _token = s.get("IiIIiQ")
+            errors = s.get("Q")
             buffer = c.bindings.get(0x8892, 0)
+            if errors:
+                require(errors == 1 and not buffer and not c.binding(0x8894),
+                        "invalid attribute pointer probe")
+                expected = attrib_format_result(op, index, size, kind, normalized or 0, stride,
+                                                bool(_token), c.vao, c.binding(0x8869), c.binding(0x82D9))
+                require(expected, "valid attribute pointer reported an error")
+                # Only nullness is relevant. Never pass a trace address to GLES.
+                data = C.byref(U()) if _token else None
+                if normalized is None:
+                    self.probe_error_query("glVertexAttribIPointer", "uiuip",
+                                           (index, size, kind, stride, data), expected)
+                else:
+                    self.probe_error_query("glVertexAttribPointer", "uiubip",
+                                           (index, size, kind, normalized, stride, data), expected)
+                return
+            if op == 0xF4:
+                require(0x1400 <= kind <= 0x1405, "invalid integer attribute type")
+            else:
+                attribute_bytes(size, kind)  # Validate before binding a VBO pointer.
             require(
-                index < 32 and 1 <= size <= 4 and stride <= 4096,
+                index < 32 and 1 <= size <= 4 and 0 <= stride <= 4096,
                 "unsupported vertex attribute",
             )
             c.arrays[index] = (size, kind, normalized, stride, buffer, _token)
@@ -1810,7 +1902,14 @@ class Player:
                     c.fn("glVertexAttribPointer", "uiubip")(
                         index, size, kind, normalized, stride, _token
                     )
-            s.take(8)
+            elif (op == 0x8C and kind in (0x8D9F, 0x8368) and not c.vao and
+                  (index, normalized, stride, _token) == (0, 1, 0, 0) and
+                  s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C)):
+                # Positive four-component controls alongside the rejected packed types.
+                require(s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0),
+                        "inconsistent packed attribute query")
+                self.buffer_probe_error("glVertexAttribPointer", "uiubip",
+                                        (index, size, kind, normalized, stride, None), 0)
         elif op == 130:
             program = s.get()
             require(not program or program in c.objects, "unknown GL program")
@@ -1922,6 +2021,11 @@ class Player:
             self.buffer_probe_error(name, fmt, (target, pname, arg), expected)
         else:
             c.fn(name, fmt)(target, pname, arg)
+
+    def rejected_attrib_value(self, name, fmt, args, errors):
+        require(errors == 1 and self.s.pos + 20 <= len(self.s.data) and
+                0 < self.ctx.binding(0x8869) <= args[0], "invalid vertex attribute rejection")
+        self.probe_error_query(name, fmt, args, 0x501)
 
     def probe_error_query(self, name, fmt, args, expected):
         s = self.s
@@ -2127,6 +2231,11 @@ class Player:
         args = list(s.get(wire))
         errors = s.get("Q")
         require(errors <= 1, "invalid vertex binding error count")
+        if errors and op in (0x137, 0x138):
+            expected = attrib_format_result(op, *args[:3], args[3] if op == 0x137 else 0, args[-1],
+                                            False, c.vao, c.binding(0x8869), c.binding(0x82D9))
+            self.probe_error_query(name, fmt, args, expected)
+            return
         expected = s.get() if errors else 0
         if errors:
             require(expected in (0x501, 0x502), "unexpected recorded vertex binding error")
@@ -4636,7 +4745,7 @@ class Player:
         self.indirect_errors += 1
 
     def geometry_draw_error(self, mode):
-        """Verify a glDrawArrays primitive mismatch against the linked program."""
+        """Verify a draw primitive mismatch against the linked program."""
         s, c = self.s, self.ctx
         # Line loops/strips and triangle strips/fans feed the same input
         # primitives as lists. Adjacency inputs form two separate families.
@@ -4655,17 +4764,51 @@ class Player:
         require(primitive.value in modes and mode not in modes[primitive.value],
                 "expected a geometry primitive mismatch")
 
+    def rejected_direct_draw(self, op, mode, count, kind, indices, instances, base, first, lower, upper):
+        """Handle direct draw probes before interpreting rejected counts as memory spans."""
+        s, c = self.s, self.ctx
+        count, instances = I(count).value, I(instances).value
+        expected = direct_draw_probe_error(op, mode, count, kind, instances, base, first, lower, upper)
+        require(s.get("QQI") == (0, 1, expected) and
+                s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
+                "missing or inconsistent direct draw error")
+        require(not c.vao and not c.enabled and not c.bindings.get(0x8893)
+                and not c.binding(0x85B5) and not c.binding(0x8895), "unexpected probe vertex state")
+        if expected == 0x502:
+            self.geometry_draw_error(mode)
+        elif expected == 0x506:
+            require(c.fn("glCheckFramebufferStatus", "u", U)(0x8CA9) == 0x8CD7,
+                    "expected an incomplete draw framebuffer")
+        if kind is None:
+            fmt, args = "uii", (mode, first, count)
+        else:
+            # PVR records a one-byte fallback for invalid types. Negative
+            # instance counts can carry unused bytes after the first index.
+            width = 4 if kind == 0x1405 else 1
+            require(indices is not None and len(indices) == max(count, 0) * width
+                    and not any(indices[:width]), "unexpected rejected draw indices")
+            local = (U * max(count, 1))()
+            fmt, args = "uiup", (mode, count, kind, local)
+            if op in RANGED_DRAWS:
+                fmt, args = "uuuiup", (mode, lower, upper, count, kind, local)
+        if op in INSTANCED_DRAWS:
+            fmt, args = fmt + "i", (*args, instances)
+        if op in BASE_VERTEX_APIS:
+            fmt, args = fmt + "i", (*args, base)
+        self.buffer_probe_error(DRAW_APIS[op], fmt, args, expected)
+
     def draw(self, op):
         """Decode input spans before submitting a draw. Only live GL buffers use offsets."""
         s, c = self.s, self.ctx
         mode = s.get()
         # All three families use the same packet layout. The range applies
         # to raw indices, the signed base only to vertex fetches.
-        ranged = op in (0xA7, 0x147, 0x1AA, 0x30B)
-        instanced = op in (0xA4, 0xA6, 0x146, 0x1A9, 0x30A)
+        ranged = op in RANGED_DRAWS
+        instanced = op in INSTANCED_DRAWS
         base_vertex = op in BASE_VERTEX_APIS
         indexed = base_vertex or op in (41, 0xA6, 0xA7, 0xFF)
         indirect = op in (0xFE, 0xFF)
+        first, lower, upper, kind = 0, 0, 1, None
         base = 0
         indices = None
         instances = 1
@@ -4695,7 +4838,6 @@ class Player:
         elif indexed:
             if ranged:
                 lower, upper = s.get("II")
-                require(lower <= upper, "inverted draw index range")
             count, kind, token = s.get("IIQ")
             indices = s.blob() if token else None
         else:
@@ -4704,6 +4846,14 @@ class Player:
             instances = s.get()
         if base_vertex:
             base = s.get("i")
+        if not indirect and s.data[s.pos:s.pos + 16] == struct.pack("<QQ", 0, 1):
+            code = s.data[s.pos + 16:s.pos + 20]
+            # Ordinary geometry and pipeline rejections still validate all input spans below.
+            if code != struct.pack("<I", 0x502) or (base_vertex and c.bound_program):
+                return self.rejected_direct_draw(op, mode, count, kind, indices, instances,
+                                                 base, first, lower, upper)
+        if ranged:
+            require(lower <= upper, "inverted draw index range")
         if not count or not instances:
             # PVR can still store the full hinted vertex range for a zero
             # count draw between consecutive primitive restart markers.

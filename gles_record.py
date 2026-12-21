@@ -16,7 +16,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from gles_play import (
     DRAW_APIS, RASTER_OPS, SCALAR, TEXTURE_BUFFER_FORMATS, TEXTURE_BUFFER_QUERIES,
-    TEXTURE_PARAMETERS, raster_error, sync_probe_error, texture_parameter_error,
+    TEXTURE_PARAMETERS, attrib_format_result, direct_draw_probe_error, raster_error, sync_probe_error,
+    texture_parameter_error,
 )
 from writer import field, pack
 
@@ -61,6 +62,8 @@ def environment(proxy, rgba=None):
                   "MTK_GLES_UNIFORM_PROBE", "MTK_GLES_FEEDBACK_PROBE", "MTK_GLES_FRAGMENT_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
+    if os.environ.get("MTK_GLES_VERTEX_PROBE") in ("1", "2"):
+        env["MTK_GLES_VERTEX_PROBE"] = os.environ["MTK_GLES_VERTEX_PROBE"]
     if "MTK_GLES_BUFFER_READ" in env:
         for key in ("MTK_GLES_BUFFER_UPLOAD", "MTK_GLES_BUFFER_USAGE"):
             if key in os.environ:
@@ -177,6 +180,35 @@ def texture_upload_probe(log, offset):
             packet += pack("Q", 0)
     packet += pack("QI", 1, error) if error else pack("Q", 0)
     return packet + pack("IQI", 0x0200003C, 0, error), end + 8
+
+
+def vertex_draw_probe_packet(log, offset):
+    """Encode a rejected direct draw without fetching vertices or indices."""
+    end = offset + 52
+    if end > len(log):
+        raise ValueError("truncated GLES direct draw probe")
+    tag, op, mode, count, kind, instances, base, first, lo, hi, fbo, marker, error = struct.unpack_from(
+        "<IIIiIiiiIIIII", log, offset)
+    if tag != 0x119 or marker != 0x10A or op not in (40, 41, 0xA4, 0xA6, 0xA7, 0x309, 0x30A, 0x30B):
+        raise ValueError("unexpected GLES direct draw probe")
+    expected = direct_draw_probe_error(op, mode, count, kind or None, instances, base, first, lo, hi)
+    if error != expected or fbo != int(error == 0x506):
+        raise ValueError("inconsistent GLES direct draw error")
+    packet = pack("II", 0x02000000 | op, mode)
+    if op in (40, 0xA4):
+        packet += pack("ii", first, count)
+    else:
+        if op in (0xA7, 0x30B):
+            packet += pack("II", lo, hi)
+        # The rejected call cannot consume its indices. Keep the 0.17 blob
+        # length and alignment, but never copy unused application memory.
+        size = max(count, 0) * (4 if kind == 0x1405 else 1)
+        packet += pack("iIQQ", count, kind, PTR, size) + bytes((size + 3) & ~3)
+    if op in (0xA4, 0xA6, 0x30A):
+        packet += pack("i", instances)
+    if base:
+        packet += pack("i", base)
+    return packet + pack("QQIIQI", 0, 1, error, 0x0200003C, 0, error), end
 
 
 def indirect_draw_probe(payload, error):
@@ -337,6 +369,26 @@ PROBE_MATRICES = {
 }
 
 
+def attrib_format_probe_packet(log, offset):
+    """Validate the captured VAO and limits before serializing pointer/format diagnostics."""
+    if offset + 52 > len(log):
+        raise ValueError("short GLES attribute probe")
+    tag, op, index, size, kind, norm, value, client, vao, limit, rel, marker, error = (
+        struct.unpack_from("<IIIiIIi6I", log, offset))
+    if tag != 0x118 or marker != 0x10A or client > 1 or vao > 1:
+        raise ValueError("invalid GLES attribute probe")
+    if error != attrib_format_result(op, index, size, kind, norm, value, client, vao, limit, rel):
+        raise ValueError("unexpected GLES attribute error")
+    packet = pack("IIiI", 0x02000000 | op, index, size, kind)
+    if op in (0x8C, 0x137):
+        packet += pack("I", norm)
+    packet += pack("i", value)
+    if op in (0x8C, 0xF4):
+        packet += pack("Q", PTR if client else 0)
+    packet += pack("QI", 1, error) if error else pack("Q", 0)
+    return packet + pack("IQI", 0x0200003C, 0, error), offset + 52
+
+
 def sync_probe_packet(op, key, flags, timeout, result, error):
     expected = sync_probe_error(op, key, flags, timeout)
     if error != expected or result != (0x911D if op == 0x9A else 0):
@@ -407,6 +459,48 @@ def uniform_probe_packet(log, offset, locations):
     return log[start:end - 8] + errors + pack("IQI", 0x0200003C, 0, error), end + 8, bool(error)
 
 
+def attrib_value_probe_packet(log, offset):
+    """Preserve scalar, inline float vector and counted integer setters."""
+    if offset + 16 > len(log):
+        raise ValueError("short attribute value probe")
+    tag, op, index, limit = struct.unpack_from("<IIIi", log, offset)
+    if tag != 0x117 or not 0 < limit <= index:
+        raise ValueError("invalid attribute value probe index")
+    if 0x84 <= op <= 0x8B:
+        width = 1 + (op - 0x84) // 2
+    elif 0xF0 <= op <= 0xF3:
+        width = 4
+    else:
+        raise ValueError("invalid attribute value probe opcode")
+    end = offset + 16 + width * 4
+    if log[end:end + 8] != pack("II", 0x10A, 0x501):
+        raise ValueError("missing attribute value probe error")
+    packet = pack("II", 0x02000000 | op, index)
+    if op & 1:
+        packet += pack("QQ", PTR, width) if op >= 0xF0 else pack("Q", PTR)
+    packet += log[offset + 16:end] + pack("QIIQI", 1, 0x501, 0x0200003C, 0, 0x501)
+    return packet, end + 8
+
+
+def vertex_array_probe_packet(log, offset):
+    """Validate rejected VAO operations before serializing the application error."""
+    if offset + 28 > len(log):
+        raise ValueError("short vertex array probe")
+    tag, op, arg, extra, limit, marker, error = struct.unpack_from("<IIIIiII", log, offset)
+    if (tag, marker, error) != (0x11A, 0x10A, 0x502 if op == 0x327 else 0x501):
+        raise ValueError("unexpected vertex array error")
+    if op in (39, 43, 0xEF) and 0 < limit <= arg and (op == 0xEF or not extra):
+        args = pack("II", arg, extra) if op == 0xEF else pack("I", arg)
+    elif op in (0x328, 0x329) and (arg, extra, limit) == (0xFFFFFFFF, int(op == 0x329), 0):
+        args = pack("IQ", arg, PTR if extra else 0)
+    elif (op, arg, extra, limit) == (0x327, 0xFFFFFFFF, 0, 0):
+        args = pack("I", arg)
+    else:
+        raise ValueError("invalid vertex array probe")
+    tail = pack("QIIQI", 1, error, 0x0200003C, 0, error)
+    return pack("I", 0x02000000 | op) + args + tail, offset + 28
+
+
 def query_probe_packet(log, offset):
     """Preserve the ordered query sequence and its original error observations."""
     if offset + 24 > len(log):
@@ -459,7 +553,7 @@ def raster_probe_packet(log, offset):
 
 
 def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
-           shader_probe=False, uniform_probe=False, fragment_probe=False,
+           shader_probe=False, uniform_probe=False, fragment_probe=False, vertex_probe=False,
            buffer_upload="sub_data", buffer_usage=0x88E5):
     partial_write = buffer_upload == "map_write_partial"
     if buffer_read:
@@ -519,6 +613,19 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
+        if code in (0x117, 0x118, 0x119, 0x11A):
+            if not vertex_probe:
+                raise ValueError("unexpected GLES vertex probe")
+            if code == 0x117:
+                packet, offset = attrib_value_probe_packet(log, offset)
+            elif code == 0x118:
+                packet, offset = attrib_format_probe_packet(log, offset)
+            elif code == 0x119:
+                packet, offset = vertex_draw_probe_packet(log, offset)
+            else:
+                packet, offset = vertex_array_probe_packet(log, offset)
+            commands += packet
+            continue
         if code == 0x115:
             if not fragment_probe:
                 raise ValueError("unexpected GLES query probe")
@@ -883,6 +990,7 @@ def record(command, out, rgba=None, frames=1):
             shader_probe=env.get("MTK_GLES_SHADER_PROBE") == "1",
             uniform_probe=env.get("MTK_GLES_UNIFORM_PROBE") == "1",
             fragment_probe=env.get("MTK_GLES_FRAGMENT_PROBE") == "1",
+            vertex_probe="MTK_GLES_VERTEX_PROBE" in env,
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
             raise ValueError("incomplete GLES live output")

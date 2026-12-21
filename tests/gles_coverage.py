@@ -608,6 +608,16 @@ def cross_environment(name):
         # invalid factor or draw buffer index in these two negative tests.
         if name.endswith((".blend_funci", ".blend_func_separatei")):
             env.pop("MESA_EXTENSION_OVERRIDE", None)
+    if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                    r"\.vertex_array\.(vertex_attrib(fv?|i4v?|_(i_)?(pointer|format)|_divisor)"
+                    r"|(enable|disable)_vertex_attrib_array|(gen|delete)_vertex_arrays|bind_vertex_array"
+                    r"|draw_((arrays|elements)(_instanced)?|range_elements)(_invalid_program|_incomplete_primitive)?"
+                    r"|draw_(elements(_instanced)?|range_elements)_base_vertex(_primitive_mode_mismatch)?)", name):
+        draw = ".vertex_array.draw_" in name
+        env["MTK_GLES_VERTEX_PROBE"] = "2" if draw else "1"
+        # The geometry tests require GLSL ES 3.20, even for a rejected draw.
+        if draw:
+            env.pop("MESA_EXTENSION_OVERRIDE", None)
     if buffer_read_map(name):
         env["MTK_GLES_BUFFER_READ"] = "1"
         if name.startswith(BUFFER_WRITE_READ_PREFIX):
@@ -904,11 +914,19 @@ def cross(args, name):
                 "delete_transform_feedbacks": ("glDeleteTransformFeedbacks", 1),
                 "transform_feedback_varyings": ("glTransformFeedbackVaryings", 2),
             }.get(name.rsplit(".", 1)[-1])
-        if null_probe:
-            # PVRCarbon 2026 R2 cannot finish recording with a non-null array
-            # for n=-1 or one past the varying limit. Only the
-            # vendor recorder sees NULL for the unused array in this probe.
-            source = "gles_feedback_arrays.c" if feedback_probe or query_probe else "gles_draw_buffers.c"
+        index_probe = env.get("MTK_GLES_VERTEX_PROBE") == "2" and name.endswith((
+            ".vertex_array.draw_elements_instanced", ".vertex_array.draw_elements_instanced_invalid_program",
+            ".vertex_array.draw_elements_instanced_incomplete_primitive",
+            ".vertex_array.draw_elements_instanced_base_vertex",
+        ))
+        if null_probe or index_probe:
+            # Only PVRCarbon sees the substitute arrays. It reads unused
+            # indices even when instanceCount is negative, and cannot record
+            # non-null arrays for an invalid size in the other probes.
+            if index_probe:
+                source = "gles_unused_indices.c"
+            else:
+                source = "gles_feedback_arrays.c" if feedback_probe or query_probe else "gles_draw_buffers.c"
             proxy = path / "draw_buffers"
             proxy.mkdir()
             lib = proxy / "libEGL.so"
@@ -919,7 +937,9 @@ def cross(args, name):
             ], check=True)
             (proxy / "libGLESv2.so").symlink_to(lib)
             settings.update(LD_PRELOAD=str(lib), LD_LIBRARY_PATH=f"{proxy}:" + settings["LD_LIBRARY_PATH"])
-            if query_probe:
+            if index_probe:
+                row["pvr_zero_unused_indices"] = True
+            elif query_probe:
                 row["pvr_null_unused_query_array"] = True
             elif feedback_probe:
                 row["pvr_null_unused_feedback_arrays"] = null_probe[1]
@@ -933,6 +953,13 @@ def cross(args, name):
             native_flush = flush_control(path)
             settings["PVRCARBON_bundle_parts"] = "false"
         status = program("pvr_record", cmd, settings)
+        if status == "Pass" and index_probe:
+            log = (path / "pvr_record.log").read_text(errors="replace")
+            api = "glDrawElementsInstanced" + ("BaseVertexOES" if name.endswith("_base_vertex") else "")
+            mode = 4 if name.endswith("_incomplete_primitive") else 0
+            marker = "GLES debug probe: zeroed unused indices"
+            if log.count(marker) != 1 or f"{marker} {api} mode={mode}" not in log.splitlines():
+                status = row["pvr_record"] = "UnverifiedBufferProbe"
         if status == "Pass" and null_probe:
             api, expected_count = null_probe
             log = (path / "pvr_record.log").read_text(errors="replace")
@@ -1317,7 +1344,7 @@ def describe(summary, totals, stages):
                 "交叉測試會停用 Mesa 的 OES/EXT draw_buffers_indexed 及 primitive_bounding_box 擴充，以避開原廠播放器不支援的狀態重設。"
                 "primitive_bounding_box、draw_buffers_indexed 和 GLES31 的 shaders、tessellation、image_load_store、synchronization、geometry_shading、tessellation_geometry_interaction、sample_shading、separate_shader.validation.es32、texture.format、texture.texture_buffer、blend_equation_advanced 保留原設定。compute 組另指定 GLES 3.1。"
                 "GLES31 的 `debug.negative_coverage` 在三種模式下測試 `shader.link_compute_shader`、"
-                "`fragment.blend_funci` 和 `fragment.blend_func_separatei` 時均保留原生擴充。"
+                "`fragment.blend_funci`、`fragment.blend_func_separatei` 和 `vertex_array.draw_*` 時均保留原生擴充。"
                 "同一案例的原生讀回與兩次錄製使用相同覆寫。原廠圖像播放透過 `MTK_GLES_RGBA8=1`、`MTK_GLES_D24S8=1` 選用相同格式，避免預設選中 RGB10_A2 或無深度緩衝的設定。"
                 "跨組探測與 [專項測試](gles-suite.md) 有重疊，兩者不能相加。"
             ),

@@ -12,6 +12,7 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace {
@@ -727,6 +728,13 @@ static bool shaderStage(GLenum type) {
 static bool awaitingProbeError = false;
 static bool fragmentProbe() {
     return commands() && std::getenv("MTK_GLES_FRAGMENT_PROBE");
+}
+// The attribute and draw cases have different setup calls. Keep successful
+// setters in the draw setup on the ordinary recording path.
+enum class VertexProbe { Attributes, Draw };
+static bool vertexProbe(VertexProbe probe) {
+    const char *mode = commands() ? std::getenv("MTK_GLES_VERTEX_PROBE") : nullptr;
+    return mode && !std::strcmp(mode, probe == VertexProbe::Attributes ? "1" : "2");
 }
 static bool shaderProbe() {
     return commands() && std::getenv("MTK_GLES_SHADER_PROBE");
@@ -1679,7 +1687,38 @@ bool supportedDrawMode(GLenum mode) {
     return mode <= GL_TRIANGLE_FAN || mode == GL_PATCHES ||
            (mode >= GL_LINES_ADJACENCY && mode <= GL_TRIANGLE_STRIP_ADJACENCY);
 }
-void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
+// Negative draws can supply a single client index even with a count of 11.
+// Record the arguments and the application's own error, never the pointed-to
+// bytes. An instance count of -1 must stay distinct from a non-instanced call.
+void vertexDrawProbe(uint32_t op, GLenum mode, GLsizei count, GLenum type, int instances,
+                     GLint base, GLint first, const IndexRange *range) {
+    std::vector<GLuint> clients;
+    if (awaitingProbeError || !clientArrays(clients) || !clients.empty()) {
+        event(0x105u);
+        return;
+    }
+    const bool fbo = state(GL_DRAW_FRAMEBUFFER_BINDING) != 0;
+    if (fbo && gl<decltype(&glCheckFramebufferStatus)>("glCheckFramebufferStatus")(
+                   GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT) {
+        event(0x105u);
+        return;
+    }
+    event(0x119u, op, mode, count, type, instances, base, first, range ? range->start : 0u,
+          range ? range->end : 1u, uint32_t(fbo));
+    awaitingProbeError = true;
+}
+void drawArrays(GLenum mode, GLint first, GLsizei count,
+                std::optional<GLsizei> instanceCount = std::nullopt) {
+    if (vertexProbe(VertexProbe::Draw)) {
+        vertexDrawProbe(instanceCount ? 0xa4 : 40, mode, count, 0, instanceCount.value_or(1),
+                        0, first, nullptr);
+        return;
+    }
+    const int instances = instanceCount.value_or(-1);
+    if (instanceCount && instances < 0) {
+        event(0x105u);
+        return;
+    }
     dirty = true;
     if (!commands())
         return;
@@ -1714,7 +1753,23 @@ void drawArrays(GLenum mode, GLint first, GLsizei count, int instances = -1) {
     packet.append(noErrors);
 }
 void drawElements(GLenum mode, GLsizei count, GLenum type, const void *p, bool useBase = false,
-                  GLint base = 0, int instances = -1, const IndexRange *range = nullptr) {
+                  GLint base = 0, std::optional<GLsizei> instanceCount = std::nullopt,
+                  const IndexRange *range = nullptr) {
+    if (vertexProbe(VertexProbe::Draw)) {
+        if (!p || state(GL_ELEMENT_ARRAY_BUFFER_BINDING)) {
+            event(0x105u);
+            return;
+        }
+        const uint32_t op = useBase ? (range ? 0x30b : instanceCount ? 0x30a : 0x309)
+                                    : (range ? 0xa7 : instanceCount ? 0xa6 : 41);
+        vertexDrawProbe(op, mode, count, type, instanceCount.value_or(1), base, 0, range);
+        return;
+    }
+    const int instances = instanceCount.value_or(-1);
+    if (instanceCount && instances < 0) {
+        event(0x105u);
+        return;
+    }
     dirty = true;
     if (!commands())
         return;
@@ -1766,13 +1821,26 @@ void drawElements(GLenum mode, GLsizei count, GLenum type, const void *p, bool u
 void drawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type,
                        const void *indices, bool useBase = false, GLint base = 0) {
     const IndexRange range{start, end};
-    drawElements(mode, count, type, indices, useBase, base, -1, &range);
+    drawElements(mode, count, type, indices, useBase, base, std::nullopt, &range);
+}
+void recordAttribFormat(uint32_t op, GLuint i, GLint size, GLenum type, GLboolean norm,
+                        GLuint offset, bool client = false) {
+    // Capture only nullness. The rejected client array is never inspected.
+    event(0x118u, op, i, size, type, uint32_t(norm), offset, uint32_t(client),
+          uint32_t(state(GL_VERTEX_ARRAY_BINDING) != 0), state(GL_MAX_VERTEX_ATTRIBS),
+          state(GL_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET));
+    awaitingProbeError = true;
 }
 void attribPointer(GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride,
                    const void *data, bool integer = false) {
     if (!commands())
         return;
     bool buffer = state(GL_ARRAY_BUFFER_BINDING) != 0;
+    // Skip dEQP's glVertexAttribPointer(..., GL_FLOAT, GL_FALSE, 0, nullptr) resets.
+    if (vertexProbe(VertexProbe::Attributes) && !buffer && (integer || norm)) {
+        recordAttribFormat(integer ? 0xf4 : 0x8c, i, size, type, norm, stride, data != nullptr);
+        return;
+    }
     if (!data && !buffer)
         return;
     if (!attributeBytes(size, type, integer) || stride < 0 || stride > 4096 || i >= 32) {
@@ -1854,8 +1922,7 @@ BASE_VERTEX(glDrawElementsBaseVertexEXT)
 #undef BASE_VERTEX
 #define INSTANCED_BASE_VERTEX(name)                                                              \
     GL_EVENT(name, (GLenum m, GLsizei n, GLenum t, const void *p, GLsizei instances, GLint b),   \
-             (m, n, t, p, instances, b), if (instances < 0) event(0x105u);                       \
-             else drawElements(m, n, t, p, true, b, instances))
+             (m, n, t, p, instances, b), drawElements(m, n, t, p, true, b, instances))
 INSTANCED_BASE_VERTEX(glDrawElementsInstancedBaseVertex)
 INSTANCED_BASE_VERTEX(glDrawElementsInstancedBaseVertexOES)
 INSTANCED_BASE_VERTEX(glDrawElementsInstancedBaseVertexEXT)
@@ -1868,11 +1935,10 @@ RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertexOES)
 RANGE_BASE_VERTEX(glDrawRangeElementsBaseVertexEXT)
 #undef RANGE_BASE_VERTEX
 GL_EVENT(glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei n, GLsizei count),
-         (mode, first, n, count), if (count < 0) event(0x105u); else drawArrays(mode, first, n, count))
+         (mode, first, n, count), drawArrays(mode, first, n, count))
 GL_EVENT(glDrawElementsInstanced,
          (GLenum mode, GLsizei n, GLenum type, const void *p, GLsizei count),
-         (mode, n, type, p, count), if (count < 0) event(0x105u);
-         else drawElements(mode, n, type, p, false, 0, count))
+         (mode, n, type, p, count), drawElements(mode, n, type, p, false, 0, count))
 GL_EVENT(glDrawRangeElements,
          (GLenum mode, GLuint start, GLuint end, GLsizei n, GLenum type, const void *p),
          (mode, start, end, n, type, p), drawRangeElements(mode, start, end, n, type, p))
@@ -1987,8 +2053,23 @@ GL_EVENT(
             packet.append(noErrors);
         }
     })
-GL_EVENT(glEnableVertexAttribArray, (GLuint i), (i), recordGL(43, i))
-GL_EVENT(glDisableVertexAttribArray, (GLuint i), (i), recordGL(39, i))
+// Keep error probes separate from successful VAO resets. Capture only
+// the presence of the unused array for a negative object count.
+static void vertexArrayProbe(uint32_t op, GLuint arg, GLuint extra = 0, GLint limit = 0) {
+    event(0x11au, op, arg, extra, limit);
+    awaitingProbeError = true;
+}
+static void vertexArrayIndex(uint32_t op, GLuint index, GLuint divisor = 0) {
+    GLint limit = vertexProbe(VertexProbe::Attributes) ? state(GL_MAX_VERTEX_ATTRIBS) : 0;
+    if (limit > 0 && index >= GLuint(limit))
+        vertexArrayProbe(op, index, divisor, limit);
+    else if (op == 0xef)
+        recordGL(op, index, divisor);
+    else
+        recordGL(op, index);
+}
+GL_EVENT(glEnableVertexAttribArray, (GLuint i), (i), vertexArrayIndex(43, i))
+GL_EVENT(glDisableVertexAttribArray, (GLuint i), (i), vertexArrayIndex(39, i))
 GL_EVENT(glVertexAttribPointer,
          (GLuint i, GLint size, GLenum type, GLboolean norm, GLsizei stride, const void *p),
          (i, size, type, norm, stride, p), attribPointer(i, size, type, norm, stride, p))
@@ -2002,11 +2083,25 @@ GL_EVENT(glBindVertexBuffer, (GLuint binding, GLuint buffer, GLintptr offset, GL
 GL_EVENT(glVertexAttribBinding, (GLuint i, GLuint binding), (i, binding), recordGL(0x136, i, binding))
 GL_EVENT(glVertexAttribFormat,
          (GLuint i, GLint size, GLenum type, GLboolean norm, GLuint relative),
-         (i, size, type, norm, relative), recordGL(0x137, i, size, type, uint32_t(norm), relative))
+         (i, size, type, norm, relative),
+         if (vertexProbe(VertexProbe::Attributes)) recordAttribFormat(0x137, i, size, type, norm, relative);
+         else recordGL(0x137, i, size, type, uint32_t(norm), relative))
 GL_EVENT(glVertexAttribIFormat, (GLuint i, GLint size, GLenum type, GLuint relative),
-         (i, size, type, relative), recordGL(0x138, i, size, type, relative))
+         (i, size, type, relative),
+         if (vertexProbe(VertexProbe::Attributes)) recordAttribFormat(0x138, i, size, type, GL_FALSE, relative);
+         else recordGL(0x138, i, size, type, relative))
 GL_EVENT(glVertexBindingDivisor, (GLuint binding, GLuint divisor),
          (binding, divisor), recordGL(0x139, binding, divisor))
+// Preserve the exact setter variant on rejected indices. The application
+// observes the error itself, after the final component has been recorded.
+static bool beginAttribValueProbe(uint32_t op, GLuint index) {
+    if (!vertexProbe(VertexProbe::Attributes)) return false;
+    GLint limit = state(GL_MAX_VERTEX_ATTRIBS);
+    if (limit <= 0 || index < GLuint(limit)) return false;
+    event(0x117u, op, index, limit);
+    awaitingProbeError = true;
+    return true;
+}
 static bool integerAttributeIndex(GLuint index) {
     if (!commands())
         return false;
@@ -2016,35 +2111,48 @@ static bool integerAttributeIndex(GLuint index) {
     }
     return true;
 }
+template <class... T> static void attribValue(uint32_t code, GLuint index, T... values) {
+    if (beginAttribValueProbe(code, index))
+        (put(values), ...);
+    else if (code < 0xf0 || integerAttributeIndex(index))
+        recordGL(code, index, values...);
+}
 template <class T> static void integerAttributeVector(uint32_t code, GLuint index, const T *v) {
-    if (!integerAttributeIndex(index))
-        return;
     if (!v) {
         event(0x105u);
         return;
     }
+    if (beginAttribValueProbe(code + 1, index)) {
+        for (unsigned j = 0; j < 4; ++j) put(v[j]);
+        return;
+    }
+    if (!integerAttributeIndex(index)) return;
     // PVRCarbon 0.17 misplays its own counted I4iv/I4uiv arrays. The
     // corresponding scalar setter preserves all four 32-bit components.
     recordGL(code, index, v[0], v[1], v[2], v[3]);
 }
 GL_EVENT(glVertexAttribI4i, (GLuint i, GLint x, GLint y, GLint z, GLint w), (i, x, y, z, w),
-         if (integerAttributeIndex(i)) recordGL(0xf0, i, x, y, z, w))
+         attribValue(0xf0, i, x, y, z, w))
 GL_EVENT(glVertexAttribI4ui, (GLuint i, GLuint x, GLuint y, GLuint z, GLuint w), (i, x, y, z, w),
-         if (integerAttributeIndex(i)) recordGL(0xf2, i, x, y, z, w))
+         attribValue(0xf2, i, x, y, z, w))
 GL_EVENT(glVertexAttribI4iv, (GLuint i, const GLint *v), (i, v), integerAttributeVector(0xf0, i, v))
 GL_EVENT(glVertexAttribI4uiv, (GLuint i, const GLuint *v), (i, v), integerAttributeVector(0xf2, i, v))
-GL_EVENT(glVertexAttrib1f, (GLuint i, GLfloat a), (i, a), recordGL(0x84, i, a))
-GL_EVENT(glVertexAttrib2f, (GLuint i, GLfloat a, GLfloat b), (i, a, b), recordGL(0x86, i, a, b))
+GL_EVENT(glVertexAttrib1f, (GLuint i, GLfloat a), (i, a), attribValue(0x84, i, a))
+GL_EVENT(glVertexAttrib2f, (GLuint i, GLfloat a, GLfloat b), (i, a, b), attribValue(0x86, i, a, b))
 GL_EVENT(glVertexAttrib3f, (GLuint i, GLfloat a, GLfloat b, GLfloat c), (i, a, b, c),
-         recordGL(0x88, i, a, b, c))
+         attribValue(0x88, i, a, b, c))
 GL_EVENT(glVertexAttrib4f, (GLuint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d), (i, a, b, c, d),
-         recordGL(0x8a, i, a, b, c, d))
+         attribValue(0x8a, i, a, b, c, d))
 // Unlike a variable-size uniform, each attribute vector has a fixed
 // number of inline float words immediately following its pointer token.
 static void recordAttribute(GLuint index, unsigned count, const GLfloat *values) {
     if (!commands()) return;
     if (!values) {
         event(0x105u);
+        return;
+    }
+    if (beginAttribValueProbe(0x83u + 2 * count, index)) {
+        for (unsigned j = 0; j < count; ++j) put(values[j]);
         return;
     }
     Packet packet(0x83u + 2 * count, index, token);
@@ -2057,7 +2165,7 @@ GL_EVENT(glVertexAttrib2fv, (GLuint i, const GLfloat *v), (i, v), recordAttribut
 GL_EVENT(glVertexAttrib3fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 3, v))
 GL_EVENT(glVertexAttrib4fv, (GLuint i, const GLfloat *v), (i, v), recordAttribute(i, 4, v))
 GL_EVENT(glVertexAttribDivisor, (GLuint i, GLuint divisor), (i, divisor),
-         recordGL(0xef, i, divisor))
+         vertexArrayIndex(0xef, i, divisor))
 // PVRCarbon 2026 R2 cannot replay even its own glUniform1f call when
 // only a pipeline supplies the active program. Encode that exact target.
 static void recordUniform1f(GLint location, GLfloat x) {
@@ -2108,10 +2216,17 @@ GL_EVENT(glStencilOp, (GLenum a, GLenum b, GLenum c), (a, b, c),
          recordRaster(103, a == UINT32_MAX || b == UINT32_MAX || c == UINT32_MAX, a, b, c))
 #define VERTEX_ARRAY(suffix)                                                                       \
     GL_EVENT(glGenVertexArrays##suffix, (GLsizei n, GLuint * ids), (n, ids),                       \
-             names(0x329, n, ids, true))                                                           \
-    GL_EVENT(glBindVertexArray##suffix, (GLuint id), (id), recordGL(0x327, id))                    \
+             if (vertexProbe(VertexProbe::Attributes) && n == -1)                        \
+                 vertexArrayProbe(0x329, uint32_t(n), ids != nullptr);                             \
+             else names(0x329, n, ids, true))                                                      \
+    GL_EVENT(glBindVertexArray##suffix, (GLuint id), (id),                                         \
+             if (vertexProbe(VertexProbe::Attributes) && id == UINT32_MAX)               \
+                 vertexArrayProbe(0x327, id);                                                      \
+             else recordGL(0x327, id))                                                             \
     GL_EVENT(glDeleteVertexArrays##suffix, (GLsizei n, const GLuint *ids), (n, ids),               \
-             names(0x328, n, ids, false))
+             if (vertexProbe(VertexProbe::Attributes) && n == -1)                        \
+                 vertexArrayProbe(0x328, uint32_t(n), ids != nullptr);                             \
+             else names(0x328, n, ids, false))
 VERTEX_ARRAY()
 VERTEX_ARRAY(OES)
 #undef VERTEX_ARRAY
@@ -3392,7 +3507,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
          std::getenv("MTK_GLES_TEXPARAM_PROBE") || std::getenv("MTK_GLES_TEXTURE_PROBE") ||
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
          std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE") ||
-         std::getenv("MTK_GLES_UNIFORM_PROBE") || std::getenv("MTK_GLES_FRAGMENT_PROBE")))
+         std::getenv("MTK_GLES_UNIFORM_PROBE") || std::getenv("MTK_GLES_FRAGMENT_PROBE") ||
+         std::getenv("MTK_GLES_VERTEX_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
