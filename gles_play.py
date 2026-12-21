@@ -432,8 +432,13 @@ class Context:
         error = self.fn("glGetError", "", U)()
         require(not error, f"replayed GLES call returned error 0x{error:x}")
 
-    def swap(self):
-        data = self.read()
+    def swap(self, *, readback=True):
+        if readback:
+            data = self.read()
+        else:
+            # client_pixels normally checks for GL errors before the swap.
+            self.check()
+            data = None
         require(
             self.fn("eglSwapBuffers", "pp", U)(self.display, self.surface),
             "eglSwapBuffers failed",
@@ -663,13 +668,15 @@ def attribute_bytes(components, typ):
 
 
 class Player:
-    def __init__(self, path):
+    def __init__(self, path, *, final_swap=None):
         self.s = Stream(path)
         self.ctx = Context()
         self.configs = {}
         self.surfaces = {}
         self.contexts = {}
         self.current = 0
+        self.final_swap = final_swap
+        self.swap_count = 0
         self.swaps = []
         self.readbacks = []
         self.image_reads = []
@@ -744,6 +751,10 @@ class Player:
             s.tag(0x3000)
             s.tag(1)
             require(self.current and surface == self.current, "invalid EGL swap target")
+            self.swap_count += 1
+            if self.final_swap is not None and self.swap_count != self.final_swap:
+                self.ctx.swap(readback=False)
+                return
             require(
                 # Sixty full-HD RGBA8 frames occupy about 475 MiB.
                 sum(map(len, self.swaps)) + self.ctx.width * self.ctx.height * 4
@@ -3580,6 +3591,12 @@ class Player:
                 self.ctx.pack_read is None,
                 "missing matching PBO control readback or unmap",
             )
+            if self.final_swap is not None:
+                require(self.swap_count, "last_only requires eglSwapBuffers")
+                require(
+                    self.swap_count == self.final_swap,
+                    f"expected {self.final_swap} EGL swaps, observed {self.swap_count}",
+                )
             require(
                 not (self.typed_rects and self.swaps),
                 "mixed typed readbacks and presentation",
@@ -3604,18 +3621,22 @@ class Player:
             self.ctx.close()
 
 
-def play_with_format(path, frames=1):
+def play_with_format(path, frames=1, *, last_only=False):
+    """Replay all calls. With last_only, frames must count every EGL swap."""
     require(1 <= frames <= 1000, "invalid GLES frame count")
-    player = Player(path)
+    player = Player(path, final_swap=frames if last_only else None)
     outputs = player.run()
+    if last_only:
+        require(outputs is player.swaps, "last_only requires EGL swap output")
+    expected = 1 if last_only else frames
     rects = [] if outputs is player.swaps else player.read_rects
     if os.getenv("MTK_GLES_RECTS") and rects:
         with Path(os.environ["MTK_GLES_RECTS"]).open("x") as stream:
             for rect in rects:
                 print(*rect, file=stream)
     require(
-        len(outputs) == frames,
-        f"expected {frames} GLES readbacks, observed {len(outputs)}",
+        len(outputs) == expected,
+        f"expected {expected} GLES readbacks, observed {len(outputs)}",
     )
     kind = (
         "SSBO" if player.ssbo and not player.swaps and not player.readbacks else "RGBA8"

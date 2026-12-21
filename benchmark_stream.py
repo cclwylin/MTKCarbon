@@ -31,7 +31,8 @@ def observe(env, raw, size, ordinal=1, frames=1, skip_waits=0, wait_stride=1):
     )
 
 
-def play_buffer(path: Path, size: int, ordinal: int = 1, frames=1, skip_waits=0, wait_stride=1) -> bytes:
+def play_buffer(path: Path, size: int, ordinal: int = 1, frames=1, skip_waits=0,
+                wait_stride=1, *, last_only=False) -> bytes:
     """Read the Nth coherent buffer of this size after the last vkQueueWaitIdle.
 
     InVitro2 and Aster Basin use 57,600 bytes of RGBA8. Helios writes two
@@ -39,8 +40,16 @@ def play_buffer(path: Path, size: int, ordinal: int = 1, frames=1, skip_waits=0,
     """
     with TemporaryDirectory() as work:
         raw = Path(work) / "readback.raw"
+        if last_only:
+            if size != HELIOS_HD_BYTES or ordinal != 1 or skip_waits or wait_stride != 1:
+                raise ValueError("--last-only offscreen requires Helios HD, ordinal 1, without sampling")
+            import ray_batch
+
+            calls, data = ray_batch.prepare_last_only(path, Path(work), frames)
+            frames = 1
         env = observe(os.environ, raw, size, ordinal, frames, skip_waits, wait_stride)
-        calls, data = prepare(path, Path(work))
+        if not last_only:
+            calls, data = prepare(path, Path(work))
         subprocess.run([ROOT / "native/mtk-full", calls, data, "--offscreen"], env=env, check=True)
         if not raw.is_file() or raw.stat().st_size != size * frames:
             raise ValueError("missing or incomplete Vulkan benchmark readback")

@@ -1,6 +1,7 @@
 // Linux test layer for one instance/device, a single queue family, and the
-// first swapchain present (or MTK_RGBA_FRAMES consecutive presents). The
-// new output file contains tightly packed RGBA8 frames with no header.
+// first swapchain present (or MTK_RGBA_FRAMES consecutive presents).
+// MTK_RGBA_LAST_ONLY=1 reads back only the last requested present.
+// The new file contains tightly packed RGBA8 frames with no header.
 // Put it last in VK_INSTANCE_LAYERS so the readback
 // commands stay below the recorder. MTK_RGBA must name a new output file.
 // No PNG encoding, flipping, alpha replacement or color space conversion.
@@ -49,7 +50,7 @@ struct Swap {
 std::unordered_map<VkSwapchainKHR, Swap> swaps;
 std::mutex state;
 std::mutex presentation;
-unsigned capturedFrames = 0;
+unsigned presents = 0;
 VkExtent2D firstExtent{};
 FILE* output = nullptr;
 std::string outputPath;
@@ -280,10 +281,21 @@ struct Readback {
 
 VkResult QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
     static const unsigned requested = requestedFrames();
+    static const bool lastOnly = [] {
+        const char* mode = std::getenv("MTK_RGBA_LAST_ONLY");
+        return mode && !std::strcmp(mode, "1");
+    }();
     std::unique_lock sequence(presentation);
     if (stopped || !requested) {
         sequence.unlock();
         return nextQueuePresentKHR(queue, info);
+    }
+    ++presents;
+    if (lastOnly && presents < requested) {
+        // Pass the application's wait semaphores through to the real present.
+        const auto result = nextQueuePresentKHR(queue, info);
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) stopCapture(false);
+        return result;
     }
     const char* path = std::getenv("MTK_RGBA");
     Swap swap{};
@@ -308,7 +320,7 @@ VkResult QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
     const auto result = nextQueuePresentKHR(queue, &forward);
     if (captured && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)) {
         if (const char* shape = std::getenv("MTK_RGBA_EXTENT")) {
-            if (!capturedFrames) {
+            if (!output) {
                 firstExtent = swap.extent;
                 FILE* fp = std::fopen(shape, "wx");
                 if (!fp) {
@@ -333,7 +345,7 @@ VkResult QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
             stopCapture(false);
         } else if (std::fwrite(bytes.data(), 1, bytes.size(), output) != bytes.size()) {
             stopCapture(false);
-        } else if (++capturedFrames == requested) stopCapture(true);
+        } else if (presents == requested) stopCapture(true);
     } else stopCapture(false);
     return result;
 }

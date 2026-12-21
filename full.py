@@ -175,6 +175,7 @@ def record(
             VK_LAYER_PATH=env["VK_LAYER_PATH"] + ":" + str(RGBA),
             VK_INSTANCE_LAYERS="VK_LAYER_MTK_full:VK_LAYER_MTK_rgba",
             MTK_RGBA_FRAMES=str(frames),
+            MTK_RGBA_LAST_ONLY="0",
             MTK_RGBA_EXTENT=str(path.with_suffix(".extent")),
             MTK_RGBA=str(rgba.absolute()),
         )
@@ -217,23 +218,34 @@ def extent(image, shape, frames):
     return width, height
 
 
-def play_with_extent(path, frames=1):
+def play_with_extent(path, frames=1, *, last_only=False, report=None):
+    """Validate the expected present count and return all frames or just the last."""
     import full_stream
 
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp) / "frame.rgba"
         shape = Path(temp) / "extent"
-        calls, data = full_stream.prepare(path, Path(temp))
+        prepared = full_stream.prepare(path, Path(temp), detect_snapshot=last_only)
+        if isinstance(prepared, full_stream.WindowSnapshot):
+            import snapshot_trim
+
+            calls, data = snapshot_trim.prepare_last_only(prepared, Path(temp), frames, report=report)
+            del prepared  # Release the original snapshot before native replay.
+            frames = 1  # The snapshot adapter emits only the final presentation.
+            last_only = False
+        else:
+            calls, data = prepared
         env = dict(
             os.environ,
             VK_LAYER_PATH=str(RGBA),
             VK_INSTANCE_LAYERS="VK_LAYER_MTK_rgba",
             MTK_RGBA_FRAMES=str(frames),
+            MTK_RGBA_LAST_ONLY="1" if last_only else "0",
             MTK_RGBA_EXTENT=str(shape),
             MTK_RGBA=str(dest),
         )
         subprocess.run([ROOT / "native/mtk-full", calls, data], check=True, env=env)
-        width, height = extent(dest, shape, frames)
+        width, height = extent(dest, shape, 1 if last_only else frames)
         return dest.read_bytes(), width, height
 
 

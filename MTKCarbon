@@ -202,6 +202,8 @@ def play(args):
                 profile = "gles"
             elif args.buffer_size is not None:
                 profile = "offscreen"
+            elif args.last_only and first == 5 and reader.unpack(part, spans[0][0], "III") == (5, 1, 0x30006):
+                profile = "full"
             elif meta["build"] == "MTKCarbon" and first == 0x04020007 and profile != "renderheadless":
                 profile = "full"
         if profile in ("full", "gles", "offscreen"):
@@ -224,16 +226,24 @@ def play(args):
     if args.frames != 1 and profile not in ("full", "offscreen", "gles"):
         raise ValueError("multi-frame playback requires full, offscreen or gles")
     report = {"profile": profile, "frames": args.frames}
+    if args.last_only:
+        if profile not in ("full", "gles", "offscreen"):
+            raise ValueError("--last-only requires full, gles or Helios offscreen playback")
+        if args.skip_waits or args.wait_stride != 1:
+            raise ValueError("--last-only cannot be combined with wait sampling")
+        report.update(readback_frames=1, readback_frame=args.frames - 1)
     if profile == "full":
         import full
 
-        payload, width, height = full.play_with_extent(args.input, args.frames)
+        payload, width, height = full.play_with_extent(
+            args.input, args.frames, last_only=args.last_only, report=report
+        )
         buffers = [payload]
         report.update(width=width, height=height, format="RGBA8")
     elif profile == "gles":
         import gles_play
 
-        payload, kind = gles_play.play_with_format(args.input, frames=args.frames)
+        payload, kind = gles_play.play_with_format(args.input, frames=args.frames, last_only=args.last_only)
         buffers = [payload]
         report.update(format=kind)
         if kind in ("RGBA8", "BGRA8"):
@@ -251,6 +261,7 @@ def play(args):
                 args.frames,
                 args.skip_waits,
                 args.wait_stride,
+                last_only=args.last_only,
             )
         ]
     elif profile == "compute":
@@ -337,6 +348,10 @@ def main():
         ),
     )
     p.add_argument("--frames", type=int, default=1, help="expected frame count (1 to 1000)")
+    p.add_argument(
+        "--last-only", action="store_true",
+        help="execute all --frames and read back only the last one (full, EGL swaps, Helios HD RT)",
+    )
     p.add_argument(
         "--skip-waits", type=int, default=0, help="initial offscreen vkQueueWaitIdle calls to skip"
     )

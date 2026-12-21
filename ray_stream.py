@@ -163,7 +163,7 @@ def _size(code, start, name, external):
 
 
 class Stream:
-    def __init__(self, source):
+    def __init__(self, source, *, allow_single=False):
         self.header, self.thread, waits = _header(source)
         require(waits, 'expected only vkQueueWaitIdle as delimiter')
         threads, self.records = full_stream._read(source)
@@ -184,8 +184,14 @@ class Stream:
         self.offsets.append(pos)
         require(pos == len(code) and names[-1] == 'vkDestroyInstance', 'incomplete trace')
         stops = [i + 1 for i, name in enumerate(names) if name == _WAIT]
-        require(1 < len(stops) <= 1000 and names.count(_TRACE) == len(stops), 'frame delimiters')
-        self.start = stops[0] - len(_RENDER) - 1 - len(_END)
+        require((1 if allow_single else 2) <= len(stops) <= 1000
+                and names.count(_TRACE) == len(stops), 'frame delimiters')
+        # A trimmed nonzero frame keeps the SBT upload before its TLAS update.
+        self.starts_with_update = len(stops) == 1 and names[stops[0] - 3] != _WRITE
+        first = (_UPDATE + _RENDER if self.starts_with_update else _RENDER + (_WRITE,)) + _END
+        self.start = stops[0] - len(first)
+        require(self.start >= self.device and tuple(names[self.start:stops[0]]) == first,
+                'initial render')
         require(all(self.device <= i < self.start for i in self.records), 'non-setup external data')
         self.bounds = [self.start, *stops]
         require(self.start > self.device and stops[-1] < len(names)
@@ -195,7 +201,7 @@ class Stream:
                 and names[stops[-1]] == 'vkDeviceWaitIdle'
                 and all(n.startswith(('vkDestroy', 'vkFree', 'vkUnmap'))
                         for n in names[stops[-1] + 1:]), 'setup or teardown')
-        self.sbt = self.start + len(_RENDER)
+        self.sbt = self.start - 1 if self.starts_with_update else self.start + len(_RENDER)
         self._validate_frames()
 
     def packet(self, uid):
@@ -203,9 +209,8 @@ class Stream:
 
     def _validate_frames(self):
         names = self.names
-        require(tuple(names[self.start:self.bounds[1]]) == _RENDER + (_WRITE,) + _END,
-                'initial render')
-        first_launch = self.start + _RENDER.index(_TRACE)
+        require(names[self.sbt] == _WRITE, 'missing restored SBT')
+        first_launch = names.index(_TRACE, self.start)
         trace = self.packet(first_launch)
         require(unpack(trace, 140, 'III') == (1920, 1080, 1), 'launch dimensions')
         queue = u64(self.packet(names.index('vkGetDeviceQueue')), 28)
@@ -258,7 +263,7 @@ class Stream:
         require(offset == 0 and 0 < length == u32(tlas, 184) * 64
                 and (pointer, offset, length) in maps.values(), 'initial TLAS instances')
         for f, (a, b) in enumerate(zip(self.bounds, self.bounds[1:])):
-            if f:
+            if f or self.starts_with_update:
                 require(tuple(names[a:b]) == _UPDATE + _RENDER + _END, f'frame {f} structure')
                 update = self.packet(a + 3)
                 require(u32(update, 44) == 0 and u32(update, 52) == 1

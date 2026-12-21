@@ -38,6 +38,34 @@ sha256sum blend.raw
 
 只對可信來源的錄檔執行回放。播放器會提交包含 SPIR-V 的實際 GPU 工作，不能當作不受信任檔案的安全隔離環境。專案附 6 份小型錄檔，部分含 Sascha Willems 的編譯著色器，見 [MIT 授權](examples/SaschaWillems-LICENSE.md)。
 
+## 只讀回最後一幀
+
+`play --last-only` 執行完整錄檔，只讓播放器讀回最後一幀。`--frames` 指定預期的總幀數。以下三個例子都跑完 60 幀，輸出第 59 幀（從 0 起算）。回報 JSON 會列出 `frames=60`、`readback_frame=59` 和 `readback_frames=1`。不會改寫原始錄檔、單幀裁切檔或 ROI 註記。不加此選項時維持原本的回放行為。
+
+```bash
+./MTKCarbon play Aztec-Normal-1920x1080-1fps-60frames.pvrcbn \
+  --profile full --frames 60 --last-only -o aztec59.rgba
+./MTKCarbon play Manhattan-3.1-1920x1080-1fps-60frames.pvrcbn \
+  --profile gles --frames 60 --last-only -o manhattan59.rgba
+./MTKCarbon play Solar-Bay-Helios-V4-RT-1920x1080-1fps-60frames.pvrcbn \
+  --profile offscreen --buffer-size 66355200 --frames 60 --last-only -o solar59.raw
+```
+
+| 回放路徑 | 減少的工作 | 保留的同步與限制 |
+| --- | --- | --- |
+| Vulkan `full` | 省去中間呈現時由讀回層加入的複製、提交與 fence 等待 | 一般錄檔仍逐幀呈現，照原樣傳遞 semaphore。 |
+| Aztec Normal 原廠 XCB 快照 | 把獨立的 Setup 移至第 0 幀前的 Init，符合條件的暫存上傳每批最多 64 筆、32 MiB。用 semaphore 提交銜接中間幀，最後呈現一次。 | 保留應用程式的 fence、逐幀記憶體寫入及描述集更新，補足深度附件同步。單幀裁切檔沒有原始 Setup 標記，不套用重排。 |
+| Manhattan 3.1 `gles` | 只在最後一次 EGL swap 前額外執行 `glReadPixels`。 | 保留所有 swap、錄檔的讀取及間接繪製參數檢查。比對原廠 RGB565 時見[裁切說明](docs/TRIM.md)。 |
+| Solar Bay Helios V4 RT `offscreen` | 合併為一個 command buffer 和一次提交。只在最後複製兩個 RGBA32F 平面並等一次 queue idle。 | 保留所有 AS build、update 和 trace rays。以 `vkCmdUpdateBuffer` 和 barrier 排序逐幀變更的 TLAS 資料。限已驗證的單佇列 HD 封包結構、ordinal 1，不能搭配等待取樣。 |
+
+這是離線回放選項，會改變提交時機。已在 Mesa 26.2.2 軟體驅動驗證。長時間的單次提交可能觸發實體 GPU 的逾時機制。若要分析原始 CPU 等待和提交時序，請使用原始錄檔。分開回放六個單幀檔時，每個檔案仍各自讀回一次。
+
+### Aztec 的 Init 與 Frame ROI
+
+對原廠 XCB 快照使用 `--last-only` 時，會先檢查記憶體綁定與映射、描述集、暫存命令及交換鏈依賴。通過檢查後，依原順序集中執行 Setup。先取得回放用的交換鏈影像並等待 acquire semaphore，再進行影像上傳。回到原 acquire 位置時，重新送出 semaphore 訊號，保留應用程式原本等待的對象。如果無法確認移動條件，保留 Setup 原位置及既有的分批處理，JSON 會顯示 `snapshot_setup.hoisted=false` 與原因。
+
+當 `snapshot_setup.hoisted=true`，可查看 `init`、`frame_roi`、`teardown` 的 `queue_wait_idle`、`device_wait_idle`、`wait_for_fences` 與 `queue_submits`。範圍使用 `MTK_VERBOSE=1` 的原生回放記錄編號，從 0 起算，和裁切 JSON 中的 Carbon UID 分開計算。`frame_roi` 涵蓋這次回放的全部幀。實測 Aztec Normal 60 幀的 Init 有 552 次 queue idle，Frame ROI 中 queue idle 和 device idle 均為 0，保留 240 次 fence 等待。最後一次 device idle 位於 teardown。這些數字統計播放器送出的指令，不包含讀回層或驅動內部工作。
+
 ## 統一輸出 .pvrcbn
 
 可輸入 Vulkan 的 `.gfxr`、`.rdc`、`.pvrcbn` 或支援的 GLES `.pvrcbn`。轉換使用實際 GPU 重播，裁切可指定連續幀或單一幀內的連續 draw。索引從 0 開始，包含首尾。RenderDoc 目前支援只有一次最終呈現的 Vulkan 擷取，幀內索引固定為 0。原始 Aztec Normal 的 XCB 快照、Solar Bay Helios V4 RT 的離屏光追錄檔和 Manhattan 3.1 的多執行緒 GLES 錄檔可直接用 MTKCarbon 裁成單幀，無需 GFXReconstruct。其他格式的相依工具請見[裁切說明](docs/TRIM.md)。

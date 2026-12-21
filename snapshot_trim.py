@@ -51,6 +51,8 @@ class Stream(Decoder):
         self.images = ()
         self.acquired = self.semaphore = self.pending = None
         self.history = History()
+        self.batches = None
+        self.order = None
         self.total = 0
         # Each entry holds exactly one complete packet and its optional data
         # record. The reference holds the first acquired image until the cut.
@@ -108,6 +110,8 @@ class Stream(Decoder):
         # Some synthetic upload commands have an image tag on a buffer barrier.
         if name == 'VkBufferMemoryBarrier' and args['sType'] == 45:
             struct.pack_into('<I', self.code, pos, 44)
+        if self.batches is not None:
+            self.batches.depth_sync(name, args, self.code, pos)
         if name == 'VkImageMemoryBarrier' and args['image'] in self.images:
             self.swap_barrier = pos
         return args, result
@@ -229,6 +233,10 @@ class Stream(Decoder):
                 self.history.observe(name, args, roi)
                 ref, out = self._select(name, args, data, target)
                 attachment = records.get(uid)
+                if self.batches is not None:
+                    setup = bool(self.wire_opcode & _SETUP)
+                    self.batches.observe(len(self.reference), setup, name, args, self.device, self.queue)
+                    self.order.observe(setup, name, args, data)
                 self.reference.append((ref, attachment))
                 if out is not None:
                     if roi and self.source_start is None and (target or not self.wire_opcode & _SETUP):
@@ -246,27 +254,52 @@ class Stream(Decoder):
                       call(1, 'QQ', self.instance, 0)]
 
 
-def _reference(stream, work, timeout):
-    """Replay the original draws and read back history at the previous present."""
-    from trim import ROOT, command, env_for, observe_frame
-
+def _write_reference(stream, work, transfer=()):
+    """Keep all draws and synchronization, presenting only the selected frame."""
     calls, updates = work / 'source.calls', work / 'source.data'
-    history = work / 'history.bin'
-    rgba = work / 'source.rgba'
-    transfer = stream.history.packets(stream.device, stream.queue, upload=False)
     header, _ = full_stream._initialization(b''.join(stream.header()) + stream.reference[0][0])
-    argv = [ROOT / 'native/mtk-full', calls, updates]
-    with calls.open('wb') as f, updates.open('wb') as g:
+    with calls.open('xb') as f, updates.open('xb') as g:
         f.write(header)
         for i, (packet, data) in enumerate(stream.reference):
             if i == stream.split and transfer:
                 f.writelines(transfer)
-                count = i + 1 + next(j for j, p in enumerate(transfer) if opcode(p) == OPCODES['vkMapMemory'])
-                argv.extend(['--dump-mapping', str(count), str(MAPPING), history])
             f.write(packet)
             if data is not None:
                 g.write(data)
         f.writelines(stream.close)
+    return calls, updates
+
+
+def prepare_last_only(snapshot, work, frames, *, report=None):
+    """Normalize a complete window snapshot without a trim-time history readback."""
+    from snapshot_batch import UploadBatches
+    from snapshot_cleanup import device_cleanup
+    from snapshot_setup import SetupOrder
+
+    require(1 <= frames <= 1000, 'expected 1 to 1000 frames')
+    stream = Stream(snapshot.calls)
+    stream.batches = UploadBatches()
+    stream.order = SetupOrder()
+    stream.decode(snapshot.records, frames - 1)
+    require(stream.total == frames, f'expected {frames} frames, found {stream.total}')
+    stream.reference, split = stream.order.schedule(stream.reference, stream.batches, stream.queue, _sync)
+    stream.close[1:1] = device_cleanup(stream.reference, stream.device)
+    if report is not None:
+        report['snapshot_setup'] = stream.order.report(stream.reference, split, stream.close)
+    return _write_reference(stream, work)
+
+
+def _reference(stream, work, timeout):
+    """Replay the original draws and read back history at the previous present."""
+    from trim import ROOT, command, env_for, observe_frame
+
+    history = work / 'history.bin'
+    rgba = work / 'source.rgba'
+    transfer = stream.history.packets(stream.device, stream.queue, upload=False)
+    argv = [ROOT / 'native/mtk-full', *_write_reference(stream, work, transfer)]
+    if transfer:
+        count = stream.split + 1 + next(j for j, p in enumerate(transfer) if opcode(p) == OPCODES['vkMapMemory'])
+        argv.extend(['--dump-mapping', str(count), str(MAPPING), history])
     command(argv, work, observe_frame(env_for(None), rgba, 1), timeout)
     if full.extent(rgba, rgba.with_suffix('.extent'), 1) != stream.extent:
         raise ValueError('reference dimensions differ from swapchain')
