@@ -198,6 +198,16 @@ class PackRead:
     unmapped: bool = False
 
 
+# Driver callbacks outlive the registration call. Use a local function of the
+# GLDEBUGPROC signature and a local token, never addresses from a recording.
+@C.CFUNCTYPE(None, U, U, U, U, I, P, P)
+def replay_debug_message(source, kind, number, severity, size, message, user):
+    pass
+
+
+DEBUG_USER = B()
+
+
 class Context:
     def __init__(self):
         self.display = self.surface = self.context = None
@@ -242,6 +252,7 @@ class Context:
         self.buffer_sizes = {}
         self.restart = False
         self.pack_read = None
+        self.debug_tokens = (0, 0)
 
     def uniform_location(self, loc):
         # A nonzero glUseProgram overrides the pipeline's active program.
@@ -817,7 +828,8 @@ class Player:
                 end_inactive = op == 0xA8 and args == [0x8C2F] and expected == 0x502
                 # The EXT error tests deliberately issue invalid clip modes.
                 invalid_clip = op == 0x18B and expected == 0x500
-                if errors != 1 or not (end_inactive or invalid_clip):
+                invalid_clear = op == 15 and args[0] & ~0x4500 and expected == 0x501
+                if errors != 1 or not (end_inactive or invalid_clip or invalid_clear):
                     raise ValueError(f"recorded gl{name} error 0x{expected:x}")
                 require(
                     c.fn("glGetError", "", U)() == expected,
@@ -1249,10 +1261,16 @@ class Player:
                     "uniform result differs",
                 )
         elif op in (58, 61, 63):  # Boolean, float or integer query
-            s.take(4)
-            out = s.get("Q")
-            s.take(8)
-            if out:
+            pname, out, errors = s.get("IQQ")
+            if pname == 0x826D:  # GL_DEBUG_GROUP_STACK_DEPTH
+                name, scalar = {58: ("Boolean", B), 61: ("Float", F), 63: ("Integer", I)}[op]
+                require(out and not errors, "invalid debug group depth query")
+                expected = s.blob(C.sizeof(scalar), C.sizeof(scalar))
+                require(len(expected) == C.sizeof(scalar), "invalid debug group depth size")
+                value = scalar.from_buffer_copy(bytes(b ^ 255 for b in expected))
+                c.fn("glGet" + name + "v", "up")(pname, C.byref(value))
+                require(bytes(value) == expected, "debug group depth differs")
+            elif out:
                 s.blob(1 if op == 58 else 4)
         elif op == 0xB8:
             query_integer64(s, c)
@@ -1289,7 +1307,31 @@ class Player:
             layout = s.get("6I")
             x, y, w, h, fmt, typ = layout
             token = s.get("Q")
-            require(not s.get("Q"), "recorded GL readback error")
+            errors = s.get("Q")
+            if errors:
+                # The driver rejects these debug probes without writing a pixel.
+                # The wire packet contains the error and no output array.
+                require(errors == 1 and token and not c.bindings.get(0x88EB)
+                        and c.pack_read is None and x == y == 0, "recorded GL readback error")
+                expected = s.get()
+                w, h = I(w).value, I(h).value
+                if expected == 0x501:
+                    valid = (w, h) in ((-1, 1), (1, -1), (-1, -1)) and (fmt, typ) == (0x1908, 0x1401)
+                elif expected == 0x502:
+                    valid = (w, h, fmt, typ) == (1, 1, 0x190A, 0x8033)
+                else:
+                    valid = (expected == 0x506 and (w, h, fmt, typ) == (1, 1, 0x1908, 0x1401)
+                             and c.fn("glCheckFramebufferStatus", "u", U)(0x8CA8 if c.es3 else 0x8D40) == 0x8CD7)
+                require(valid, "unexpected readback error parameters")
+                if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                    require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
+                            "inconsistent readback error")
+                dst = C.create_string_buffer(pixel_pack(c, 1, 1, 4).extent)
+                c.check()
+                c.fn("glReadPixels", "iiiiuup")(x, y, w, h, fmt, typ, dst)
+                require(c.fn("glGetError", "", U)() == expected, "readback error mismatch")
+                c.check()
+                return
             if token:
                 s.blob()
             if not c.bindings.get(0x88EB) and c.pack_read is not None:
@@ -1354,9 +1396,32 @@ class Player:
                 c.fn("glIsEnabledi", "uu", B)(target, index) == expected,
                 "glIsEnabledi result differs",
             )
+        elif op == 0x247:  # glPushDebugGroupKHR
+            source, number, length, token = s.get("IIiQ")
+            require(source in (0x8249, 0x824A) and token, "invalid debug group")
+            label = bytes(s.blob(limit=65536))
+            require(not s.get("Q") and (length == len(label) or
+                    (length == -1 and b"\0" not in label)), "invalid debug group label")
+            c.fn("glPushDebugGroup", "uuip")(source, number, length, C.create_string_buffer(label))
+        elif op == 0x246:
+            require(not s.get("Q"), "recorded debug group pop error")
+            c.fn("glPopDebugGroup", "")()
         elif op == 0x23D:
-            require(s.get("QQ") == (0, 0), "non-null debug callback")
-            s.take(8)
+            callback, user, errors = s.get("QQQ")
+            require(not errors, "recorded debug callback error")
+            c.fn("glDebugMessageCallback", "pp")(
+                replay_debug_message if callback else None, C.byref(DEBUG_USER) if user else None
+            )
+            c.debug_tokens = callback, user
+        elif op == 0x243:  # glGetPointervKHR
+            pname, out, errors, expected = s.get("IQQQ")
+            require(pname in (0x8244, 0x8245) and out and not errors, "invalid debug pointer query")
+            slot = pname - 0x8244
+            require(c.debug_tokens[slot] == expected, "debug pointer token differs")
+            local = C.addressof(DEBUG_USER) if slot else C.cast(replay_debug_message, P).value
+            actual = P(1)
+            c.fn("glGetPointerv", "up")(pname, C.byref(actual))
+            require(actual.value == (local if expected else None), "debug pointer differs")
         elif op == 0x23E:
             s.take(12)
             require(s.get("IQ") == (0, 0), "debug message IDs")
@@ -2139,6 +2204,15 @@ class Player:
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
 
+    def buffer_probe_error(self, name, fmt, args, expected):
+        s, c = self.s, self.ctx
+        if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+            require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
+                    "inconsistent buffer probe error")
+        c.check()
+        c.fn(name, fmt)(*args)
+        require(c.fn("glGetError", "", U)() == expected, f"{name} error mismatch")
+
     def buffers(self, op):
         s, c = self.s, self.ctx
         if op in (49, 28, 50, 29, 52, 33, 51, 31, 0x9F, 0xA0, 0xAD, 0xAE, 0xA2, 0xAF,
@@ -2161,6 +2235,11 @@ class Player:
                 objects, kind = c.textures, "Textures"
             generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
+            if op in (28, 49) and n == 0xFFFFFFFF and not p:
+                require(s.get("QI") == (1, 0x501), "invalid negative buffer count error")
+                name = "glGenBuffers" if generate else "glDeleteBuffers"
+                self.buffer_probe_error(name, "ip", (-1, None), 0x501)
+                return
             require(p and 0 < n <= 64, "buffer count")
             if generate:
                 require(not s.get("Q"), f"recorded glGen{kind} error")
@@ -2241,7 +2320,12 @@ class Player:
             target = s.get()
             slot = s.get() if op == 0x90 else None
             ident = s.get()
-            require(not s.get("Q"), "recorded GLES buffer binding error")
+            errors = s.get("Q")
+            if errors:
+                require(errors == 1 and op == 3 and target == 0xFFFFFFFF and not ident and
+                        s.get() == 0x500, "recorded GLES buffer binding error")
+                self.buffer_probe_error("glBindBuffer", "uu", (target, 0), 0x500)
+                return
             if ident and ident not in c.buffers:
                 # ES 2 and ES 3 allow creating array buffers on first bind.
                 # Keep the captured name out of the driver's live namespace.
@@ -2278,8 +2362,68 @@ class Player:
                 c.fn("glBindBufferBase", "uuu")(target, slot, obj)
                 if target == 0x8C8E:
                     c.feedback_slots[c.binding(0x8E25), slot] = (ident, obj)
-        elif op == 12:
-            target, size, token = s.get("IQQ")
+        elif op in (12, 13):
+            target = s.get()
+            offset = s.get("q") if op == 13 else 0
+            size, token = s.get("qQ")
+            data = s.blob(limit=128 << 20) if token else None
+            usage = s.get() if op == 12 else None
+            errors = s.get("Q")
+            key = c.bindings.get(target)
+            if errors:
+                # The invalid-parameter probes carry a null data pointer.
+                # Validate the failure condition before issuing any GL call.
+                require(errors == 1 and not token, "invalid buffer error payload")
+                expected = s.get()
+                remap = False
+                if op == 12:
+                    valid = (
+                        (target == 0xFFFFFFFF and size == 0 and usage == 0x88E0 and expected == 0x500)
+                        or (target == 0x8892 and key and size == 0 and usage == 0xFFFFFFFF and expected == 0x500)
+                        or (target == 0x8892 and key and size == -1 and usage == 0x88E0 and expected == 0x501)
+                        or (target == 0x8892 and not key and size == 0 and usage == 0x88E0 and expected == 0x502)
+                    )
+                else:
+                    capacity = c.buffer_sizes.get(key)
+                    require(-1 <= offset <= 128 << 20 and -1 <= size <= 128 << 20,
+                            "invalid buffer error range")
+                    remap = (
+                        expected == 0x502 and target == 0x8892 and key and capacity is not None
+                        and c.mapped and c.mapped[0] == target and c.mapped[3] == 1
+                        and c.mapped[1] + c.mapped[2] <= capacity
+                    )
+                    valid = (
+                        (target == 0xFFFFFFFF and expected == 0x500)
+                        or (target == 0x8892 and not key and expected == 0x502)
+                        or (target == 0x8892 and key and capacity is not None and expected == 0x501
+                            and (offset < 0 or size < 0 or offset + size > capacity))
+                        or (remap and 0 <= offset and 0 < size and offset + size <= capacity)
+                    )
+                require(valid, "unexpected buffer error")
+                if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                    require(s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, expected),
+                            "inconsistent buffer error")
+                c.check()
+                # Read maps have already been copied and unmapped. Recreate
+                # the live mapping for the illegal update, without re-counting it.
+                if remap:
+                    require(c.fn("glMapBufferRange", "uqqu", P)(*c.mapped), "buffer remap failed")
+                try:
+                    if op == 12:
+                        c.fn("glBufferData", "uqpu")(target, size, None, usage)
+                    else:
+                        c.fn("glBufferSubData", "uqqp")(target, offset, size, None)
+                    require(c.fn("glGetError", "", U)() == expected, "buffer error mismatch")
+                finally:
+                    if remap:
+                        require(c.fn("glUnmapBuffer", "u", B)(target), "buffer unmap failed")
+                return
+            if op == 13:
+                require(token and 0 <= offset and offset + size <= 128 << 20, "buffer subrange")
+                require(len(data) == size, "subrange length")
+                c.fn("glBufferSubData", "uqqp")(target, offset, size, data)
+                self.patch_buffer(target, offset, data)
+                return
             require(
                 target
                 in (
@@ -2299,11 +2443,9 @@ class Player:
                 and 0 < size <= 128 << 20,
                 "storage buffer allocation",
             )
-            data = s.blob(limit=128 << 20) if token else None
             require(data is None or len(data) == size, "buffer upload size")
             # A GPU-written storage buffer can also supply vertex attributes
             # and indirect draw parameters without any host copy.
-            key = c.bindings.get(target)
             require(key, "buffer allocation without binding")
             c.buffer_sizes[key] = size
             # An element buffer can be reallocated via a copy target. Cached
@@ -2313,16 +2455,7 @@ class Player:
                 c.buffer_data[key] = data if data else bytearray(size)
             else:
                 c.buffer_data.pop(key, None)
-            c.fn("glBufferData", "uqpu")(target, size, data, s.get())
-            s.take(8)
-        elif op == 13:
-            target, offset, size, token = s.get("IQQQ")
-            require(token and offset + size <= 128 << 20, "buffer subrange")
-            source = s.blob(limit=128 << 20)
-            require(len(source) == size, "subrange length")
-            c.fn("glBufferSubData", "uqqp")(target, offset, size, source)
-            self.patch_buffer(target, offset, source)
-            s.take(8)
+            c.fn("glBufferData", "uqpu")(target, size, data, usage)
         elif op == 0xCF:
             target, offset, length, access = s.get("IQQI")
             require(
@@ -2406,6 +2539,12 @@ class Player:
                     pending.data = pending.packing.pixels(C.string_at(ptr, length))
                 elif target == 0x8C8E:
                     feedback = C.string_at(ptr, length)
+                elif (target == 0x8892 and offset == 0 and length == 5 and
+                      (control := os.getenv("MTK_GLES_DEBUG_MAP"))):
+                    require(not errors and _token and len(captured) in (0, length),
+                            "invalid debug control map")
+                    with Path(control).open("ab") as trace:
+                        trace.write(C.string_at(ptr, length))
                 else:
                     self.ssbo.append(C.string_at(ptr, length))
                 require(c.fn("glUnmapBuffer", "u", B)(target), "storage unmap failed")

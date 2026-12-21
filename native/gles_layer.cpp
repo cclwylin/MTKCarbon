@@ -415,6 +415,10 @@ template <class T> void clearValues(uint32_t code, GLenum buffer, GLint drawbuff
 void names(uint32_t code, GLsizei n, const GLuint *ids, bool create) {
     if (!commands() || !n)
         return;
+    if ((code == 28 || code == 49) && n == -1 && !ids) {
+        Packet(code, n, uint64_t(0), uint64_t(1), uint32_t(GL_INVALID_VALUE));
+        return;
+    }
     if (n < 0 || n > 4096 || !ids) {
         event(0xffffffffu);
         return;
@@ -485,6 +489,30 @@ void setupTypedGraphics() {
     }
 }
 void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *dst) {
+    // Negative read probes leave the client buffer untouched. Preserve the
+    // application's error flag, and never send the old bytes to the observer.
+    if (dst && !pboBound && !x && !y && (w == 1 || w == -1) && (h == 1 || h == -1)) {
+        GLenum error = GL_NO_ERROR;
+        if (fmt == GL_RGBA && type == GL_UNSIGNED_BYTE) {
+            if (w < 0 || h < 0) {
+                error = GL_INVALID_VALUE;
+            } else {
+                auto version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
+                const bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
+                auto status = gl<decltype(&glCheckFramebufferStatus)>("glCheckFramebufferStatus");
+                if (status(es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER) ==
+                    GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT)
+                    error = GL_INVALID_FRAMEBUFFER_OPERATION;
+            }
+        } else if (w == 1 && h == 1 && fmt == GL_LUMINANCE_ALPHA && type == GL_UNSIGNED_SHORT_4_4_4_4) {
+            error = GL_INVALID_OPERATION;
+        }
+        if (error) {
+            if (commands())
+                Packet(92, x, y, w, h, fmt, type, token, uint64_t(1), error);
+            return;
+        }
+    }
     if (fmt == bgraExt && type == GL_UNSIGNED_BYTE && !pboBound && dst) {
         shot(true, w, h, false, x, y, dst, true);
         return;
@@ -791,6 +819,10 @@ extern "C" void GL_APIENTRY glBufferData(GLenum target, GLsizeiptr n, const void
     gl<decltype(&glBufferData)>("glBufferData")(target, n, data, usage);
     if (!commands())
         return;
+    if (!data && target == GL_ARRAY_BUFFER && n == -1 && usage == GL_STREAM_DRAW) {
+        Packet(12, target, uint64_t(n), uint64_t(0), usage, uint64_t(1), uint32_t(GL_INVALID_VALUE));
+        return;
+    }
     if (n == 0 && !data) return;
     if ((!bufferTarget(target) && target != GL_COPY_READ_BUFFER && target != GL_COPY_WRITE_BUFFER) ||
         n <= 0 || size_t(n) > maxBuffer) {
@@ -842,6 +874,16 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     if (commands())
         Packet(0xcf, target, uint64_t(offset), uint64_t(length), access, noErrors, token,
                uint64_t(0));
+    // The negative subdata probe maps uninitialized storage only to provoke
+    // GL_INVALID_OPERATION. Keep the bytes for an independent control check.
+    if (const char *path = std::getenv("MTK_GLES_DEBUG_MAP"); path && *path &&
+        target == GL_ARRAY_BUFFER && !offset && length == 5 && access == GL_MAP_READ_BIT &&
+        !graphics && !compute) {
+        FILE *out = std::fopen(path, "ab");
+        if (!out || std::fwrite(ptr, 1, length, out) != size_t(length) || std::fclose(out))
+            std::abort();
+        return ptr;
+    }
     // Tessellation shaders can write their results directly to an SSBO.
     // Record the map call without embedding its output in the command stream.
     if (access == GL_MAP_READ_BIT && target == GL_SHADER_STORAGE_BUFFER) {
@@ -1309,7 +1351,30 @@ GL_EVENT(glDrawRangeElements,
          (mode, start, end, n, type, p), drawRangeElements(mode, start, end, n, type, p))
 GL_EVENT(glBufferSubData, (GLenum t, GLintptr start, GLsizeiptr size, const void *p),
          (t, start, size, p), if (commands() && size) {
-             if (!p || start < 0 || size < 0 || size_t(size) > maxBuffer)
+             if (!p && (t == GL_ARRAY_BUFFER || t == 0xffffffffu)) {
+                 // No host data to copy on the negative buffer probes.
+                 // Preserve glGetError for the application's own validation.
+                 GLenum error = GL_INVALID_ENUM;
+                 if (t == GL_ARRAY_BUFFER) {
+                     GLint bound = state(GL_ARRAY_BUFFER_BINDING);
+                     GLint capacity = 0;
+                     GLint isMapped = 0;
+                     if (bound) {
+                         auto get = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
+                         get(t, GL_BUFFER_SIZE, &capacity);
+                         get(t, GL_BUFFER_MAPPED, &isMapped);
+                     }
+                     if (start < 0 || size < 0 || (bound && (start > capacity || size > capacity - start)))
+                         error = GL_INVALID_VALUE;
+                     else if (!bound || isMapped)
+                         error = GL_INVALID_OPERATION;
+                     else {
+                         event(0xffffffffu);
+                         return;
+                     }
+                 }
+                 Packet(13, t, uint64_t(start), uint64_t(size), uint64_t(0), uint64_t(1), error);
+             } else if (!p || start < 0 || size < 0 || size_t(size) > maxBuffer)
                  event(0xffffffffu);
              else {
                  Packet record(13, t, uint64_t(start), uint64_t(size), token);

@@ -46,6 +46,8 @@ def environment(proxy, rgba=None):
     env.setdefault("EGL_PLATFORM", "surfaceless")
     if os.environ.get("MTK_GLES_TF"):
         env["MTK_GLES_TF"] = os.environ["MTK_GLES_TF"]
+    if os.environ.get("MTK_GLES_DEBUG_MAP"):
+        env["MTK_GLES_DEBUG_MAP"] = os.environ["MTK_GLES_DEBUG_MAP"]
     if os.environ.get("MTK_GLES_STATE_MAPS") == "1":
         env["MTK_GLES_STATE_MAPS"] = "1"
     if rgba and "MTK_GLES_RECTS" in os.environ:

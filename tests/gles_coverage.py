@@ -497,7 +497,15 @@ def cross(args, name):
             "dEQP-GLES3.functional.read_pixels.",
         ))
 
+        # glBufferData(NULL) followed by a read map sets up an illegal update.
+        # Compare this control separately from any rendered or computed result.
+        debug_map = (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and
+                     name.endswith(".buffer.buffer_sub_data"))
+        map_stages = ("observed", "mtk_play", "mtk_record")
+
         def run(stage, command, variables):
+            if debug_map and stage in map_stages:
+                variables = dict(variables, MTK_GLES_DEBUG_MAP=str(path / (stage + ".map")))
             if feedback and stage in ("observed", "mtk_play", "mtk_record", "pvr_play"):
                 variables = dict(variables, MTK_GLES_TF=str(path / (stage + ".tf")))
             return invoke(path, command, variables, args.timeout, stage + ".log")
@@ -781,6 +789,13 @@ def cross(args, name):
                 row["pvr_play_reason"] = tail(path / "pvr_play.log")
         else:
             row["mtk_to_pvr"] = "CaptureError"
+        if debug_map:
+            controls = [path / (stage + ".map") for stage in map_stages]
+            if (all(p.is_file() and p.stat().st_size == 5 for p in controls)
+                    and len({p.read_bytes() for p in controls}) == 1):
+                row["debug_map_control_sha256"] = digest(controls[0])
+            else:
+                row["pvr_to_mtk"] = "DebugMapControlMismatch"
         if feedback:
             check_feedback(path, row)
         if not ref:
