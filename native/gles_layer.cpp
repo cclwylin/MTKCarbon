@@ -530,11 +530,28 @@ bool copyWriteMap(GLenum target, GLbitfield access) {
     return (target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER) &&
            (access & (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT)) == GL_MAP_WRITE_BIT;
 }
+// ES 3.0 allows different binding points for the same buffer. Only the
+// copy targets happen to have the same enum as their binding query.
+GLenum bufferBinding(GLenum target) {
+    switch (target) {
+    case GL_ARRAY_BUFFER: return GL_ARRAY_BUFFER_BINDING;
+    case GL_ELEMENT_ARRAY_BUFFER: return GL_ELEMENT_ARRAY_BUFFER_BINDING;
+    case GL_COPY_READ_BUFFER: return GL_COPY_READ_BUFFER_BINDING;
+    case GL_COPY_WRITE_BUFFER: return GL_COPY_WRITE_BUFFER_BINDING;
+    case GL_PIXEL_PACK_BUFFER: return GL_PIXEL_PACK_BUFFER_BINDING;
+    case GL_PIXEL_UNPACK_BUFFER: return GL_PIXEL_UNPACK_BUFFER_BINDING;
+    case GL_TRANSFORM_FEEDBACK_BUFFER: return GL_TRANSFORM_FEEDBACK_BUFFER_BINDING;
+    case GL_TEXTURE_BUFFER: return GL_TEXTURE_BUFFER_BINDING;
+    case GL_UNIFORM_BUFFER: return GL_UNIFORM_BUFFER_BINDING;
+    default: return GL_NONE;
+    }
+}
 struct Mapping {
     GLenum target;
     void *address;
     size_t length;
     GLbitfield access;
+    GLuint flushBuffer;
 };
 Mapping mapped{};
 bool compute = false;
@@ -1085,9 +1102,10 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
             (readProbe && access != GL_MAP_READ_BIT && !upload))
             std::abort();
     }
+    const bool flushable = bufferBinding(target) && target != GL_TEXTURE_BUFFER;
     const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
-                                      (probe || target == GL_ARRAY_BUFFER ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
-                                      GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
+                                   (flushable ? GL_MAP_FLUSH_EXPLICIT_BIT : 0) |
+                                   GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
     // A texture-buffer read/modify/write is an upload. Only the committed
     // bytes at unmap belong in the capture, not a second readback.
     bool writing = ((access & GL_MAP_WRITE_BIT) && !(access & ~writeAccess)) ||
@@ -1104,7 +1122,13 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
             configuredMap = true;
         }
     }
-    mapped = {target, ptr, size_t(length), access};
+    GLuint flushBuffer = 0;
+    if ((access & GL_MAP_FLUSH_EXPLICIT_BIT) && commands()) {
+        flushBuffer = state(bufferBinding(target));
+        if (!flushBuffer)
+            event(0xffffffffu);
+    }
+    mapped = {target, ptr, size_t(length), access, flushBuffer};
     if (commands())
         Packet(0xcf, target, uint64_t(offset), uint64_t(length), access, noErrors, token,
                uint64_t(0));
@@ -1146,12 +1170,12 @@ extern "C" GLboolean GL_APIENTRY glUnmapBuffer(GLenum target) {
         return ok;
     }
     if (bufferTarget(target) || copyWriteMap(target, mapped.access)) {
-        if (mapped.target != target || !mapped.address)
+        if (mapped.target != target || !mapped.address ||
+            (mapped.flushBuffer && mapped.flushBuffer != GLuint(state(bufferBinding(target)))))
             event(0xffffffffu);
         else if (commands()) {
             Packet packet(0x311, target);
-            // No bytes are committed by an explicit-flush map at unmap.
-            // A real flush is rejected separately until its ranges can be replayed.
+            // An explicit map commits only the ranges saved at each flush.
             bool write = (mapped.access & GL_MAP_WRITE_BIT) && !(mapped.access & GL_MAP_FLUSH_EXPLICIT_BIT);
             packet.blob(mapped.address, write ? mapped.length : 0);
             packet.fields(noErrors, 1u);
@@ -1787,23 +1811,7 @@ extern "C" void GL_APIENTRY glCopyBufferSubData(GLenum src, GLenum dst, GLintptr
                                                  GLintptr to, GLsizeiptr n) {
     gl<decltype(&glCopyBufferSubData)>("glCopyBufferSubData")(src, dst, from, to, n);
     if (!commands()) return;
-    // ES 3.0 allows either operand to use any buffer target. Only the copy
-    // targets happen to have the same enum as their binding query.
-    auto binding = [](GLenum target) -> GLenum {
-        switch (target) {
-        case GL_ARRAY_BUFFER: return GL_ARRAY_BUFFER_BINDING;
-        case GL_ELEMENT_ARRAY_BUFFER: return GL_ELEMENT_ARRAY_BUFFER_BINDING;
-        case GL_COPY_READ_BUFFER: return GL_COPY_READ_BUFFER_BINDING;
-        case GL_COPY_WRITE_BUFFER: return GL_COPY_WRITE_BUFFER_BINDING;
-        case GL_PIXEL_PACK_BUFFER: return GL_PIXEL_PACK_BUFFER_BINDING;
-        case GL_PIXEL_UNPACK_BUFFER: return GL_PIXEL_UNPACK_BUFFER_BINDING;
-        case GL_TRANSFORM_FEEDBACK_BUFFER: return GL_TRANSFORM_FEEDBACK_BUFFER_BINDING;
-        case GL_TEXTURE_BUFFER: return GL_TEXTURE_BUFFER_BINDING;
-        case GL_UNIFORM_BUFFER: return GL_UNIFORM_BUFFER_BINDING;
-        default: return GL_NONE;
-        }
-    };
-    const GLenum readBinding = binding(src), writeBinding = binding(dst);
+    const GLenum readBinding = bufferBinding(src), writeBinding = bufferBinding(dst);
     if (!readBinding || !writeBinding) {
         event(0xffffffffu);
         return;
@@ -2236,17 +2244,19 @@ GL_EVENT(glGetBufferParameteriv, (GLenum target, GLenum pname, GLint *value),
          (target, pname, value), recordBufferQuery(0x3b, target, pname, value))
 GL_EVENT(glGetBufferParameteri64v, (GLenum target, GLenum pname, GLint64 *value),
          (target, pname, value), recordBufferQuery(0xb4, target, pname, value))
-// Only failed array-buffer flushes are supported. No client bytes are
-// committed by these calls. Do not consume the application's GL error.
+// Preserve failures without consuming the application's GL error. A successful
+// flush records a separate Carbon buffer write immediately before the GL call.
 void recordFlush(GLenum target, GLintptr offset, GLsizeiptr size) {
     if (!commands()) return;
     GLenum error = GL_NO_ERROR;
+    const GLenum binding = bufferBinding(target);
+    const GLuint bound = binding ? GLuint(state(binding)) : 0;
+    GLint flags = 0;
+    GLint64 length = 0;
     if (target == 0xffffffffu) {
         error = GL_INVALID_ENUM;
-    } else if (target == GL_ARRAY_BUFFER) {
-        GLint flags = 0;
-        GLint64 length = 0;
-        if (state(GL_ARRAY_BUFFER_BINDING)) {
+    } else if (target == GL_ARRAY_BUFFER || (mapped.flushBuffer && target == mapped.target)) {
+        if (bound) {
             gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
                 target, GL_BUFFER_ACCESS_FLAGS, &flags);
             gl<decltype(&glGetBufferParameteri64v)>("glGetBufferParameteri64v")(
@@ -2257,10 +2267,25 @@ void recordFlush(GLenum target, GLintptr offset, GLsizeiptr size) {
         else if (offset < 0 || size < 0 || offset > length || size > length - offset)
             error = GL_INVALID_VALUE;
     }
-    if (error)
+    if (error) {
         Packet(0xab, target, int64_t(offset), int64_t(size), uint64_t(1), error);
-    else if (size && (target == GL_ARRAY_BUFFER || stateMap(target)))
+        return;
+    }
+    if (!size) return;
+    if (!bound || bound != mapped.flushBuffer || target != mapped.target ||
+        GLbitfield(flags) != mapped.access || length != GLint64(mapped.length)) {
         event(0xffffffffu);
+        return;
+    }
+    void *ptr = nullptr;
+    gl<decltype(&glGetBufferPointerv)>("glGetBufferPointerv")(target, GL_BUFFER_MAP_POINTER, &ptr);
+    if (!ptr || ptr != mapped.address) {
+        event(0xffffffffu);
+        return;
+    }
+    // Offsets in both packets are relative to the start of the mapped range.
+    Packet(0x20001, bound, int64_t(offset)).blob(static_cast<const uint8_t *>(ptr) + offset, size);
+    recordGL(0xab, target, int64_t(offset), int64_t(size));
 }
 GL_EVENT(glFlushMappedBufferRange, (GLenum target, GLintptr offset, GLsizeiptr size),
          (target, offset, size), recordFlush(target, offset, size))

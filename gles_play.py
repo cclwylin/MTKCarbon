@@ -3198,6 +3198,55 @@ class Player:
             if c.mapped:
                 require(c.fn("glUnmapBuffer", "u", B)(target), "nested unmap failed")
 
+    def explicit_buffer_map(self, target, offset, length, token, captured):
+        """Replay contiguous successful flushes, leaving rejected probes to failed_flush."""
+        s, c = self.s, self.ctx
+        check = struct.pack("<I", 0x0200003C)
+        marker = struct.pack("<I", 0x02020001)
+        pos = s.pos + (16 if s.data[s.pos:s.pos + 4] == check else 0)
+        if s.data[pos:pos + 4] != marker:
+            return False
+
+        bindings = {0x8892: 0x8894, 0x8893: 0x8895, 0x8F36: 0x8F36, 0x8F37: 0x8F37,
+                    0x88EB: 0x88ED, 0x88EC: 0x88EF, 0x8C8E: 0x8C8F, 0x8A11: 0x8A28}
+        key = c.bindings.get(target)
+        data = c.buffer_data.get(key)
+        require(target in bindings and key and token and not captured and data is not None
+                and offset + length <= len(data) == c.buffer_sizes.get(key)
+                and c.buffers.get(key) and c.binding(bindings[target]) == c.buffers[key],
+                "invalid explicit flush mapping")
+
+        # Each inline write precedes its matching flush call. Validate the
+        # complete sequence before changing the device or the cached store.
+        ranges = []
+        while True:
+            if s.data[s.pos:s.pos + 4] == check:
+                require(s.get("IQI") == (0x0200003C, 0, 0), "recorded explicit flush error")
+            if s.data[s.pos:s.pos + 4] != marker:
+                break
+            s.tag(0x02020001)
+            name, start, size = s.get("IqQ")
+            require(name == key and 0 <= start and 0 < size <= length - start,
+                    "invalid explicit flush range")
+            payload = s.take((size + 3) & ~3)[:size]
+            require(s.get("IIqqQ") == (0x020000AB, target, start, size, 0),
+                    "explicit flush call mismatch")
+            ranges.append((start, payload))
+        require(s.get() in (0x02000311, 0x020000EE) and s.get("IQQI") == (target, 0, 0, 1),
+                "invalid explicit flush unmap")
+        ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, 0x12)
+        require(ptr, "explicit flush map failed")
+        try:
+            for start, payload in ranges:
+                C.memmove(ptr + start, payload, len(payload))
+                c.fn("glFlushMappedBufferRange", "uqq")(target, start, len(payload))
+                c.check()
+        finally:
+            require(c.fn("glUnmapBuffer", "u", B)(target), "explicit flush unmap failed")
+        for start, payload in ranges:
+            self.patch_buffer(target, offset + start, payload)
+        return True
+
     def failed_flush(self):
         # A failed flush has no committed bytes. Validate it against a live
         # mapping and never treat a signed error argument as an upload size.
@@ -3657,6 +3706,8 @@ class Player:
             if self.mapped_queries(
                 target, offset, length, access, errors, _token, captured
             ):
+                return
+            if access == 0x12 and self.explicit_buffer_map(target, offset, length, _token, captured):
                 return
             if target in (0x8F36, 0x8F37):
                 key = c.bindings.get(target)
