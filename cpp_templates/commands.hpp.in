@@ -1,0 +1,26 @@
+#pragma once
+#include <vulkan/vulkan.h>
+#include <cstddef>
+
+inline constexpr bool linearReadback = @HEADLESS@;
+struct Stream;
+void render(Stream&);
+void patchAddresses(Stream&, void* data, size_t size);
+Stream& parameters(Stream&, size_t offset);
+uint64_t lookupHandle(const Stream&, uint64_t token);
+void shader(Stream&, VkDevice, uint64_t token, VkShaderModuleCreateFlags flags, const char* path);
+
+template<class T> T handle(const Stream& s, uint64_t token) {
+    return reinterpret_cast<T>(lookupHandle(s, token));
+}
+
+inline VkClearValue clearValue(float a, float b, float c, float d) {
+    VkClearValue value{};
+    value.color = {{a, b, c, d}};
+    return value;
+}
+
+namespace captured {
+void auxiliary(Stream&, uint32_t opcode);
+@DECLARATIONS@
+}

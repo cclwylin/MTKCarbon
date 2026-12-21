@@ -1,7 +1,6 @@
 #pragma once
 // Common offscreen Vulkan 1.0 renderer for the two pinned GLSL profiles.
-// The Python decoders validate shader digests and pipeline state before
-// invoking these workers. Output is tightly packed RGBA8 in row order.
+// Output is tightly packed RGBA8 in row order.
 #include <vulkan/vulkan.hpp>
 #include <algorithm>
 #include <array>
@@ -33,27 +32,6 @@ struct Frame {
     std::array<uint32_t, Headless ? 257 : 343> vert;
     std::array<uint32_t, 125> frag;
 };
-
-template<bool Headless>
-Frame<Headless> readFrame() {
-    Frame<Headless> f{};
-    static_assert(sizeof(f) == (Headless ? 1848 : 2184));
-    if (!std::cin.read(reinterpret_cast<char*>(&f), sizeof(f)) || std::cin.peek() != EOF)
-        throw std::runtime_error("wrong triangle input length");
-    if (!f.width || !f.height || f.width > 4096 || f.height > 4096 ||
-        std::any_of(f.counts.begin(), f.counts.end(), [](uint32_t n) { return n != 0 && n != 3; }) ||
-        *std::max_element(f.indices.begin(), f.indices.end()) >= 3)
-        throw std::runtime_error("invalid triangle dimensions or indices");
-    if (f.vertBytes != sizeof(f.vert) || f.fragBytes != sizeof(f.frag) ||
-        f.vert[0] != 0x07230203 || f.frag[0] != 0x07230203)
-        throw std::runtime_error("invalid triangle shader header");
-    auto finite = [](const auto& a) {
-        return std::all_of(a.begin(), a.end(), [](float v) { return std::isfinite(v); });
-    };
-    if (!finite(f.clear) || !finite(f.vertices) || !finite(f.matrices))
-        throw std::runtime_error("nonfinite triangle input");
-    return f;
-}
 
 struct Allocator {
     vk::Device device;
@@ -151,6 +129,19 @@ vk::UniquePipeline graphics(vk::Device device, const Frame<Headless>& f, vk::Ren
 
 template<bool Headless>
 void draw(const Frame<Headless>& f) {
+    if (!f.width || !f.height || f.width > 4096 || f.height > 4096 ||
+        std::any_of(f.counts.begin(), f.counts.end(), [](uint32_t n) { return n != 0 && n != 3; }) ||
+        *std::max_element(f.indices.begin(), f.indices.end()) >= 3)
+        throw std::runtime_error("invalid triangle dimensions or indices");
+    if (f.vertBytes != sizeof(f.vert) || f.fragBytes != sizeof(f.frag) ||
+        f.vert[0] != 0x07230203 || f.frag[0] != 0x07230203)
+        throw std::runtime_error("invalid triangle shader header");
+    auto finite = [](const auto& a) {
+        return std::all_of(a.begin(), a.end(), [](float v) { return std::isfinite(v); });
+    };
+    if (!finite(f.clear) || !finite(f.vertices) || !finite(f.matrices))
+        throw std::runtime_error("nonfinite triangle input");
+
     const auto instance = vk::createInstanceUnique(vk::InstanceCreateInfo{});
     const auto devices = instance->enumeratePhysicalDevices();
     if (devices.empty()) throw std::runtime_error("no Vulkan device");
@@ -249,14 +240,4 @@ void draw(const Frame<Headless>& f) {
     if (!std::cout) throw std::runtime_error("image write failed");
 }
 
-template<bool Headless>
-int replay() {
-    try {
-        draw(readFrame<Headless>());
-        return 0;
-    } catch (const std::exception& e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
-}
 } // namespace indexed

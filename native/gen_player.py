@@ -1,5 +1,8 @@
 """Generate the matching headless player from the same registry and opcode list."""
 
+import json
+import sys
+
 from gen_full import (
     canonical,
     commands,
@@ -16,6 +19,9 @@ from gen_full import (
     types,
 )
 
+# A frame project calls the same typed decoders in source order, without a
+# binary command loop. Only auxiliary records retain the switch below.
+frame_api = len(sys.argv) == 4 and sys.argv[2] == "--frame-api"
 names = [
     n
     for n in opcodes
@@ -141,7 +147,10 @@ def command(n):
     ret = c.findtext("proto/type")
     params = fields(c)
     args = ", ".join(m.findtext("name") for m in params)
-    print(f"case {opcodes[n]:#x}: {{")
+    if frame_api:
+        print(f"void {n}(Stream& s) {{")
+    else:
+        print(f"case {opcodes[n]:#x}: {{")
     print(f'  s.name="{n}";')
     out = []
     for m in params:
@@ -226,7 +235,7 @@ def command(n):
             print("  (void)" + m.findtext("name") + ";")
         if ret != "void":
             print("  (void)recorded;")
-        print("  break; }")
+        print("}" if frame_api else "  break; }")
         return
     if n == "vkCreateDevice":
         print('  s.require(pCreateInfo && pDevice, "missing logical device");')
@@ -345,9 +354,11 @@ def command(n):
         print("  s.samplerBindings." + sampler_ops[n])
     if n in post:
         print("  " + post[n])
-    print("  break; }")
+    print("}" if frame_api else "  break; }")
 
 
+if frame_api:
+    print('#include "commands.hpp"')
 print('#include "stream.hpp"')
 for t in structures:
     print(f"static void unpack(Stream&, {t}&);")
@@ -387,9 +398,16 @@ for t in extensions:
     print(f"  case {tag}: result=read_object<{t}>(s); break;")
 print('  default: throw std::runtime_error("unhandled pNext "+std::to_string(s.peek<uint32_t>())); }')
 print("  --s.depth; return result; }")
-print("static void replay(Stream& s, uint32_t op) { switch(op) {")
+if frame_api:
+    with open(sys.argv[3], "w") as index:
+        json.dump({opcodes[n]: n for n in names}, index)
+    print("namespace captured {")
+else:
+    print("static void replay(Stream& s, uint32_t op) { switch(op) {")
 for n in names:
     command(n)
+if frame_api:
+    print("void auxiliary(Stream& s, uint32_t op) { switch(op) {")
 print("""
 case 0x04000000: {
     s.name="vkCreateInstance";
@@ -466,4 +484,9 @@ case 0x0400011c:
     break;
 default: s.other(op); } }
 """)
-print('#include "play_main.hpp"')
+if frame_api:
+    print("} // namespace captured")
+    print('#include "vulkan_assets.hpp"')
+    print('#include "vulkan_main.hpp"')
+else:
+    print('#include "play_main.hpp"')

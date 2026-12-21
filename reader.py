@@ -315,3 +315,21 @@ def index(part, *, allow_worker=False):
                 if len(hits) > 100000:
                     raise ValueError('too many indexed calls')
     return dict(**meta, blocks=len(spans), candidates=hits)
+
+
+def compact_profile(part):
+    """Select a candidate decoder. It must still validate the full payload."""
+    from collections import Counter
+
+    counts = Counter(c["name"] for c in index(part)["candidates"])
+    return (
+        "renderheadless"
+        if counts["vkCmdDrawIndexed"] == 3
+        else "triangle"
+        if counts["vkCmdDrawIndexed"]
+        else "compute"
+        if counts["vkCmdDispatch"]
+        else "clear"
+        if counts["vkCmdClearColorImage"]
+        else "transfer"
+    )

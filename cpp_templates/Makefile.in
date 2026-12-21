@@ -1,0 +1,15 @@
+CXXFLAGS ?= -O0
+OUTPUT = @OUTPUT@
+.PHONY: all run clean
+all: replay@LAYER@
+
+replay: main.cpp $(wildcard *.hpp *.inc)@OBJECT@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 main.cpp@OBJECT@ $(LDFLAGS) @LIBS@ $(LDLIBS) -o $@
+@CAPTURE@
+run: all
+	@set -e; tmp=$$(mktemp ./frame.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
+		./replay > "$$tmp"; mv "$$tmp" $(OUTPUT)
+
+@PREVIEW@
+clean:
+	rm -f replay@OBJECT@@LAYER@ $(OUTPUT)@PNG@

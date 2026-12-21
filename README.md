@@ -2,9 +2,20 @@
 
 在 Linux x86-64 錄製 Vulkan 與部分 EGL / OpenGL ES 呼叫，寫入 `.pvrcbn`，並重播支援的原廠錄檔。測試環境使用 Debian 13、Mesa lavapipe / llvmpipe 與 PVRCarbon 2026 R2（0.17，26.2@4801535a0756）。[格式筆記](docs/FORMAT.md) 只描述已驗證的資料結構。不同版本、Android、其他 ABI 和一般應用程式的相容性仍待驗證。
 
-[建置與使用](#建置與使用) · [轉換與裁切](docs/TRIM.md) · [重現步驟](docs/TESTING.md) · [dEQP 交接與原始碼導覽](handoff.md) · [Sascha 90 測試結果](reports/sascha90-vulkan.csv)
+[建置與使用](#建置與使用) · [單幀匯出 C++](docs/CPP.md) · [轉換與裁切](docs/TRIM.md) · [重現步驟](docs/TESTING.md) · [dEQP 交接與原始碼導覽](handoff.md) · [Sascha 90 測試結果](reports/sascha90-vulkan.csv)
 
 此儲存庫包含錄製器、播放器、轉檔和裁切工具、測試程式與六份小型範例。原廠工具、完整場景素材和大型錄檔須另行準備。`reports/` 保留部分回歸測試的比對資料，完整 dEQP 驗證尚未結束，最新進度見[交接紀錄](handoff.md)。
+
+## 單幀匯出 C++17
+
+建置後可將一幀錄檔匯出為獨立專案，修改 `main.cpp` 後執行 `make run`。加上 `--verify` 會先編譯、執行並核對 MTKCarbon 的完整讀回。
+
+```bash
+./MTKCarbon export-cpp examples/triangle.pvrcbn -o triangle-cpp --verify
+make -C triangle-cpp run
+```
+
+影像存為 `frame.rgba`。有 ImageMagick 時可用 `make -C triangle-cpp preview` 產生 PNG。詳見[可編輯欄位與支援範圍](docs/CPP.md)及 [Sascha 90 逐例比對](reports/sascha90-cpp.csv)。
 
 ## 建置與使用
 需要 Python 3.11 以上、C11、C++17、GNU Make、Vulkan headers、loader、registry `vk.xml` 與 Mesa 軟體驅動。實測 Vulkan SDK 1.4.309。GLES 另需 EGL 和 GLES 開發函式庫，建置錄製器時使用 `GLES3/gl32.h`。可用 `VK_XML=/path/to/vk.xml` 指定和 headers 同一版本的 registry。請使用全新輸出路徑。

@@ -211,18 +211,7 @@ def play(args):
         elif len(parts) != 1:
             raise ValueError("expected exactly one calls part")
         elif profile == "auto":
-            counts = Counter(c["name"] for c in reader.index(part)["candidates"])
-            profile = (
-                "renderheadless"
-                if counts["vkCmdDrawIndexed"] == 3
-                else "triangle"
-                if counts["vkCmdDrawIndexed"]
-                else "compute"
-                if counts["vkCmdDispatch"]
-                else "clear"
-                if counts["vkCmdClearColorImage"]
-                else "transfer"
-            )
+            profile = reader.compact_profile(part)
     if args.frames != 1 and profile not in ("full", "offscreen", "gles"):
         raise ValueError("multi-frame playback requires full, offscreen or gles")
     report = {"profile": profile, "frames": args.frames}
@@ -362,6 +351,9 @@ def main():
     p.add_argument("--ordinal", type=int, default=1, help="1-based index of buffers matching the size")
     p.add_argument("-o", "--output", type=Path, help="new raw file or directory for several buffers")
     p.set_defaults(func=play)
+    import cpp_export
+
+    cpp_export.register(subs)
     import trim
 
     trim.register(subs)

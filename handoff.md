@@ -16,6 +16,15 @@ Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdK
 
 <!-- deqp-report-end -->
 
+### 2026-12-22 台灣時間 04:23，單幀 C++17 匯出與 Sascha 90
+
+- **現況**　dEQP 的四個工作和半小時排程維持暫停，GLES 第 317 批待修記號與原始資料仍在。這次只將 MTKCarbon 錄檔列入 Sascha 驗證，沒有更動 dEQP 統計。
+- **使用**　執行 `./MTKCarbon export-cpp INPUT.pvrcbn -o frame-cpp --verify`。修改 `frame-cpp/main.cpp` 後用 `make -C frame-cpp run` 重新編譯並執行。可用 `make -C frame-cpp preview` 產生 PNG，需 ImageMagick。多幀可用 `--frame N` 依既有裁切流程取單幀。見[匯出說明](docs/CPP.md)。
+- **實作**　完整 Vulkan 用播放器解碼的實際邊界產生依序呼叫的 C++。常用繪製、派送、viewport、push constants 可直接修改。複雜參數與上傳資料另存，保留 `commands.cpp`、資源和讀回 layer 即可獨立建置。GLES 限單一 EGL pbuffer 與一次 RGBA8 讀回。六份精簡範例均可產生獨立專案。
+- **修正**　新版 MTK `renderheadless` 使用完整命令串與線性影像。初版匯出器錯走精簡格式，在開頭的 instance manifest 失敗。現在與播放器共用格式判斷，驗證零次 present、139 筆命令、3 次繪製、完整 1024 × 1024 RGBA8 讀回。其餘完整 Vulkan 仍要求一次 present。
+- **驗證**　兩次全新目錄執行 `tests/sascha_cpp.py` 均為 90/90，兩份 CSV 相同。每例重新編譯 `main.cpp` 並連結，內容相同的共用 C++ 與讀回 layer 重用編譯結果。核對 MTK 播放和保存的原生畫面，每輪共 9,320,704 位元組，差異 0，含 Alpha。89 例為 160 × 90，另 1 例為 1024 × 1024。`computecullandlod` 使用既有 UBO 同步修正版。見[逐例報告](reports/sascha90-cpp.csv)。
+- **測試**　開啟 `MTK_CPP_TEST=1` 並指定 MTK 的 triangle 和 renderheadless 錄檔後，`make test` 的 767 項 Python 測試與 6 項原生測試均通過。解壓獨立 triangle 專案後重建與原生一致，把 `vkCmdDrawIndexed` 的索引數從 3 改成 0 再建置，只剩預期背景色。GLES 也驗證了修改 GLSL 及裁切後的單幀。
+
 ### 2026-12-22 台灣時間 04:03，依使用者指示暫停 dEQP
 
 - **暫停狀態**　四個程序都已退出，沒有持鎖者。GLES 原生已完成，半小時排程已暫停。保留 `repair-request.json`、全量檢查點與 `$WORK/resumed/check54/original`。等使用者要求恢復後再處理待修案例及續跑，暫停期間改做單幀 trace 匯出可編輯 C++ 專案。

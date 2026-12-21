@@ -307,12 +307,17 @@ def _run_full(part):
         return (*_EXTENT, output.read_bytes())
 
 
-def run(part: bytes) -> tuple[int, int, bytes]:
-    """Draw the recorded geometry on Vulkan and return the raw RGBA8 result."""
+def has_linear_readback(part: bytes) -> bool:
+    """The newer MTK recorder stores a complete offscreen Vulkan command stream."""
     if len(part) > 1 << 20:
         raise ValueError('renderheadless part too large')
     meta, spans = blocks(part)
-    if meta['build'] == 'MTKCarbon' and u32(part, spans[0][0]) == 0x04020007:
+    return meta['build'] == 'MTKCarbon' and u32(part, spans[0][0]) == 0x04020007
+
+
+def run(part: bytes) -> tuple[int, int, bytes]:
+    """Draw the recorded geometry on Vulkan and return the raw RGBA8 result."""
+    if has_linear_readback(part):
         return _run_full(part)
     payload = decode(part)
     worker = Path(__file__).resolve().parent / 'native' / 'mtk-renderheadless'

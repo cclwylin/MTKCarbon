@@ -30,11 +30,11 @@ tests/headless_observer/libRenderCheck.so: tests/headless_observer/check.cpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
 native/librender.so: native/render_layer.cpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
-native/mtk-renderheadless: native/render_headless.cpp native/indexed_draw.hpp
+native/mtk-renderheadless: native/render_headless.cpp native/indexed_worker.hpp native/indexed_draw.hpp
 	$(CXX) $(CXXFLAGS) $< -lvulkan -o $@
 native/libtriangle.so: native/triangle_layer.cpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
-native/mtk-triangle: native/triangle.cpp native/indexed_draw.hpp
+native/mtk-triangle: native/triangle.cpp native/indexed_worker.hpp native/indexed_draw.hpp
 	$(CXX) $(CXXFLAGS) $< -lvulkan -o $@
 native/libmtkcarbon.so: native/record.cpp
 	$(CXX) $(CXXFLAGS) $(LAYER) $< -o $@
@@ -46,7 +46,7 @@ native/mtk-replay: native/replay.c
 	$(CC) $(CFLAGS) $< -lvulkan -o $@
 native/mtk-clear: native/clear.c
 	$(CC) $(CFLAGS) $< -lvulkan -o $@
-native/mtk-compute: native/compute.cpp
+native/mtk-compute: native/compute.cpp native/compute.hpp
 	$(CXX) $(CXXFLAGS) $< -lvulkan -o $@
 examples/fill: examples/fill.c
 	$(CC) $(CFLAGS) $< -lvulkan -o $@
