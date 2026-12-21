@@ -1172,13 +1172,24 @@ class Player:
                 }[op]
                 self.clear_buffer(op, fn, "uip", (target, idx, C.create_string_buffer(raw)), s.get("Q"))
         elif op == 0xA5:
-            n, addr = s.get("IQ")
-            # glDrawBuffers(0, NULL) disables every draw buffer. A null
-            # pointer omits the array length, leaving only the error list.
+            n, addr = s.get("iQ")
+            # A null pointer omits the array length, even for invalid counts.
             buf = s.blob(4, 128) if addr else b""
-            require(4 * n == len(buf), "draw buffer count")
-            require(not s.get("Q"), "recorded glDrawBuffers error")
-            c.fn("glDrawBuffers", "ip")(n, C.create_string_buffer(buf) if n else None)
+            errors = s.get("Q")
+            if errors:
+                require(errors == 1 and n != 0, "recorded glDrawBuffers error")
+                expected = s.get()
+                if n < 0 or n > c.binding(0x8824):
+                    require(expected == 0x501 and (not addr or 4 * n == len(buf)),
+                            "invalid draw buffer count error")
+                else:
+                    require(len(buf) == 4 * n and expected in (0x500, 0x502),
+                            "invalid draw buffer target error")
+                self.buffer_probe_error("glDrawBuffers", "ip",
+                                        (n, C.create_string_buffer(buf) if buf else None), expected)
+            else:
+                require(4 * n == len(buf), "draw buffer count")
+                c.fn("glDrawBuffers", "ip")(n, C.create_string_buffer(buf) if n else None)
         elif op == 0xBD:
             s.take(8)
             out = s.get("Q")
@@ -1460,6 +1471,27 @@ class Player:
                 replay_debug_message if callback else None, C.byref(DEBUG_USER) if user else None
             )
             c.debug_tokens = callback, user
+        elif op == 0x240:  # glGetDebugMessageLogKHR
+            count, size = s.get("Ii")
+            pointers = s.get("6Q")
+            errors, returned = s.get("QI")
+            require(not errors and count == returned, "unsupported debug log result")
+            query = c.fn("glGetDebugMessageLog", "uipppppp", U)
+            if count == 0:
+                require(not size and not any(pointers), "invalid empty debug log query")
+                require(not query(0, 0, *([None] * 6)), "unexpected debug messages")
+            else:
+                require(count == 1 and 0 < size <= 65536 and all(pointers), "invalid debug log layout")
+                fields = [s.blob(4, 4) for _ in range(5)]
+                message = s.blob(limit=size)
+                require(all(len(field) == 4 for field in fields)
+                        and 0 < len(message) <= size and message[-1] == 0
+                        and struct.unpack("<i", fields[-1])[0] == len(message), "invalid debug log length")
+                values = [U() for _ in fields]
+                text = C.create_string_buffer(size)
+                require(query(1, size, *(C.byref(v) for v in values), text) == 1
+                        and [bytes(v) for v in values] == fields
+                        and text.raw[:len(message)] == message, "debug log differs")
         elif op == 0x243:  # glGetPointervKHR
             pname, out, errors, expected = s.get("IQQQ")
             require(pname in (0x8244, 0x8245) and out and not errors, "invalid debug pointer query")

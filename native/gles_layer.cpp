@@ -1950,12 +1950,29 @@ GL_EVENT(glTransformFeedbackVaryings,
              rec.fields(mode,noErrors);
          })
 GL_EVENT(glDrawBuffers, (GLsizei n, const GLenum *p), (n, p), if (commands()) {
-    if (n < 0 || n > 32 || (n && !p)) { event(0xffffffffu); return; }
-    // Zero disables all draw buffers. Encode a null pointer with no array.
+    // An out-of-range count makes the array irrelevant. Never use that
+    // signed count as a byte length or dereference the client's pointer.
+    if (n < 0 || n > state(GL_MAX_DRAW_BUFFERS)) {
+        Packet(0xa5, n, uint64_t(0), uint64_t(1), uint32_t(GL_INVALID_VALUE));
+        return;
+    }
+    if (n > 32 || (n && !p)) { event(0xffffffffu); return; }
     Packet rec(0xa5, n, n ? token : 0);
     if (n)
         rec.blob(p, n, sizeof(GLenum));
-    rec.append(noErrors);
+    const bool fbo = state(GL_DRAW_FRAMEBUFFER_BINDING) != 0;
+    GLenum error = GL_NO_ERROR;
+    for (GLsizei i = 0; i < n; ++i) {
+        if (p[i] == GL_NONE) continue;
+        if (p[i] != GL_BACK && (p[i] < GL_COLOR_ATTACHMENT0 || p[i] >= GL_COLOR_ATTACHMENT0 + 32)) {
+            error = GL_INVALID_ENUM;
+            break;
+        }
+        if (fbo ? p[i] != GL_COLOR_ATTACHMENT0 + GLenum(i) : (n != 1 || p[i] != GL_BACK))
+            error = GL_INVALID_OPERATION;
+    }
+    if (error) rec.fields(uint64_t(1), error);
+    else rec.append(noErrors);
 })
 GL_EVENT(glBlitFramebuffer,(GLint ax,GLint ay,GLint bx,GLint by,GLint cx,GLint cy,GLint dx,GLint dy,
                             GLbitfield mask, GLenum filter),

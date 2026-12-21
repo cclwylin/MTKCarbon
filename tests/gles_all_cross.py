@@ -52,6 +52,7 @@ BUILD_FILES = (
     "native/libgles.so",
     "tests/gles_coverage.py",
     "tests/ssbo.c",
+    "tests/gles_draw_buffers.c",
     "tests/gles_all_cross.py",
     "tests/regression_pause.py",
 )

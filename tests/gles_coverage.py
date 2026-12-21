@@ -664,7 +664,29 @@ def cross(args, name):
             # Mesa's binary format. Keep both queries consistent with native.
             settings["PVRCARBON_disable_binary_shaders"] = "false"
             row["pvr_disable_binary_shaders"] = False
+        if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
+                and name.endswith(".buffer.draw_buffers")):
+            # PVRCarbon 2026 R2 cannot finish recording with a non-null array
+            # for n=-1. Preserve every call, count and driver error. Only the
+            # vendor recorder sees NULL for the unused array in this probe.
+            proxy = path / "draw_buffers"
+            proxy.mkdir()
+            lib = proxy / "libEGL.so"
+            subprocess.run([
+                os.getenv("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic",
+                Path(__file__).with_name("gles_draw_buffers.c"), "-o", lib,
+                "-ldl", "-Wl,--no-as-needed", "-l:libGLESv2.so.2", "-l:libEGL.so.1",
+            ], check=True)
+            (proxy / "libGLESv2.so").symlink_to(lib)
+            settings.update(LD_PRELOAD=str(lib), LD_LIBRARY_PATH=f"{proxy}:" + settings["LD_LIBRARY_PATH"])
+            row["pvr_null_unused_draw_buffer_array"] = True
         status = program("pvr_record", cmd, settings)
+        if status == "Pass" and row.get("pvr_null_unused_draw_buffer_array"):
+            count_null = (path / "pvr_record.log").read_text(errors="replace").count(
+                "glDrawBuffers(-1) unused array set to NULL"
+            )
+            if count_null != 1:
+                status = row["pvr_record"] = "UnverifiedDrawBufferProbe"
         if status == "Pass" and official.is_file() and official.stat().st_size:
             row["pvr_bytes"] = official.stat().st_size
             command_line = [

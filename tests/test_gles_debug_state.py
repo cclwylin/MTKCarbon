@@ -74,3 +74,33 @@ class DebugStateTests(unittest.TestCase):
             self.calls["glGetError"].return_value = 0
             with self.assertRaisesRegex(ValueError, "error mismatch"):
                 self.dispatch(op, packet)
+
+    def test_negative_draw_count_uses_null_and_preserves_error(self):
+        self.calls["glDrawBuffers"] = Mock()
+        self.calls["glGetError"].return_value = 0x501
+        data = struct.pack("<iQQI", -1, 0, 1, 0x501)
+        self.dispatch(0xA5, data)
+        self.calls["glDrawBuffers"].assert_called_once_with(-1, None)
+        with self.assertRaisesRegex(ValueError, "count error"):
+            self.dispatch(0xA5, struct.pack("<iQQI", -1, 0, 1, 0x500))
+        with self.assertRaisesRegex(ValueError, "draw buffer count"):
+            self.dispatch(0xA5, struct.pack("<iQQ", -1, 0, 0))
+        self.calls["glDrawBuffers"].assert_called_once()
+
+    def test_debug_log_text_and_metadata_are_checked(self):
+        values = (0x8246, 0x824C, 1, 0x9146, 4)
+        packet = struct.pack("<Ii7QI", 1, 4, 1, 2, 3, 4, 5, 6, 0, 1)
+        packet += b"".join(struct.pack("<QI", 1, v) for v in values)
+        packet += struct.pack("<Q", 4) + b"msg\0"
+
+        def query(n, size, *ptrs):
+            self.assertEqual((n, size), (1, 4))
+            for pointer, value in zip(ptrs[:5], values, strict=True):
+                C.cast(pointer, C.POINTER(C.c_uint))[0] = value
+            ptrs[-1].raw = b"msg\0"
+            return 1
+
+        self.calls["glGetDebugMessageLog"] = query
+        self.dispatch(0x240, packet)
+        with self.assertRaisesRegex(ValueError, "debug log differs"):
+            self.dispatch(0x240, packet[:-4] + b"bad\0")
