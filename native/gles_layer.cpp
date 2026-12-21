@@ -1060,6 +1060,13 @@ extern "C" void GL_APIENTRY glDispatchCompute(GLuint x, GLuint y, GLuint z) {
 // Packed types describe a whole texel, scalar types describe one component.
 static constexpr int texelBytes(GLenum fmt, GLenum type) {
     if (fmt == GL_STENCIL_INDEX) return type == GL_UNSIGNED_BYTE ? 1 : 0;
+    if (fmt == GL_RG_INTEGER || fmt == GL_RGB_INTEGER) {
+        const int channels = fmt == GL_RG_INTEGER ? 2 : 3;
+        if (type == GL_BYTE || type == GL_UNSIGNED_BYTE) return channels;
+        if (type == GL_SHORT || type == GL_UNSIGNED_SHORT) return 2 * channels;
+        if (type == GL_INT || type == GL_UNSIGNED_INT) return 4 * channels;
+        return 0;
+    }
     int channels = fmt == GL_RGBA || fmt == GL_RGBA_INTEGER ? 4 :
                    fmt == GL_RGB ? 3 : fmt == GL_RG || fmt == GL_LUMINANCE_ALPHA ? 2 :
                    fmt == GL_RED || fmt == GL_RED_INTEGER || fmt == GL_DEPTH_COMPONENT ||
@@ -1072,7 +1079,8 @@ static constexpr int texelBytes(GLenum fmt, GLenum type) {
     if (fmt == GL_RGB &&
         (type == GL_UNSIGNED_INT_10F_11F_11F_REV || type == GL_UNSIGNED_INT_5_9_9_9_REV))
         bpp = 4;
-    if (fmt == GL_RGBA && type == GL_UNSIGNED_INT_2_10_10_10_REV) bpp = 4;
+    if ((fmt == GL_RGBA || fmt == GL_RGBA_INTEGER) &&
+        type == GL_UNSIGNED_INT_2_10_10_10_REV) bpp = 4;
     if (fmt == GL_RGBA &&
         (type == GL_UNSIGNED_SHORT_4_4_4_4 || type == GL_UNSIGNED_SHORT_5_5_5_1))
         bpp = 2;
@@ -1082,7 +1090,15 @@ static constexpr int texelBytes(GLenum fmt, GLenum type) {
 }
 static_assert(texelBytes(GL_RED_INTEGER, GL_INT) == 4);
 static_assert(texelBytes(GL_STENCIL_INDEX, GL_UNSIGNED_BYTE) == 1);
+static_assert(texelBytes(GL_RG_INTEGER, GL_UNSIGNED_SHORT) == 4);
+static_assert(texelBytes(GL_RG_INTEGER, GL_INT) == 8);
+static_assert(texelBytes(GL_RGB_INTEGER, GL_BYTE) == 3);
+static_assert(texelBytes(GL_RGB_INTEGER, GL_UNSIGNED_SHORT) == 6);
+static_assert(texelBytes(GL_RGB_INTEGER, GL_INT) == 12);
+static_assert(texelBytes(GL_RGB_INTEGER, GL_FLOAT) == 0);
+static_assert(texelBytes(GL_RGB_INTEGER, GL_UNSIGNED_INT_2_10_10_10_REV) == 0);
 static_assert(texelBytes(GL_RGBA_INTEGER, GL_SHORT) == 8);
+static_assert(texelBytes(GL_RGBA_INTEGER, GL_UNSIGNED_INT_2_10_10_10_REV) == 4);
 static_assert(texelBytes(GL_RGBA, GL_BYTE) == 4);
 static_assert(texelBytes(GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV) == 4);
 static_assert(texelBytes(GL_RGB, GL_UNSIGNED_INT_5_9_9_9_REV) == 4);

@@ -109,15 +109,28 @@ def rss_kib(pid):
     return int(match[1]) if match else 0
 
 
-def invoke(path, cmd, env, timeout, logfile):
+def probe_limits(name, logfile):
+    """Return per-file, vendor RSS and allocated workspace limits in MiB."""
+    # The all-units cube tests upload dozens of mip chains. A single
+    # capture can need 89 MiB plus the vendor's staging files.
+    if name.startswith("dEQP-GLES3.functional.texture.units."):
+        if logfile == "pvr_record.log":
+            return 32, 1536, 384
+        if logfile == "mtk_record.log":
+            return 128, 768, 128
+    return 32, 768, 128
+
+
+def invoke(path, cmd, env, timeout, logfile, *, case=""):
     # Limit each isolated probe. Long stress and performance runs can be
     # retried with larger resource budgets. A timeout is never a CTS skip.
     # The vendor maps a large sparse file on startup. Limit allocated space
     # for each job instead of aborting ftruncate() on its logical length.
+    file_mib, rss_mib, disk_mib = probe_limits(case, logfile)
     vendor = "PVRCARBON_filename" in env
     limits = ["--core=0", "--as=4294967296" if vendor else "--as=1610612736"]
     if not vendor:
-        limits.append("--fsize=33554432")
+        limits.append(f"--fsize={file_mib << 20}")
     cmd = ["prlimit", *limits, "--", *cmd]
     try:
         with (path / logfile).open("wb") as out:
@@ -138,9 +151,9 @@ def invoke(path, cmd, env, timeout, logfile):
                 except subprocess.TimeoutExpired:
                     if time.monotonic() >= deadline:
                         reason = "Timeout"
-                    elif vendor and rss_kib(done.pid) > 768 * 1024:
+                    elif vendor and rss_kib(done.pid) > rss_mib * 1024:
                         reason = "ResidentMemoryLimit"
-                    elif disk_use(path) > 128 * 1024 * 1024:
+                    elif disk_use(path) > disk_mib * 1024 * 1024:
                         reason = "StorageLimit"
                     else:
                         continue
@@ -536,7 +549,7 @@ def cross(args, name):
                 variables = dict(variables, MTK_GLES_DEBUG_MAP=str(path / (stage + ".map")))
             if feedback and stage in ("observed", "mtk_play", "mtk_record", "pvr_play"):
                 variables = dict(variables, MTK_GLES_TF=str(path / (stage + ".tf")))
-            return invoke(path, command, variables, args.timeout, stage + ".log")
+            return invoke(path, command, variables, args.timeout, stage + ".log", case=name)
 
         def program(stage, command, variables):
             (path / "result.qpa").unlink(missing_ok=True)

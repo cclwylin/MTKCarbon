@@ -90,6 +90,37 @@ class NativeDrawTimeout(unittest.TestCase):
         self.assertEqual(journal.retry, set(self.names[:2]))
         self.assertFalse(journal.seen)
 
+    @patch.object(gles_all, "paused", return_value=False)
+    def test_resource_error_retries_only_affected_case_after_restart(self, _):
+        before, active, after = self.names
+        job = gles_all.Journal(self.args, self.groups, {})
+        with self.simulate(["Pass", "ResourceError", "Pass"]):
+            job.append(gles_all.probe(self.args, self.names, False))
+        self.assertEqual(job.retry, {active})
+        first = (job.batch_dir / "00000001.json.gz").read_bytes()
+        resumed = gles_all.Journal(self.args, self.groups, {})
+        with self.simulate(["Pass"]) as run:
+            resumed.run(self.groups)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[4], [active])
+        self.assertEqual((job.batch_dir / "00000001.json.gz").read_bytes(), first)
+        with gzip.open(resumed.passes, "rt") as f:
+            self.assertEqual(f.read().splitlines(), [before, after, active])
+        with gzip.open(resumed.results, "rt") as f:
+            self.assertEqual([r["attempt"] for r in csv.DictReader(f)], ["1", "1", "2"])
+        self.assertEqual(gles_all.Journal(self.args, self.groups, {}).counts["total"], {"Pass": 3})
+
+    def test_repeated_resource_error_stays_visible(self):
+        job = gles_all.Journal(self.args, self.groups, {})
+        for retry in (False, True):
+            with self.simulate(["ResourceError"], "exit 1"):
+                job.append(gles_all.probe(self.args, self.names[:1], retry))
+        resumed = gles_all.Journal(self.args, self.groups, {})
+        self.assertFalse(resumed.retry)
+        self.assertEqual(resumed.counts["total"], {"ResourceError": 1})
+        with gzip.open(resumed.passes, "rt") as f:
+            self.assertEqual(f.read(), "")
+
     def test_completed_case_is_never_reclassified_after_timeout_race(self):
         with self.simulate(["Pass"], "draw timeout", self.names[0]):
             with self.assertRaises(ValueError):

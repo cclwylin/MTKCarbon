@@ -434,6 +434,31 @@ class GLESWireTests(unittest.TestCase):
                 player.gl(opcode)
                 storage.assert_called_with(0x806F, 3, 0x8058, 2, 2, 7)
 
+    def test_integer_texture_upload_sizes_include_only_inter_row_padding(self):
+        player = Player.__new__(Player)
+        player.current = 1
+        for fmt, kind, bpp in ((0x8228, 0x1403, 4), (0x8D98, 0x1400, 3),
+                               (0x8D98, 0x1404, 12), (0x8D99, 0x8368, 4)):
+            with self.subTest(fmt=fmt, kind=kind):
+                upload = Mock()
+                player.ctx = SimpleNamespace(context=1, fn=Mock(return_value=upload), check=Mock(),
+                                             bindings={}, unpack_offsets={}, unpack_alignment=4)
+                args = (0x8C1A, 0, 0, 0, 0, 3, 2, 2, fmt, kind)
+                row = 3 * bpp
+                length = 3 * ((row + 3) & ~3) + row
+                for n in (length - 1, length):
+                    raw = bytes(range(n))
+                    player.s = stream(words(*args, 1, 0, n, 0) + raw + bytes(-n % 4)
+                                      + words(0, 0, 0x0200003C))
+                    if n < length:
+                        with self.assertRaisesRegex(ValueError, "texture upload extent"):
+                            player.gl(0xDD)
+                        upload.assert_not_called()
+                    else:
+                        player.gl(0xDD)
+                        upload.assert_called_once_with(*args, raw)
+                        self.assertEqual(player.s.get(), 0x0200003C)
+
     def test_stencil_array_upload_checks_each_layer_and_packet_padding(self):
         player = Player.__new__(Player)
         player.current = 1

@@ -5,10 +5,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from gles_coverage import cross_environment, direct_regions_match, replay_regions, typed_layout, vendor_ssbo
+from gles_coverage import cross_environment, direct_regions_match, probe_limits, replay_regions, typed_layout, vendor_ssbo
 
 
 class ShaderEnvironmentTests(unittest.TestCase):
+    def test_large_texture_budget_only_applies_to_recorders(self):
+        name = "dEQP-GLES3.functional.texture.units.all_units.only_cube.8"
+        default = (32, 768, 128)
+        self.assertEqual(probe_limits(name, "pvr_record.log"), (32, 1536, 384))
+        self.assertEqual(probe_limits(name, "mtk_record.log"), (128, 768, 128))
+        for stage in ("observed", "mtk_play", "pvr_play", "native"):
+            self.assertEqual(probe_limits(name, stage + ".log"), default)
+        for api in ("pvr", "mtk"):
+            self.assertEqual(probe_limits(name.replace(".units.", ".format."), api + "_record.log"),
+                             default)
+
     def test_android_pack_preserves_native_capabilities(self):
         prefix = "dEQP-GLES31.functional.android_extension_pack."
         for case in ("extensions.ext_draw_buffers_indexed", "extensions.ext_primitive_bounding_box",

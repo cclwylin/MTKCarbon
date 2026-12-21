@@ -162,9 +162,10 @@ class Journal:
                 continue
             if batch["retry"] != (name in self.retry):
                 raise ValueError("unexpected retry " + name)
-            # A batch deadline can affect the last test. Retry it alone once.
-            # Also recheck clean individual exits for passes in failed batches.
-            if status in ("Interrupted", "PassAbnormalExit") and not batch["retry"]:
+            # A batch can exhaust its address space or hit the deadline.
+            # Retry once in a fresh process under the same limits. Keep a
+            # repeated failure visible and never retry a confirmed slow draw.
+            if status in ("Interrupted", "PassAbnormalExit", "ResourceError") and not batch["retry"]:
                 self.retry.add(name)
                 continue
             self.retry.discard(name)
