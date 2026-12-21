@@ -4445,9 +4445,11 @@ class Player:
                 self.patch_buffer(target, offset, upload)
             c.mapped = None
         elif op == 0xFD:
-            offset = s.get("Q")
+            offset, errors = s.get("qQ")
+            if errors:
+                return self.rejected_dispatch((offset,), errors)
             require(
-                offset <= (16 << 20) - 12 and offset % 4 == 0,
+                0 <= offset <= (16 << 20) - 12 and offset % 4 == 0,
                 "indirect dispatch offset",
             )
             # glDispatchComputeIndirect leaves group count validation to the caller.
@@ -4464,12 +4466,12 @@ class Player:
             )
             self.dispatched = True
             c.fn("glDispatchComputeIndirect", "q")(offset)
-            s.take(8)
         elif op == 0xFC:
-            x, y, z = s.get("III")
+            x, y, z, errors = s.get("IIIQ")
+            if errors:
+                return self.rejected_dispatch((x, y, z), errors)
             groups = x * y * z
             require(max(x, y, z) <= 65535 and 0 < groups <= 1536 * 1024, "dispatch dimensions")
-            require(not s.get("Q"), "recorded compute dispatch error")
             # Large indirect meshes generate one vertex or cell per group.
             # Check the linked shader before extending the usual group budget.
             if groups > 512 * 512:
@@ -4487,6 +4489,50 @@ class Player:
                 s.blob(4)
         elif op in (0x108, 0x10A, 0x10B):
             self.resource_query(op)
+
+    def rejected_dispatch(self, args, errors):
+        """Only reproduce known invalid dispatches after proving they cannot run."""
+        s, c = self.s, self.ctx
+        require(errors == 1 and s.pos + 20 <= len(s.data), "invalid compute dispatch error")
+        indirect = len(args) == 1
+        if c.bound_program:
+            program = c.objects.get(c.bound_program)
+            require(program and c.binding(0x8B8D) == program, "compute program binding mismatch")
+            local = (I * 3)()
+            c.fn("glGetProgramiv", "uup")(program, 0x8267, local)
+            require(min(local) > 0, "missing linked compute shader")
+        else:
+            pipeline = c.pipelines.get(c.bound_pipeline)
+            require(pipeline and not c.binding(0x8B8D) and c.binding(0x825A) == pipeline,
+                    "compute pipeline binding mismatch")
+            stage = I(-1)
+            c.fn("glGetProgramPipelineiv", "uup")(pipeline, 0x91B9, C.byref(stage))
+            require(not stage.value and args in ((1, 1, 1), (0,)), "expected inactive compute stage")
+        if indirect:
+            # Check the binding and storage, never map an invalid command.
+            offset, = args
+            key = c.bindings.get(0x90EE, 0)
+            require((not key or c.buffers.get(key)) and c.binding(0x90EF) == c.buffers.get(key, 0),
+                    "dispatch buffer binding mismatch")
+            if key:
+                size = C.c_int64(-1)
+                c.fn("glGetBufferParameteri64v", "uup")(0x90EE, 0x8764, C.byref(size))
+                require(c.bound_program and size.value == c.buffer_sizes.get(key) == 12 and offset in (1024, 13),
+                        "unexpected invalid dispatch buffer range")
+            else:
+                require(offset in (0, -1), "unexpected unbound dispatch offset")
+            expected = 0x501 if offset in (-1, 13) else 0x502
+            self.probe_error_query("glDispatchComputeIndirect", "q", args, expected)
+        else:
+            expected = 0x502
+            if c.bound_program:
+                require(args.count(1) == 2, "invalid compute group count probe")
+                axis = next(i for i in range(3) if args[i] != 1)
+                limit = I()
+                c.fn("glGetIntegeri_v", "uup")(0x91BE, axis, C.byref(limit))
+                require(limit.value > 0 and args[axis] == limit.value + 1, "compute group limit mismatch")
+                expected = 0x501
+            self.probe_error_query("glDispatchCompute", "uuu", args, expected)
 
     def resource_query(self, op):
         s, c = self.s, self.ctx
@@ -4698,13 +4744,14 @@ class Player:
     def program_query(self):
         s, c = self.s, self.ctx
         key, pname, out, errors = s.get("IIQQ")
-        if errors and 0x8E75 <= pname <= 0x8E79:
-            # Without a linked tessellation stage Carbon records INVALID_OPERATION
+        if errors and (pname == 0x8267 or 0x8E75 <= pname <= 0x8E79):
+            # Without a linked compute or tessellation stage Carbon records INVALID_OPERATION
             # and glGetError, omitting the output array. A shader ID would yield
             # the same error for a different reason, so verify the live program.
             require(errors == 1 and out and key in c.objects and
-                    c.fn("glIsProgram", "u", B)(c.objects[key]), "invalid tessellation program query")
-            self.probe_error_query("glGetProgramiv", "uup", (c.objects[key], pname, C.byref(I())), 0x502)
+                    c.fn("glIsProgram", "u", B)(c.objects[key]), "invalid shader stage program query")
+            value = (I * 3)() if pname == 0x8267 else C.byref(I())
+            self.probe_error_query("glGetProgramiv", "uup", (c.objects[key], pname, value), 0x502)
             return
         if pname not in (0x8916, 0x8917, 0x8918, 0x887F):
             require(not errors, "unexpected glGetProgramiv error")

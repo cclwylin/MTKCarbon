@@ -629,7 +629,7 @@ def cross_environment(name):
                     r"\.(shader_directive\.(primitive_bounding_box|accessing_bounding_box_type)"
                     r"|precise\.precise_as_(variable_name|function_name|function_argument)"
                     r"|ssbo_block\.(ssbo_block_interface_matching|ssbo_using_shared_qualifier)_tests"
-                    r"|shader_storage\.block_number_limits|advanced_blend\.[a-z_]+|tessellation\.[a-z_]+)", name):
+                    r"|shader_storage\.block_number_limits|(advanced_blend|tessellation|compute)\.[a-z_]+)", name):
         env.pop("MESA_EXTENSION_OVERRIDE", None)
     # Mesa can crash on the first mixed compute/vertex link if either
     # extension family is hidden, even without a recorder. Keep the native
