@@ -19,7 +19,10 @@ import signal
 import tempfile
 import time
 
-from gles_coverage import DISPLAY, ROOT, VERSIONS, case_display, command, digest, environment, roster, setup_job
+from gles_coverage import (
+    ASTC_CUBE_DISPLAY, COPY_DISPLAY, DISPLAY, ROOT, VERSIONS, case_display, command,
+    digest, environment, roster, setup_job,
+)
 from gles_screen import FLAGS, REV, parse
 from regression_pause import paused
 
@@ -170,13 +173,17 @@ class Journal:
             if batch["retry"] != (name in self.retry):
                 raise ValueError("unexpected retry " + name)
             self.attempts[name] += 1
-            # Old compressed copy probes could stall verifying an image
-            # taller than the default pbuffer. Preserve both old attempts,
-            # then retry once with the corrected surface on journal rebuild.
-            if (status == "Interrupted" and batch["exit"] == "timeout"
-                    and "display" not in batch and case_display(name) != DISPLAY):
-                self.retry.add(name)
-                continue
+            # Old copy probes could stall on a short pbuffer or raise
+            # SIGFPE verifying an oversized ASTC cube. Keep both original
+            # attempts, then retry once with the corrected surface.
+            if status == "Interrupted":
+                old_timeout = (batch["exit"] == "timeout" and "display" not in batch
+                               and case_display(name) != DISPLAY)
+                old_cube = (batch["exit"] == "exit -8" and batch.get("display") == COPY_DISPLAY
+                            and case_display(name) == ASTC_CUBE_DISPLAY)
+                if old_timeout or old_cube:
+                    self.retry.add(name)
+                    continue
             # A batch can exhaust its address space or hit the deadline.
             # Retry once in a fresh process under the same limits. Keep a
             # repeated failure visible and never retry a confirmed slow draw.

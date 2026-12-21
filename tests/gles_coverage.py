@@ -22,13 +22,20 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 VERSIONS = ("2", "3", "31")
-DISPLAY = [
-    "--deqp-surface-type=pbuffer",
-    "--deqp-surface-width=160",
-    "--deqp-surface-height=90",
-    "--deqp-gl-config-name=rgba8888d24s8",
-]
-COPY_DISPLAY = [arg.replace("height=90", "height=160") for arg in DISPLAY]
+
+
+def _pbuffer(width, height):
+    return [
+        "--deqp-surface-type=pbuffer",
+        f"--deqp-surface-width={width}",
+        f"--deqp-surface-height={height}",
+        "--deqp-gl-config-name=rgba8888d24s8",
+    ]
+
+
+DISPLAY = _pbuffer(160, 90)
+COPY_DISPLAY = _pbuffer(160, 160)
+ASTC_CUBE_DISPLAY = _pbuffer(192, 192)
 
 
 def case_display(name):
@@ -36,6 +43,14 @@ def case_display(name):
     # Keep native screening, observation and both recordings at the same size.
     if name.startswith(("dEQP-GLES31.functional.copy_image.compressed.",
                         "dEQP-GLES31.functional.copy_image.mixed.")):
+        # CTS rounds cube faces up from 128 to the next common multiple
+        # of the block dimensions. ASTC 12x10 needs 180x180. In mixed
+        # copies only enlarge the surface if the ASTC side is a cube.
+        formats, targets = name.rsplit(".", 2)[-2:]
+        if ((targets.startswith("cubemap_to_")
+             and formats.startswith(("rgba_astc_12x10_khr_", "srgb8_alpha8_astc_12x10_khr_")))
+                or (targets.endswith("_to_cubemap") and formats.endswith("_astc_12x10_khr"))):
+            return ASTC_CUBE_DISPLAY
         return COPY_DISPLAY
     return DISPLAY
 

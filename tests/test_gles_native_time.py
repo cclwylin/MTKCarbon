@@ -139,6 +139,48 @@ class NativeDrawTimeout(unittest.TestCase):
         self.assertFalse(rebuilt.retry)
         self.assertEqual(rebuilt.counts["total"], {"Pass": 1, "Interrupted": 1})
 
+    def test_astc_copy_display_depends_on_which_side_is_a_cube(self):
+        prefix = "dEQP-GLES31.functional.copy_image."
+        mixed = prefix + "mixed.viewclass_128_bits_mixed."
+        compressed = prefix + "compressed.viewclass_astc_12x10_rgba."
+        for fmt in ("rgba_astc_12x10_khr", "srgb8_alpha8_astc_12x10_khr"):
+            src = mixed + fmt + "_rgba32f."
+            dst = mixed + "rgba32ui_" + fmt + "."
+            both = compressed + fmt + "_" + fmt + "."
+            for name in (src + "cubemap_to_texture2d", dst + "texture3d_to_cubemap",
+                         both + "cubemap_to_cubemap", both + "texture2d_array_to_cubemap"):
+                self.assertEqual(gles_all.case_display(name), gles_all.ASTC_CUBE_DISPLAY)
+            for name in (src + "texture2d_to_cubemap", dst + "cubemap_to_texture3d",
+                         both + "texture2d_to_texture3d", src.replace("12x10", "12x12") + "cubemap_to_cubemap"):
+                self.assertEqual(gles_all.case_display(name), gles_all.COPY_DISPLAY)
+
+    @patch.object(gles_all, "paused", return_value=False)
+    def test_only_retry_astc_cube_sigfpe_from_smaller_surface(self, _):
+        prefix = "dEQP-GLES31.functional.copy_image.mixed.viewclass_128_bits_mixed."
+        cube = prefix + "rgba32f_rgba_astc_12x10_khr.texture2d_to_cubemap"
+        other = prefix + "rgba32f_rgba_astc_12x10_khr.cubemap_to_texture2d"
+        groups = {prefix: [cube, other]}
+        job = gles_all.Journal(self.args, groups, {})
+        for name in (cube, other):
+            for retry in (False, True):
+                job.append(dict(seconds=0.2, retry=retry, exit="exit -8", display=gles_all.COPY_DISPLAY,
+                                rows=[[name, "Interrupted", "Interrupted", "exit -8"]]))
+        resumed = gles_all.Journal(self.args, groups, {})
+        self.assertEqual(resumed.retry, {cube})
+        self.args.stop_after = 6
+        with self.simulate([None], "exit -8") as run:
+            resumed.run(groups)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[4], [cube])
+        for dimension in ("width", "height"):
+            self.assertIn(f"--deqp-surface-{dimension}=192", run.call_args.args[0])
+        rebuilt = gles_all.Journal(self.args, groups, {})
+        self.assertFalse(rebuilt.retry)
+        self.assertEqual(rebuilt.counts["total"], {"Interrupted": 2})
+        with gzip.open(rebuilt.results, "rt") as f:
+            self.assertEqual([(r["name"], r["attempt"]) for r in csv.DictReader(f)],
+                             [(other, "2"), (cube, "3")])
+
     @patch.object(gles_all, "paused", return_value=False)
     def test_resource_error_retries_only_affected_case_after_restart(self, _):
         before, active, after = self.names
