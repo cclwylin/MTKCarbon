@@ -5,9 +5,10 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from regression_phase import phase
-from repair_status import current_api, current_verdict, verdict
+from regression_phase import current_phase, phase
+from repair_status import MovingFamily, current_api, current_verdict, verdict
 from vk_all import disposition
 
 
@@ -74,6 +75,39 @@ class PhaseTests(unittest.TestCase):
         for count in (13, 15):
             self.vk["status"]["cross_error"] = count
             self.assertEqual(phase(self.progress, self.repairs), "repair")
+
+    def test_binding_error_counts_are_audited_separately(self):
+        self.native["pending"] = 500
+        self.vk["status"]["cross_error"] = 6
+        binding = {"ready": True, "counts": {"cross_error": {"vendor_layout_play_unimplemented": 2}}}
+        self.assertEqual(phase(self.progress, self.repairs), "repair")
+        self.assertEqual(phase(self.progress, self.repairs, binding), "deqp")
+        self.assertEqual(phase(self.progress, self.repairs, dict(binding, ready=False)), "repair")
+        self.vk["status"]["cross_error"] += 1
+        self.assertEqual(phase(self.progress, self.repairs, binding), "repair")
+
+    @patch("regression_phase.time.sleep")
+    @patch("regression_phase.current_api")
+    @patch("regression_phase.current_family")
+    @patch("regression_phase.snapshot")
+    def test_moving_binding_journal_retries_but_invalid_rows_still_fail(self, snapshot, family, api, sleep):
+        self.native["pending"] = 500
+        self.vk["status"]["cross_error"] += 1
+        self.vk["families"] = {"api": {}, "binding_model": {"status": {"cross_error": 1}}}
+        snapshot.return_value = self.progress
+        api.return_value = self.repairs
+        verified = {"ready": True, "counts": {"cross_error": {"vendor_layout_play_unimplemented": 1}}}
+        family.side_effect = [MovingFamily(), verified]
+        self.assertEqual(current_phase(Path(".")), "deqp")
+        self.assertEqual(snapshot.call_count, 2)
+        family.side_effect = MovingFamily()
+        with self.assertRaises(MovingFamily):
+            current_phase(Path("."))
+        self.assertEqual(snapshot.call_count, 7)
+        family.side_effect = ValueError("duplicate")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            current_phase(Path("."))
+        self.assertEqual(snapshot.call_count, 8)
 
     def test_driver_timing_requires_exact_case_identity(self):
         self.gl["results"]["total"]["cross"]["DriverTiming"] = 1

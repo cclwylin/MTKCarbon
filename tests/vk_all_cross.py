@@ -29,7 +29,7 @@ from pathlib import Path
 import vk_groups as vk
 from vk_all import COMPUTE, atomic, batch_length, digest, disposition
 from regression_pause import paused, request_pause
-from repair_status import FD_CASES, current_verdict
+from repair_status import FD_CASES, current_verdict, embedded_outputs
 
 DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
 RETRYABLE = {"cross_error", "native_error", "missing_capture", "missing_replay", "storage_limit"}
@@ -75,7 +75,8 @@ def isolated(name):
     # X8_D24 image copies and blits can retain batch-dependent X8 values.
     # Run these in fresh processes. Keep all bytes, including the unused X8.
     # Attribute external-memory playback diagnostics to a single capture.
-    if large_copy(name) or name in FD_CASES or name.startswith("dEQP-VK.api.command_buffers."):
+    if (large_copy(name) or name in FD_CASES or embedded_outputs(name)
+            or name.startswith("dEQP-VK.api.command_buffers.")):
         return True
     if "x8_d24_unorm_pack32" in name:
         return any(
@@ -385,7 +386,9 @@ def run(args, manifest):
                         if not args.retry_only:
                             for row in result:
                                 if (row["status"] not in ("pass", "no_readback")
-                                        and current_verdict(row) != "vendor_fd_play_unimplemented"):
+                                        and current_verdict(row) not in (
+                                            "vendor_fd_play_unimplemented", "vendor_layout_play_unimplemented"
+                                        )):
                                     request_pause(row["case"], row["status"])
                 if time.monotonic() - last_update > 30:
                     save(group)

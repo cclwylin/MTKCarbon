@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from gles_all_cross import BATCH, DRIVER_TIMING
 from progress import ROOT, replace, snapshot, table
 from regression_pause import gles_issue
-from repair_status import BDA_PREFIX, DIRECTIONS, current_verdict
+from repair_status import BDA_PREFIX, DIRECTIONS, LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, current_verdict
 
 
 END = "<!-- deqp-report-end -->"
@@ -30,7 +30,7 @@ def batch(path):
 
 
 def verify_vk(folder, expected, outputs, issues):
-    failures, playback = [], []
+    failures, playback, layouts = [], [], []
     counts, matches = Counter(), Counter()
     # Read the newest file in the active family first. Workers replace complete
     # files atomically. Avoid rescanning a growing suffix while checking old rows.
@@ -75,6 +75,14 @@ def verify_vk(folder, expected, outputs, issues):
                 elif verdict == "vendor_fd_play_unimplemented":
                     keys = ("case", "index", "status", "native_sha256", "readbacks", *DIRECTIONS, "vendor_self")
                     playback.append({k: row[k] for k in keys})
+                elif verdict == "vendor_layout_play_unimplemented":
+                    # The full per-direction hashes remain in the checkpoint. Only
+                    # summarize controls after the readbacks and both errors agree.
+                    layouts.append(dict(
+                        index=index, case=name, native_sha256=row["native_sha256"],
+                        mtk_recording_call=int(LAYOUT_PLAY_ERROR.fullmatch(row["mtk_to_pvr"]["error"])[1]),
+                        vendor_recording_call=int(LAYOUT_SELF_ERROR.fullmatch(row["vendor_self"]["error"])[1]),
+                    ))
                 elif status == "pass":
                     raise ValueError(f"unverified Vulkan pass {name}")
                 else:
@@ -87,7 +95,8 @@ def verify_vk(folder, expected, outputs, issues):
     ):
         raise MovingJournal("Vulkan direction totals changed")
     return (sorted(failures, key=lambda item: item["index"]),
-            sorted(playback, key=lambda item: item["index"]))
+            sorted(playback, key=lambda item: item["index"]),
+            sorted(layouts, key=lambda item: item["index"]))
 
 
 def verify_gles(folder, expected, outputs, issues):
@@ -171,7 +180,7 @@ def checked_report(scratch, previous=None):
         vk, gl = (state["workers"][k] for k in ("vk_cross", "gles_cross"))
         outputs, issues = Counter(), []
         try:
-            failures, playback = verify_vk(scratch / "fullvk-cross/batches", vk, outputs, issues)
+            failures, playback, layouts = verify_vk(scratch / "fullvk-cross/batches", vk, outputs, issues)
             timing = verify_gles(scratch / "fullgles-cross/batches", gl, outputs, issues)
             break
         except MovingJournal:
@@ -187,6 +196,7 @@ def checked_report(scratch, previous=None):
         gles_cross_status=gl["results"]["total"]["cross"],
         vendor_recording_failures=failures,
         vendor_playback_failures=playback,
+        descriptor_playback_failures=layouts,
         driver_timing=timing,
         unresolved=issues,
         active_workers=active_workers(scratch),
@@ -219,6 +229,9 @@ def render(report):
     errors = len(report["unresolved"])
     vendor = len(report["vendor_recording_failures"])
     playback = len(report["vendor_playback_failures"])
+    layouts = len(report["descriptor_playback_failures"])
+    layout_note = (f"另有 {layouts:,} 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。"
+                   "MTK 播放兩份錄檔均與原生相同，僅列單向。" if layouts else "")
     slow = report["totals"]["native"]["slow_skipped"]
     placed = report["verified_outputs"].get("Vulkan_bda_placement_cases", 0)
     bda = (f"Vulkan 雙向相同的案例中，{placed:,} 例使用固定裝置位址配置，"
@@ -227,7 +240,8 @@ def render(report):
         f"**dEQP 雙向回歸**　台灣時間 {taipei}（{report['updated_utc']}）的[檢查點]({REPORT})。"
         f"核對程序時有 {active}/4 個工作在執行。{pause}\n\n"
         f"## 全量進度\n\n{counts}\n\n{change}"
-        f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作。均保留 `cross_error` 及另一方向的讀回結果。"
+        f"Vulkan 有 {vendor} 例原廠錄製失敗、{playback} 例原廠播放未實作 `vkGetMemoryFdKHR`。"
+        f"{layout_note}所有單向案例均保留 `cross_error` 及另一方向的讀回結果。"
         f"{bda}"
         f"原生單次繪製逾 5 秒共 {slow} 例，未列入 Pass 或交叉檢查。"
         f"GLES 有 {timing} 例 `DriverTiming`，已列入交叉已查，未計入無讀回或雙向成功。"

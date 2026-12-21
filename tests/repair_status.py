@@ -3,8 +3,10 @@
 import argparse
 import csv
 import gzip
+from hashlib import sha256
 import json
 import re
+import struct
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +32,31 @@ FD_CASES = {
 _FD_DIAGNOSTIC = r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetMemoryFdKHR \(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
 FD_PLAY_ERROR = re.compile("pvrplay " + _FD_DIAGNOSTIC)
 FD_SELF_ERROR = re.compile("pvrself " + _FD_DIAGNOSTIC)
+
+# Only the embedded sampler tests have this particular uvec4 result. The
+# stored length is part of the hash. Do not apply this to other descriptor
+# tests or accept an arbitrary Unimplemented call.
+EMBEDDED_SAMPLERS = re.compile(
+    r"dEQP-VK\.binding_model\.descriptor_buffer\."
+    r"(?:sparse_binding|sparse_residency|traditional)_buffer\.embedded_imm_samplers\."
+    r"(?:compute_comp|graphics_(?:ahit|call|chit|comp|frag|geom|miss|rgen|sect|tesc|tese|vert))"
+    r"_buffers([123])_samplers(1|2|3|4|8|16)(?:_commands_2)?"
+)
+SAMPLERS_PER_BUFFER = {1: (1, 2, 4, 8, 16), 2: (1, 2), 3: (1, 3)}
+_LAYOUT_DIAGNOSTIC = (
+    r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
+    r"\(Frame 0 Call ([1-9][0-9]*)\): 'Unimplemented'"
+)
+LAYOUT_PLAY_ERROR = re.compile("pvrplay " + _LAYOUT_DIAGNOSTIC)
+LAYOUT_SELF_ERROR = re.compile("pvrself " + _LAYOUT_DIAGNOSTIC)
+
+
+def embedded_outputs(name):
+    """Number of immutable samplers checked by this CTS shader, or zero."""
+    match = EMBEDDED_SAMPLERS.fullmatch(name)
+    if not match or int(match[2]) not in SAMPLERS_PER_BUFFER[int(match[1])]:
+        return 0
+    return int(match[1]) * int(match[2])
 
 
 def exact(row, direction):
@@ -67,6 +94,20 @@ def current_verdict(row):
         return "driver_probe_vendor_record_error"
     reverse = row.get("mtk_to_pvr", {})
     control = row.get("vendor_self", {})
+    samples = embedded_outputs(row["case"])
+    if samples:
+        # Never substitute the MTK self replay for the missing PVR readback.
+        expected = sha256(struct.pack("<Q4I", 16, samples, 0, 0, 0)).hexdigest()
+        if (type(row.get("readbacks")) is int and row["readbacks"] == 1 and row.get("native_sha256") == expected
+                and row["status"] == "cross_error" and exact(row, "pvr_to_mtk")
+                and row.get("mtk_self") == dict(match=True, batch_size=1, replay_sha256=expected)
+                and reverse.get("match") is False and reverse.get("capture_sha256") == expected
+                and set(reverse) == {"match", "error", "capture_sha256"}
+                and LAYOUT_PLAY_ERROR.fullmatch(reverse["error"])
+                and control.get("batch_size") == 1 and control.get("match") is False
+                and set(control) == {"error", "batch_size", "match"}
+                and LAYOUT_SELF_ERROR.fullmatch(control["error"])):
+            return "vendor_layout_play_unimplemented"
     if (
         row["case"] in FD_CASES
         and row["status"] == "cross_error"
@@ -85,20 +126,24 @@ def current_verdict(row):
     return "unresolved"
 
 
-def current_api(cross, expected):
-    """Check a new run's published API cases against its own summary.
+class MovingFamily(ValueError):
+    """A worker can publish a new checkpoint just before its corresponding summary."""
+
+
+def current_family(cross, expected, group):
+    """Check a new run's published cases against the family summary.
 
     A partial catalogue is normal before the workers finish. Missing rows,
     duplicate IDs and unsubstantiated successes must still block advancement.
     """
     names, indices = set(), set()
     counts, statuses = {}, Counter()
-    for path in (cross / "batches/api").glob("*.json.gz"):
+    for path in sorted((cross / "batches" / group).glob("*.json.gz"), reverse=True):
         batch = json.loads(gzip.decompress(path.read_bytes()))
         for row in batch["rows"]:
             name, index = row["case"], row["index"]
-            if not name.startswith("dEQP-VK.api.") or name in names or index in indices:
-                raise ValueError(f"unexpected or duplicate API checkpoint: {name}")
+            if not name.startswith(f"dEQP-VK.{group}.") or name in names or index in indices:
+                raise ValueError(f"unexpected or duplicate {group} checkpoint: {name}")
             names.add(name)
             indices.add(index)
             statuses[row["status"]] += 1
@@ -108,11 +153,15 @@ def current_api(cross, expected):
                 continue
             counts.setdefault(row["status"], Counter())[current_verdict(row)] += 1
     if statuses != Counter(expected["status"]) or len(names) != expected["checked"]:
-        raise ValueError("API checkpoints and summary differ, check again after the batch is published")
+        raise MovingFamily(f"{group} checkpoints and summary differ, check again after the batch is published")
     return {
         "ready": not any(results["unresolved"] for results in counts.values()),
         "counts": counts,
     }
+
+
+def current_api(cross, expected):
+    return current_family(cross, expected, "api")
 
 
 def audit(cross):

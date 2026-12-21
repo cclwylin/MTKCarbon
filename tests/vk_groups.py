@@ -27,7 +27,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import full
 import full_stream
-from repair_status import BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR
+from repair_status import (
+    BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, embedded_outputs,
+)
 
 LAYER = "VK_LAYER_MTK_compute_observer"
 OB = ROOT / "tests/deqp_cs"
@@ -38,12 +41,13 @@ BINARY_DIAGNOSTIC = (
 )
 
 
-def check_fd_diagnostic(tag, detail, errors, log):
+def check_play_diagnostic(tag, detail, errors, log):
     # Do not let the first diagnostic hide another error in either file.
     if tag not in ("pvrplay", "pvrself"):
         return
-    expected = FD_PLAY_ERROR if tag == "pvrplay" else FD_SELF_ERROR
-    match = expected.fullmatch(detail)
+    fd, layout = ((FD_PLAY_ERROR, LAYOUT_PLAY_ERROR) if tag == "pvrplay"
+                  else (FD_SELF_ERROR, LAYOUT_SELF_ERROR))
+    match = fd.fullmatch(detail) or layout.fullmatch(detail)
     if not match:
         return
     followup = f"PVRCarbon|ERROR: Failed to playback call '{match[1]}' (Unimplemented)"
@@ -227,7 +231,11 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 msg[-160:],
             )
             failure = f"{tag} exit {proc.returncode} {detail[:240]}"
-            check_fd_diagnostic(tag, failure, errors, msg)
+            check_play_diagnostic(tag, failure, errors, msg)
+            if LAYOUT_PLAY_ERROR.fullmatch(failure) or LAYOUT_SELF_ERROR.fullmatch(failure):
+                partial = work / (tag + ".raw")
+                if partial.exists() and partial.stat().st_size:
+                    raise ValueError(f"{tag} unexpected output before descriptor layout error")
             raise ValueError(failure)
         if bda_placement:
             actual = bda_layout(msg)
@@ -336,8 +344,11 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 except ValueError as exc:
                     # A missing vendor command must never turn into a pass.
                     # Compare with the vendor's own capture of this same case.
-                    if (len(names) == 1 and selected[0] in FD_CASES
-                            and FD_PLAY_ERROR.fullmatch(str(exc))):
+                    embedded = embedded_outputs(selected[0])
+                    if len(names) == 1 and (
+                        (selected[0] in FD_CASES and FD_PLAY_ERROR.fullmatch(str(exc)))
+                        or (embedded and LAYOUT_PLAY_ERROR.fullmatch(str(exc)))
+                    ):
                         row = rows[selected[0]]
                         row[direction] = dict(match=False, error=str(exc),
                                               capture_sha256=sha256(frames[0]).hexdigest())
@@ -345,6 +356,18 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                             vendor_play("pvrself", work / "pvr.pvrcbn", False)
                         except ValueError as control:
                             row["vendor_self"] = dict(error=str(control), batch_size=1, match=False)
+                        if embedded:
+                            # The vendor aborts before executing the shader. Verify
+                            # the entire MTK recording independently, preserving
+                            # the failed cross direction and both diagnostics.
+                            calls, external = full_stream.prepare(trace, work)
+                            invoke("mtkself", [ROOT / "native/mtk-full", calls, external, "--offscreen"])
+                            _, self_output = readbacks(work, "mtkself", selected, nr)
+                            row["mtk_self"] = dict(
+                                match=self_output[0] == frames[0] == native[selected[0]],
+                                replay_sha256=sha256(self_output[0]).hexdigest(),
+                                batch_size=1,
+                            )
                         continue
                     raise
                 if diagnostics:

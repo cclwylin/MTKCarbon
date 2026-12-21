@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import vk_all
-from vk_groups import bda_layout, check_fd_diagnostic, family, memory_tracking, probe
+from vk_groups import bda_layout, check_play_diagnostic, family, memory_tracking, probe
 from vk_all_cross import MIB, RETRYABLE, isolated, needs_initialization, probe_allowance, retry_indices
 
 
@@ -79,11 +79,11 @@ class BatchTests(unittest.TestCase):
                   "PVRCarbon|ERROR: Failed to playback call '57' (Unimplemented)"]
         for tag in ("pvrplay", "pvrself"):
             detail = tag + " exit 1 " + errors[0]
-            check_fd_diagnostic(tag, detail, errors, log)
+            check_play_diagnostic(tag, detail, errors, log)
             for msgs, output in ((errors + ["extra"], log), (errors[:1], log),
                                  (errors, log.replace("0 errors", "1 errors")), (errors, "")):
                 with self.assertRaises(ValueError):
-                    check_fd_diagnostic(tag, detail, msgs, output)
+                    check_play_diagnostic(tag, detail, msgs, output)
 
     def test_opaque_fd_import_trace_exceptions_keep_export_controls(self):
         prefix = "dEQP-VK.api.external.memory.opaque_fd."
