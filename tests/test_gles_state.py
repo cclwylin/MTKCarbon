@@ -141,7 +141,8 @@ class ScalarQueryTests(unittest.TestCase):
                 call(op, *args, 1, 0, 0, 0, 2, 0, live, live)
 
     def test_multisample_texture_storage(self):
-        for op, target, layers in ((0x133, 0x9100, ()), (0x325, 0x9102, (32,))):
+        for op, target, layers in ((0x133, 0x9100, ()), (0x165, 0x9102, (32,)),
+                                   (0x325, 0x9102, (32,))):
             for samples, size, fixed, errors in (
                 (2, 128, 0, 0), (4, 32, 1, 0), (0, 128, 1, 0), (1, 128, 2, 0),
                 (64, 8192, 1, 0), (2, 32, 0, 1)
@@ -157,5 +158,9 @@ class ScalarQueryTests(unittest.TestCase):
                     self.ctx.fn.assert_not_called()
                 else:
                     self.p.gl(op)
+                    if layers:
+                        self.ctx.fn.assert_called_once_with("glTexStorage3DMultisample", "uiuiiib")
+                    else:
+                        self.ctx.fn.assert_called_once_with("glTexStorage2DMultisample", "uiuiib")
                     self.ctx.fn.return_value.assert_called_once_with(*args)
                     self.assertEqual(self.p.s.get(), 0x0200003C)

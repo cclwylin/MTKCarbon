@@ -920,6 +920,7 @@ class Player:
             0x21E,
             0x21F,
             0x133,
+            0x165,
             0x325,
             0x6E,
             0x2F,
@@ -2159,9 +2160,9 @@ class Player:
 
     def image(self, op):
         s, c = self.s, self.ctx
-        if op in (0x133, 0x325):
+        if op in (0x133, 0x165, 0x325):
             target, samples, internal, w, h = s.get("5I")
-            array = op == 0x325
+            array = op in (0x165, 0x325)  # ES 3.2 core and OES multisample arrays
             layers = s.get() if array else 1
             fixed, errors = s.get("IQ")
             require(target == (0x9102 if array else 0x9100) and not errors

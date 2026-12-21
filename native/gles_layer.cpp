@@ -2204,12 +2204,14 @@ GL_EVENT(glTexStorage3DEXT, (GLenum t, GLsizei levels, GLenum fmt, GLsizei w, GL
          (t, levels, fmt, w, h, d),
          if (t == GL_TEXTURE_2D_ARRAY && !trackStorage2D(t, levels, w, h)) event(0xffffffffu);
          else recordGL(0x21f, t, levels, fmt, w, h, d))
+// PVRCarbon 0.17 plays the ES 3.2 core packet but rejects its own OES
+// packet (0x325). Both entry points have the same target and arguments.
 GL_EVENT(glTexStorage3DMultisample,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLboolean fixed),
-         (t, samples, fmt, w, h, d, fixed), recordGL(0x325, t, samples, fmt, w, h, d, uint32_t(fixed)))
+         (t, samples, fmt, w, h, d, fixed), recordGL(0x165, t, samples, fmt, w, h, d, uint32_t(fixed)))
 GL_EVENT(glTexStorage3DMultisampleOES,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLboolean fixed),
-         (t, samples, fmt, w, h, d, fixed), recordGL(0x325, t, samples, fmt, w, h, d, uint32_t(fixed)))
+         (t, samples, fmt, w, h, d, fixed), recordGL(0x165, t, samples, fmt, w, h, d, uint32_t(fixed)))
 GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids), names(0xad, n, ids, true))
 GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids), names(0x9f, n, ids, false))
 GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id), recordGL(0x8e, target, id))
