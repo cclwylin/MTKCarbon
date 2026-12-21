@@ -1213,16 +1213,10 @@ class Player:
             self.pipeline(op)
         elif op in (0x8E, 0x92, 0x93, 0xF8, 0x327):
             self.bind_generated_object(op)
-        elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0xBE, 0xBF, 0x102):
+        elif op in (0xBE, 0xBF, 0x213, 0x214, 0xD6, 0xD7, 0xD8, 0xD9, 0x217, 0x218):
+            self.sampler_parameter(op)
+        elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0x102):
             self.state_scalar(op)
-        elif op in (0xD8, 0xD6):
-            obj, param = s.get("II")
-            require(obj in c.samplers, "unknown sampler")
-            if op == 0xD8:
-                c.fn("glSamplerParameteri", "uui")(c.samplers[obj], param, s.get("i"))
-            else:
-                c.fn("glSamplerParameterf", "uuf")(c.samplers[obj], param, s.get("f"))
-            s.take(8)
         elif op == 0x4D:
             s.take(8)
             out = s.get("Q")
@@ -1827,6 +1821,67 @@ class Player:
         else:
             c.fn(name, fmt)(target, pname, arg)
 
+    def sampler_error(self, name, fmt, args, expected):
+        s = self.s
+        require(s.get() == expected and
+                s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
+                "inconsistent sampler probe error")
+        self.buffer_probe_error(name, fmt, args, expected)
+
+    def sampler_parameter(self, op):
+        s, c = self.s, self.ctx
+        query = op in (0xBE, 0xBF, 0x213, 0x214)
+        if op in (0xBE, 0xBF) and s.data[s.pos + 16:s.pos + 24] == bytes(8):
+            self.state_scalar(op)
+            return
+        suffix = {0xBE: "fv", 0xBF: "iv", 0x213: "Iiv", 0x214: "Iuiv", 0xD6: "f",
+                  0xD7: "fv", 0xD8: "i", 0xD9: "iv", 0x217: "Iiv", 0x218: "Iuiv"}[op]
+        name = ("glGetSamplerParameter" if query else "glSamplerParameter") + suffix
+        key, param = s.get("II")
+        known = key in c.samplers
+        if query:
+            require(s.get("Q"), "missing sampler output pointer")
+            fmt, arg = "uup", (U * 4)()
+            invalid = (0x1234, 0x1004) if op in (0x213, 0x214) else (0xFFFFFFFF, 0x2800)
+            require(param == 0xFFFFFFFF if known else (key, param) == invalid, "unexpected sampler query")
+        else:
+            if suffix.endswith("v"):
+                require(s.get("Q"), "missing sampler input pointer")
+                data = s.blob(4, 16)
+                require(len(data) == (16 if param == 0x1004 else 4) and not any(data[4:]),
+                        "invalid sampler parameter vector")
+                value = struct.unpack_from("<I", data)[0]
+                fmt, arg = "uup", C.create_string_buffer(data, 16)
+            else:
+                value = s.get()
+                fmt = "uu" + suffix
+                arg = struct.unpack("<" + suffix, struct.pack("<I", value))[0]
+            if op in (0xD6, 0xD8) and s.data[s.pos:s.pos + 8] == bytes(8):
+                require(known, "unknown sampler")
+                s.take(8)
+                c.fn(name, fmt)(c.samplers[key], param, arg)
+                return
+            # Restrict failed calls to the actual enum and value pairs the probes exercise.
+            bad_enum = 0xBF800000 if suffix.startswith("f") else 0xFFFFFFFF
+            if known:
+                valid = ((param == 0x8A48 and value == (0x1100 if op == 0x218 else bad_enum))
+                         or (param == 0x2802 and op <= 0xD9 and value == bad_enum)
+                         or (param == 0x1004 and op == 0xD8 and value == 0)
+                         or (param == 0xFFFFFFFF and op in (0x217, 0x218) and value == 0))
+            else:
+                pair = {0xD6: (0x813A, 0xC47A0000), 0xD7: (0x2802, 0xC47A0000),
+                        0xD8: (0x2802, 0x812F), 0xD9: (0x2802, 0x812F)}.get(op, (0x1004, 0))
+                valid = key == 0xFFFFFFFF and (param, value) == pair
+            require(valid, "unexpected sampler parameter probe")
+        require(s.get("Q") == 1, "invalid sampler error count")
+        if known:
+            obj = c.samplers[key]
+        else:
+            obj = 0xFFFFFFFE
+            require(obj not in c.samplers.values() and not c.fn("glIsSampler", "u", B)(obj),
+                    "sampler probe name already in use")
+        self.sampler_error(name, fmt, (obj, param, arg), 0x500 if known else 0x502)
+
     def bind_generated_object(self, op):
         """Replay bindings for which a nonzero name must first be generated."""
         s, c = self.s, self.ctx
@@ -1846,6 +1901,13 @@ class Player:
             # The lifetime.bind_no_gen cases deliberately exercise an unused
             # name. Require both the recorded failure and a real driver error.
             require(errors == 1, f"unexpected recorded {fn} error count")
+            if op == 0x92 and key in objects and args == [c.binding(0x8B4D)]:
+                self.sampler_error(fn, fmt, (args[0], objects[key]), 0x501)
+                return
+            if op == 0x92 and args == [1] and key not in objects:
+                require(s.data[s.pos + 4:s.pos + 20] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
+                        "inconsistent sampler bind error")
+                negative_args = [1]
             expected = s.get()
             require(
                 expected == 0x0502 and args == negative_args and key and key not in objects,
@@ -3156,6 +3218,11 @@ class Player:
                 objects, kind = c.textures, "Textures"
             generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
+            if op in (0xAE, 0xA0) and n == 0xFFFFFFFF:
+                require(bool(p) == generate and s.get("Q") == 1, "invalid negative sampler count")
+                name = "glGenSamplers" if generate else "glDeleteSamplers"
+                self.sampler_error(name, "ip", (-1, C.byref(U()) if generate else None), 0x501)
+                return
             if op in (28, 49, 29, 50, 31, 51, 33, 52) and n == 0xFFFFFFFF and not p:
                 require(s.get("QI") == (1, 0x501), "invalid negative buffer count error")
                 name = ("glGen" if generate else "glDelete") + kind

@@ -607,7 +607,9 @@ def cross_environment(name):
     if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
                     r"\.shader\.(create_shader|shader_source|compile_shader|delete_shader|shader_binary"
                     r"|attach_shader|detach_shader|link_program|use_program|delete_program|validate_program"
-                    r"|get_program_binary|program_binary|program_parameteri)", name):
+                    r"|get_program_binary|program_binary|program_parameteri|gen_samplers|bind_sampler|delete_samplers"
+                    r"|get_sampler_parameter(iv|fv|Iiv|Iuiv)|(sampler_parameter|srgb_decode_samplerparameter)"
+                    r"(i|iv|f|fv|Iiv|Iuiv))", name):
         env["MTK_GLES_SHADER_PROBE"] = "1"
     if name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and ".texture." in name:
         # Keep the native ES 3.2 cube-array target. Dropping to 3.1 rejects

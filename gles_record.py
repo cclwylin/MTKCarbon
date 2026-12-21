@@ -210,11 +210,57 @@ def indirect_draw_probe(payload, error):
     return packet + pack("Q", offset)
 
 
+SAMPLER_GET = (0xBE, 0xBF, 0x213, 0x214)
+SAMPLER_SET = (0xD6, 0xD7, 0xD8, 0xD9, 0x217, 0x218)
+
+
+def sampler_error_args(op, a, b, c, error):
+    """Encode only the negative sampler probes with known pointer widths."""
+    invalid = 0xFFFFFFFF
+    if op in (0xAE, 0xA0):
+        if a == invalid and b == int(op == 0xAE) and not c and error == 0x501:
+            return pack("IQ", a, PTR if b else 0)
+    elif op == 0x92:
+        if a and b and not c and error in (0x501, 0x502):
+            return pack("II", a, b)
+    elif op in SAMPLER_GET:
+        bad_name = (invalid, 0x2800) if op in (0xBE, 0xBF) else (0x1234, 0x1004)
+        if not c and ((a, b) == bad_name and error == 0x502 or a and b == invalid and error == 0x500):
+            return pack("IIQ", a, b, PTR)
+    elif op in SAMPLER_SET:
+        floating = op in (0xD6, 0xD7)
+        integer_vector = op in (0x217, 0x218)
+        if a == invalid:
+            # Bad sampler names, including the floating -1000 LOD and wrap probes.
+            if integer_vector:
+                expected = (0x1004, 0)
+            elif floating:
+                expected = (0x813A if op == 0xD6 else 0x2802, 0xC47A0000)
+            else:
+                expected = (0x2802, 0x812F)
+            valid = (b, c) == expected and error == 0x502
+        else:
+            minus_one = 0xBF800000 if floating else invalid
+            valid = a and error == 0x500 and (
+                (b == 0x8A48 and c == (0x1100 if op == 0x218 else minus_one))
+                or (integer_vector and b == invalid and c == 0)
+                or (not integer_vector and b == 0x2802 and c == minus_one)
+                or (op == 0xD8 and b == 0x1004 and c == 0))
+        if valid:
+            if op in (0xD6, 0xD8):
+                return pack("III", a, b, c)
+            count = 4 if b == 0x1004 else 1
+            return pack("IIQQ", a, b, PTR, count) + pack("I", c) * count
+    raise ValueError("invalid GLES sampler probe arguments")
+
+
 def shader_error_packet(op, a, b, c, error, binary=None):
     """Preserve a rejected call followed by the application's glGetError."""
-    if not a or (c and op not in (0xD1, 0xD2)):
+    if op in (0xAE, 0xA0, 0x92, *SAMPLER_GET, *SAMPLER_SET):
+        args = sampler_error_args(op, a, b, c, error)
+    elif not a or (c and op not in (0xD1, 0xD2)):
         raise ValueError("invalid GLES shader probe arguments")
-    if op == 0xBB and b <= 16 << 20 and error == 0x502:
+    elif op == 0xBB and b <= 16 << 20 and error == 0x502:
         # Rejected exports have pointer tokens but no outputs.
         args = pack("IIQQQ", a, b, PTR, PTR, PTR)
     elif op == 0xD1 and binary and c == len(binary) and (b, error) in (

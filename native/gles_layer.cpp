@@ -2668,13 +2668,53 @@ GL_EVENT(glCompressedTexImage2D,
          })
 
 GL_EVENT(glLineWidth, (GLfloat width), (width), recordGL(88, width))
-GL_EVENT(glGenSamplers, (GLsizei n, GLuint *p), (n,p), names(174,n,p,true))
-GL_EVENT(glDeleteSamplers, (GLsizei n, const GLuint *p), (n,p), names(160,n,p,false))
-GL_EVENT(glBindSampler, (GLuint unit, GLuint sampler), (unit,sampler), recordGL(146,unit,sampler))
+GL_EVENT(glGenSamplers, (GLsizei n, GLuint *p), (n,p),
+         if (shaderProbe() && n == -1 && p) rejectShaderCall(174, uint32_t(n), 1);
+         else names(174,n,p,true))
+GL_EVENT(glDeleteSamplers, (GLsizei n, const GLuint *p), (n,p),
+         if (shaderProbe() && n == -1 && !p) rejectShaderCall(160, uint32_t(n));
+         else names(160,n,p,false))
+GL_EVENT(glBindSampler, (GLuint unit, GLuint sampler), (unit,sampler),
+         if (shaderProbe() && sampler && (unit >= GLuint(state(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)) ||
+                                         !gl<decltype(&glIsSampler)>("glIsSampler")(sampler)))
+             rejectShaderCall(146, unit, sampler);
+         else recordGL(146,unit,sampler))
+
+// Preserve the parameter bits, including floating-point enums. The only
+// four-component negative vector in this suite is a zero border color.
+template <class T>
+static void samplerParameterProbe(unsigned op, GLuint id, GLenum key, const T *values) {
+    if (!values || (key == GL_TEXTURE_BORDER_COLOR && (op == 0x217 || op == 0x218) &&
+                    (values[0] || values[1] || values[2] || values[3]))) {
+        event(0xffffffffu);
+        return;
+    }
+    uint32_t bits;
+    std::memcpy(&bits, values, sizeof bits);
+    rejectShaderCall(op, id, key, bits);
+}
 GL_EVENT(glSamplerParameteri, (GLuint id, GLenum key, GLint value), (id,key,value),
-         recordGL(216,id,key,value))
+         if (shaderProbe()) samplerParameterProbe(216,id,key,&value);
+         else recordGL(216,id,key,value))
 GL_EVENT(glSamplerParameterf, (GLuint id, GLenum key, GLfloat value), (id,key,value),
-         recordGL(214,id,key,value))
+         if (shaderProbe()) samplerParameterProbe(214,id,key,&value);
+         else recordGL(214,id,key,value))
+#define SAMPLER_PARAMETER_PROBES(suffix, type, getOp, setOp)                                       \
+    GL_EVENT(glGetSamplerParameter##suffix, (GLuint id, GLenum key, type *p), (id,key,p),          \
+             if (shaderProbe() && p) rejectShaderCall(getOp, id, key);                             \
+             else event(0xffffffffu))                                                             \
+    GL_EVENT(glSamplerParameter##suffix, (GLuint id, GLenum key, const type *p), (id,key,p),       \
+             if (shaderProbe()) samplerParameterProbe(setOp, id, key, p);                          \
+             else event(0xffffffffu))
+SAMPLER_PARAMETER_PROBES(fv, GLfloat, 0xbe, 0xd7)
+SAMPLER_PARAMETER_PROBES(iv, GLint, 0xbf, 0xd9)
+SAMPLER_PARAMETER_PROBES(Iiv, GLint, 0x213, 0x217)
+SAMPLER_PARAMETER_PROBES(Iuiv, GLuint, 0x214, 0x218)
+SAMPLER_PARAMETER_PROBES(IivEXT, GLint, 0x213, 0x217)
+SAMPLER_PARAMETER_PROBES(IuivEXT, GLuint, 0x214, 0x218)
+SAMPLER_PARAMETER_PROBES(IivOES, GLint, 0x213, 0x217)
+SAMPLER_PARAMETER_PROBES(IuivOES, GLuint, 0x214, 0x218)
+#undef SAMPLER_PARAMETER_PROBES
 GL_EVENT(glFramebufferParameteri, (GLenum target, GLenum pname, GLint param),
          (target, pname, param), recordGL(0x100, target, pname, param))
 GL_EVENT(glFramebufferTexture, (GLenum t, GLenum a, GLuint tex, GLint level),
@@ -3019,6 +3059,24 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBindSampler);
     HOOK(glSamplerParameteri);
     HOOK(glSamplerParameterf);
+    if (std::getenv("MTK_GLES_SHADER_PROBE")) {
+        HOOK(glGetSamplerParameterfv);
+        HOOK(glGetSamplerParameteriv);
+        HOOK(glGetSamplerParameterIiv);
+        HOOK(glGetSamplerParameterIuiv);
+        HOOK(glGetSamplerParameterIivEXT);
+        HOOK(glGetSamplerParameterIuivEXT);
+        HOOK(glGetSamplerParameterIivOES);
+        HOOK(glGetSamplerParameterIuivOES);
+        HOOK(glSamplerParameterfv);
+        HOOK(glSamplerParameteriv);
+        HOOK(glSamplerParameterIiv);
+        HOOK(glSamplerParameterIuiv);
+        HOOK(glSamplerParameterIivEXT);
+        HOOK(glSamplerParameterIuivEXT);
+        HOOK(glSamplerParameterIivOES);
+        HOOK(glSamplerParameterIuivOES);
+    }
     HOOK(glFramebufferParameteri);
     HOOK(glFramebufferTexture);
     HOOK(glFramebufferTextureEXT);
