@@ -1,0 +1,184 @@
+{
+  "scope": "Independent Vulkan dEQP singletons, no recording or replay. Excluded from full-run counts.",
+  "device": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "base_commit": "5c4ae88",
+  "native_processed_at_pause": 971598,
+  "modes": [
+    "native",
+    "timed (Mesa 5 s per direct draw)",
+    "images (QPA image logging)"
+  ],
+  "draw_timeouts": 0,
+  "comparison": {
+    "identical_dynamic_static_shaders": true,
+    "identical_dynamic_static_images": true,
+    "source_pixels": [
+      3,
+      16
+    ],
+    "samples_per_pixel": 4,
+    "expanded_image_pixels": [
+      6,
+      32
+    ],
+    "error_pixels_per_image": 24,
+    "affected_source_x": [
+      1
+    ],
+    "threshold": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "rgba8_mismatches_per_image": [
+      {
+        "reference": [
+          0,
+          0,
+          255,
+          255
+        ],
+        "result": [
+          0,
+          0,
+          0,
+          255
+        ],
+        "count": 21
+      },
+      {
+        "reference": [
+          0,
+          0,
+          0,
+          255
+        ],
+        "result": [
+          0,
+          0,
+          255,
+          0
+        ],
+        "count": 3
+      }
+    ],
+    "decoded_image_sha256": {
+      "Result": "a91e57572fb9be24312e79889ad5274db51e129e7e8c2a9392ef8949dbd9555a",
+      "Reference": "898b8e880704afdeb3e15eb213cda31e9ce525edea8cffa14367593f906b22ab",
+      "ErrorMask": "57ec488abeac3d533099869817409440c3f1a822a245d112a97bac971e6d964a"
+    }
+  },
+  "cases": [
+    {
+      "index": 39656,
+      "batch": "00039424",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.a2c_with_a2one.dynamic_a2c_with_sample_rate_shading",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 39664,
+      "batch": "00039424",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.a2c_with_a2one.static_with_sample_rate_shading",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 39715,
+      "batch": "00039680",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.alpha_to_coverage.samples_4.alpha_invisible",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 39723,
+      "batch": "00039680",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.alpha_to_coverage.samples_4.alpha_opaque",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 39727,
+      "batch": "00039680",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.alpha_to_coverage.samples_4.alpha_translucent",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 50127,
+      "batch": "00049920",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.sample_mask_with_depth_test.samples_4",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 50128,
+      "batch": "00049920",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.sample_mask_with_depth_test.samples_4_post_depth_coverage",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    },
+    {
+      "index": 50131,
+      "batch": "00049920",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.sample_rate_a2c.dynamic_a2c",
+      "full_native": "Fail",
+      "independent": {
+        "native": "Fail",
+        "timed": "Fail",
+        "images": "Fail"
+      }
+    },
+    {
+      "index": 50132,
+      "batch": "00049920",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.sample_rate_a2c.static_a2c",
+      "full_native": "Fail",
+      "independent": {
+        "native": "Fail",
+        "timed": "Fail",
+        "images": "Fail"
+      }
+    },
+    {
+      "index": 50136,
+      "batch": "00049920",
+      "case": "dEQP-VK.pipeline.fast_linked_library.multisample.sampled_image.64x64_1.r16g16_sint.samples_4",
+      "full_native": "Pass",
+      "independent": {
+        "native": "Pass",
+        "timed": "Pass",
+        "images": "Pass"
+      }
+    }
+  ]
+}
