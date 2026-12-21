@@ -33,6 +33,45 @@ def events(target=0x8892, start=17, count=501, capacity=1019, *, usage=0x88E5, m
 
 
 class BufferMapRecordTests(unittest.TestCase):
+    def test_static_draw_read_covers_the_entire_upload(self):
+        parts = events(start=0, count=1019, usage=0x88E4, mapped=True)
+        def record(parts):
+            return encode(b"".join(parts), 1, buffer_read=True, buffer_usage=0x88E4,
+                          buffer_upload="map_write")
+
+        self.assertEqual(record(parts)[1:], (1019, False))
+        with self.assertRaises(ValueError):
+            record(events(usage=0x88E4, mapped=True))
+
+    def test_partial_write_keeps_initial_data_and_only_the_modified_range(self):
+        parts = events(start=0, count=1019, usage=0x88E4, mapped=True)
+        initial = b"x" * 1019
+        update = b"y" * 501
+        parts[1] = packet(12, "IQQQ1020sIQ", 0x8892, 1019, PTR, 1019, initial, 0x88E4, 0)
+        parts[2] = packet(0xCF, "IQQIQQQ", 0x8892, 17, 501, 2, 0, PTR, 0)
+        parts[3] = packet(0x311, "IQ504sQI", 0x8892, 501, update, 0, 1)
+
+        def record(parts):
+            return encode(b"".join(parts), 1, buffer_read=True, buffer_usage=0x88E4,
+                          buffer_upload="map_write_partial")
+
+        calls, size, compute = record(parts)
+        self.assertEqual((size, compute), (1019, False))
+        self.assertIn(b"".join(parts[i][8:] for i in (1, 2, 3, 5, 7)), calls)
+        self.assertNotIn(initial[:17] + update + initial[518:], calls)
+        for i, bad in (
+            (1, events(usage=0x88E4)[1]),
+            (1, packet(12, "IQQQ1020sIQ", 0x8892, 1019, PTR, 1018, initial, 0x88E4, 0)),
+            (1, parts[1][:-13] + b"Z" + parts[1][-12:]),
+            (2, packet(0xCF, "IQQIQQQ", 0x8892, 16, 501, 2, 0, PTR, 0)),
+            (3, events(mapped=True)[3]),
+            (3, parts[3][:-13] + b"Z" + parts[3][-12:]),
+            (5, events(mapped=True)[5]),
+            (7, parts[3]),
+        ):
+            with self.subTest(i=i, bad=bad[:24]), self.assertRaises(ValueError):
+                record(parts[:i] + [bad] + parts[i+1:])
+
     def test_write_map_serializes_one_complete_input_and_no_read_payload(self):
         for capacity in (12, 13, 14, 15, 1019):
             parts = events(0x88EB, 1, capacity - 1, capacity, mapped=True)

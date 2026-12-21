@@ -27,6 +27,7 @@ from gles_all import COMPUTE, eligible, subsets, write_json
 from regression_pause import gles_issue, paused, request_pause
 from gles_coverage import (
     BUFFER_READ_PREFIX,
+    BUFFER_WRITE_READ_PREFIX,
     DISPLAY,
     ROOT,
     VERSIONS,
@@ -159,7 +160,7 @@ def retry_batch(path, history, run, stopping):
                       "typed_rectangles", "read_format")
         )
         if (before.get("reference") == "UnverifiedReadback"
-                and name.startswith(BUFFER_READ_PREFIX + "map_write.")):
+                and name.startswith((BUFFER_READ_PREFIX + "map_write.", BUFFER_WRITE_READ_PREFIX))):
             same_ref &= verified_map_retry(before, after)
         elif before.get("reference_sha256"):
             same_ref &= before.get("reads") == after.get("reads")

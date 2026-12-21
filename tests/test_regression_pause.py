@@ -84,6 +84,17 @@ class RepairTests(unittest.TestCase):
             repaired = self.map_retry(extent)
             self.assertEqual(self.recheck(repaired), [*self.rows[:2], repaired])
 
+    def test_write_retry_requires_complete_read_and_original_write_range(self):
+        for extent, start, size in (("full", "0", "1019"), ("partial", "17", "501")):
+            name = "dEQP-GLES3.functional.buffer.map.write.map_read.array_" + extent
+            repaired = self.map_retry(name=name)
+            maps = [["8892", start, size, "2"], ["8892", "0", "1019", "1"]]
+            repaired.update(native_maps=maps, pvr_play_maps=maps)
+            self.assertEqual(self.recheck(repaired), [*self.rows[:2], repaired])
+            wrong = [maps[0], ["8892", "17", "501", "1"]]
+            self.assertEqual(self.recheck(dict(repaired, native_maps=wrong, pvr_play_maps=wrong)), self.rows)
+            self.assertEqual(self.recheck(dict(repaired, pvr_play_sha256="b" * 64)), self.rows)
+
     def test_map_retry_rejects_mismatches_even_when_both_claimed(self):
         repaired = self.map_retry()
         maps = repaired["native_maps"]

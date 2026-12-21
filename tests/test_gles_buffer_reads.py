@@ -14,6 +14,30 @@ LOG = "mapped 88eb 17 501 1\nreadback 88eb 501\n"
 
 
 class BufferReadTests(unittest.TestCase):
+    def test_map_write_extent_only_changes_upload_not_final_read(self):
+        prefix = "dEQP-GLES3.functional.buffer.map.write.map_read."
+        for target, tag in (
+            ("array", "8892"), ("element_array", "8893"), ("pixel_pack", "88eb"),
+            ("pixel_unpack", "88ec"), ("copy_read", "8f36"), ("copy_write", "8f37"),
+            ("uniform", "8a11"), ("transform_feedback", "8c8e"),
+        ):
+            for extent, start, size in (("full", "0", "1019"), ("partial", "17", "501")):
+                name = prefix + target + "_" + extent
+                with self.subTest(name=name):
+                    env = cross_environment(name)
+                    self.assertEqual(env["MTK_GLES_BUFFER_READ"], "1")
+                    self.assertEqual(env["MTK_GLES_BUFFER_USAGE"], str(0x88E4))
+                    self.assertEqual(env["MTK_GLES_BUFFER_UPLOAD"],
+                                     "map_write" if extent == "full" else "map_write_partial")
+                    self.assertEqual(buffer_map_sequence(name),
+                                     [(tag, start, size, "2"), (tag, "0", "1019", "1")])
+        for name in (prefix + "array_partial.extra", prefix + "unknown_full",
+                     prefix.replace("write.map_read", "read.map_read") + "array_full",
+                     prefix.replace("map_read", "render_as_index_array") + "array_partial",
+                     prefix.replace("map_read", "render_as_vertex_array") + "array_full"):
+            self.assertIsNone(buffer_read_map(name))
+            self.assertNotIn("MTK_GLES_BUFFER_READ", cross_environment(name))
+
     def test_only_cts_read_maps_opt_in(self):
         for target, tag in (
             ("array", "8892"), ("element_array", "8893"), ("pixel_pack", "88eb"),

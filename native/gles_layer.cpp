@@ -524,6 +524,12 @@ bool bufferTarget(GLenum target) {
            target == GL_ELEMENT_ARRAY_BUFFER || target == GL_DRAW_INDIRECT_BUFFER ||
            target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_TEXTURE_BUFFER;
 }
+// A buffer initialized through a copy target may subsequently be bound as a
+// vertex or index array. Keep copy reads restricted to the explicit probes.
+bool copyWriteMap(GLenum target, GLbitfield access) {
+    return (target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER) &&
+           (access & (GL_MAP_READ_BIT | GL_MAP_WRITE_BIT)) == GL_MAP_WRITE_BIT;
+}
 struct Mapping {
     GLenum target;
     void *address;
@@ -1025,7 +1031,7 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     if (ptr && target == GL_TRANSFORM_FEEDBACK_BUFFER && access == GL_MAP_READ_BIT &&
         offset >= 0 && length > 0)
         observeFeedback(offset, length, ptr);
-    if (!bufferTarget(target)) {
+    if (!bufferTarget(target) && !copyWriteMap(target, access)) {
         if (ptr)
             event(0xffffffffu);
         return ptr;
@@ -1059,11 +1065,21 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
     const bool readProbe = bufferRead(target);
     if ((probe || readProbe) && ptr) {
         const char *mode = std::getenv("MTK_GLES_BUFFER_UPLOAD");
-        bool upload = mode && !std::strcmp(mode, "map_write") && access == GL_MAP_WRITE_BIT &&
-                      offset == 0 && length == 1019;
+        // Partial writes update an initialized buffer. Only the mapped bytes
+        // are inputs at unmap, while the subsequent read covers the whole buffer.
+        const bool upload = mode && access == GL_MAP_WRITE_BIT &&
+            ((!std::strcmp(mode, "map_write") && offset == 0 && length == 1019) ||
+             (!std::strcmp(mode, "map_write_partial") && offset == 17 && length == 501));
         GLint actual = -1;
-        gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
-            target, GL_BUFFER_ACCESS_FLAGS, &actual);
+        const auto query = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
+        query(target, GL_BUFFER_ACCESS_FLAGS, &actual);
+        if (readProbe) {
+            GLint start = -1, size = -1;
+            query(target, GL_BUFFER_MAP_OFFSET, &start);
+            query(target, GL_BUFFER_MAP_LENGTH, &size);
+            if (start != offset || size != length)
+                std::abort();
+        }
         if (GLbitfield(actual) != access ||
             (probe && access == GL_MAP_READ_BIT && (offset || length != 16)) ||
             (readProbe && access != GL_MAP_READ_BIT && !upload))
@@ -1129,7 +1145,7 @@ extern "C" GLboolean GL_APIENTRY glUnmapBuffer(GLenum target) {
             event(0xffffffffu);
         return ok;
     }
-    if (bufferTarget(target)) {
+    if (bufferTarget(target) || copyWriteMap(target, mapped.access)) {
         if (mapped.target != target || !mapped.address)
             event(0xffffffffu);
         else if (commands()) {

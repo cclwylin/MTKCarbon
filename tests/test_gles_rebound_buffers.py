@@ -14,6 +14,7 @@ class ReboundBuffers(unittest.TestCase):
         self.driver = Mock()
         self.player = Player.__new__(Player)
         self.player.ssbo = []
+        self.player.buffer_initial = None
         self.player.buffer_upload = None
         self.player.mixed = False
         self.ctx = self.player.ctx = SimpleNamespace(
@@ -85,8 +86,8 @@ class ReboundBuffers(unittest.TestCase):
                 self.read(**opts)
             self.assertEqual(self.player.ssbo, [])
 
-    def mapped_store(self):
-        data = (bytes(range(256)) * 4)[:1019]
+    def mapped_store(self, size=1019):
+        data = (bytes(range(256)) * ((size + 255) // 256))[:size]
         self.ctx.buffer_sizes[7] = len(data)
         self.ctx.buffer_data[7] = bytes(len(data))
         self.ctx.index_bounds[7] = {}
@@ -98,15 +99,108 @@ class ReboundBuffers(unittest.TestCase):
         return data, live
 
     def mapping(self, access, upload=b"", *, offset=0, length=1019, captured=b"",
-                target=0x88EB, check=None, unmap=1, errors=0):
+                target=0x88EB, check=None, unmap=1, errors=0, mode="map_write"):
         def blob(data):
             return struct.pack("<Q", len(data)) + data + bytes(-len(data) % 4)
         packet = struct.pack("<IqqIQQ", target, offset, length, access, 0, 1) + blob(captured)
         if check is not None:
             packet += struct.pack("<IQI", 0x0200003C, 0, check)
         packet += struct.pack("<II", 0x02000311, target) + blob(upload) + struct.pack("<QI", errors, unmap)
-        with patch.dict(os.environ, MTK_GLES_BUFFER_READ="1", MTK_GLES_BUFFER_UPLOAD="map_write"):
+        with patch.dict(os.environ, MTK_GLES_BUFFER_READ="1" if mode else "0", MTK_GLES_BUFFER_UPLOAD=mode):
             self.replay(0xCF, packet)
+
+    def test_render_upload_via_copy_target_updates_rebound_index_store(self):
+        for target in (0x8F36, 0x8F37):
+            self.ctx.bindings[target] = self.ctx.bindings[0x8893]
+            for flags, size, start, length in (
+                (2, 1019, 0, 1019), (2, 1019, 17, 501), (0x6, 1300, 200, 1011),
+                (0xA, 1300, 200, 1011), (0x22, 1200, 0, 1200),
+            ):
+                with self.subTest(target=target, offset=start, access=flags):
+                    data, live = self.mapped_store(size)
+                    live.raw = self.ctx.buffer_data[7] = data
+                    patch_bytes = b"z" * length
+                    self.mapping(flags, patch_bytes, offset=start, length=length, target=target, check=0, mode="")
+                    self.driver.glMapBufferRange.assert_called_with(target, start, length, flags)
+                    expected = data[:start] + patch_bytes + data[start + length:]
+                    self.assertEqual(live.raw, expected)
+                    self.assertEqual(self.ctx.buffer_data[7], expected)
+                    self.assertNotIn(7, self.ctx.index_bounds)
+                    self.assertEqual(self.player.ssbo, [])
+                    self.assertIsNone(self.player.buffer_upload)
+
+    def test_copy_upload_needs_a_complete_unmap_and_keeps_read_controls_strict(self):
+        data, live = self.mapped_store()
+        target = 0x8F36
+        self.ctx.bindings[target] = 7
+        for opts in (dict(offset=1), dict(unmap=0), dict(errors=1), dict(check=0x502),
+                     dict(captured=data), dict(length=1018)):
+            with self.subTest(opts=opts), self.assertRaises(ValueError):
+                self.mapping(2, data, target=target, mode="", **opts)
+        for flags in (0x6, 0xA, 0x22):
+            with self.assertRaisesRegex(ValueError, "invalid copy write mapping"):
+                self.mapping(flags, data, offset=1, target=target, mode="")
+        for flags in (0x12, 0x42):
+            with self.assertRaises(ValueError):
+                self.mapping(flags, data, target=target, mode="")
+        for offset, length in ((0, 5), (1, 4), (0, 3)):
+            with self.assertRaisesRegex(ValueError, "unsupported copy read mapping"):
+                self.mapping(1, offset=offset, length=length, target=target, mode="")
+        self.driver.glMapBufferRange.assert_not_called()
+        self.driver.glUnmapBuffer.return_value = 0
+        with self.assertRaisesRegex(ValueError, "buffer unmap failed"):
+            self.mapping(2, data, target=target, mode="")
+        self.assertEqual(self.ctx.buffer_data[7], bytes(1019))
+        self.assertIn(7, self.ctx.index_bounds)
+
+    def initial_store(self, data, usage=0x88E4):
+        packet = struct.pack("<IqQ", 0x88EB, 1019, int(data is not None))
+        if data is not None:
+            packet += struct.pack("<Q", len(data)) + data + bytes(-len(data) % 4)
+        packet += struct.pack("<IQ", usage, 0)
+        with patch.dict(os.environ, MTK_GLES_BUFFER_READ="1", MTK_GLES_BUFFER_UPLOAD="map_write_partial"):
+            self.replay(12, packet)
+
+    def test_partial_write_verifies_both_untouched_ranges_and_updated_bytes(self):
+        data, live = self.mapped_store()
+        self.initial_store(data)
+        live.raw = data
+        upload = b"z" * 501
+        expected = data[:17] + upload + data[518:]
+        self.mapping(2, upload, offset=17, length=501, mode="map_write_partial")
+        self.assertEqual(live.raw, expected)
+        self.assertEqual(self.ctx.buffer_data[7], expected)
+        self.assertEqual(self.player.ssbo, [])
+        for offset in (0, 16, 17, 517, 518, 1018):
+            live[offset] = expected[offset] ^ 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "read differs"):
+                self.mapping(1, captured=live.raw, mode="map_write_partial")
+            live[offset] = expected[offset]
+        with self.assertRaises(ValueError):
+            self.mapping(1, captured=data, mode="map_write_partial")
+        with self.assertRaises(ValueError):
+            self.mapping(1, offset=17, length=501, mode="map_write_partial")
+        self.assertEqual(self.player.ssbo, [])
+        self.mapping(1, captured=expected, mode="map_write_partial")
+        self.assertEqual(self.player.ssbo, [expected])
+
+    def test_partial_write_requires_initial_data_and_exact_write_range(self):
+        data, _ = self.mapped_store()
+        for args in ((None,), (data[:-1],), (data, 0x88E5)):
+            with self.assertRaises(ValueError):
+                self.initial_store(*args)
+        with self.assertRaises(ValueError):
+            self.mapping(2, data[17:518], offset=17, length=501, mode="map_write_partial")
+        self.initial_store(data)
+        with self.assertRaises(ValueError):
+            self.initial_store(data)
+        for offset, size in ((0, 1019), (18, 501), (17, 500)):
+            with self.assertRaises(ValueError):
+                self.mapping(2, data[:size], offset=offset, length=size, mode="map_write_partial")
+        with self.assertRaises(ValueError):
+            self.mapping(2, data[17:518], offset=17, length=501, mode="map_write_partial", target=0x8893)
+        self.driver.glMapBufferRange.assert_not_called()
+        self.assertIsNone(self.player.buffer_upload)
 
     def test_write_map_then_partial_live_read(self):
         data, live = self.mapped_store()

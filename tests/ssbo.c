@@ -57,8 +57,9 @@ void *glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
             exit(EXIT_FAILURE);
         if (read_probe) {
             const char *mode = getenv("MTK_GLES_BUFFER_UPLOAD");
-            int upload = mode && !strcmp(mode, "map_write") && access == GL_MAP_WRITE_BIT &&
-                         offset == 0 && length == 1019;
+            int upload = mode && access == GL_MAP_WRITE_BIT &&
+                         ((!strcmp(mode, "map_write") && offset == 0 && length == 1019) ||
+                          (!strcmp(mode, "map_write_partial") && offset == 17 && length == 501));
             GLint start = -1, size = -1;
             query(target, GL_BUFFER_MAP_OFFSET, &start);
             query(target, GL_BUFFER_MAP_LENGTH, &size);
