@@ -11,7 +11,65 @@ template <class F> static void rejects(F f) {
     }
 }
 
+// The template outlives the creation arrays. Each entry specifies a separate
+// region of pData, even though Carbon serializes the values consecutively.
+static void pushLayouts() {
+    auto layout = reinterpret_cast<VkPipelineLayout>(1);
+    auto handle = reinterpret_cast<VkDescriptorUpdateTemplate>(2);
+    VkDescriptorUpdateTemplateEntry entries[] = {
+        {0, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0, 24},
+        {1, 0, 2, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 552, 8},
+        {2, 0, 3, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 912, 8},
+        {3, 0, 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1608, 24}};
+    VkDescriptorUpdateTemplateCreateInfo ci{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO, nullptr, 0, 4, entries,
+        VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS, VK_NULL_HANDLE,
+        VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, layout, 3};
+    PushTemplates registry;
+    assert(PushTemplates::supported(&ci));
+    registry.remember(handle, &ci);
+    assert(!registry.find(handle, layout, 0));
+    assert(!registry.find(handle, VK_NULL_HANDLE, 3));
+    assert(!registry.find(VK_NULL_HANDLE, layout, 3));
+
+    auto &last = entries[3];
+    auto original = last;
+    last.offset = SIZE_MAX - 7;
+    assert(!PushTemplates::supported(&ci));
+    last.offset = 928; // overlaps the last texel buffer slot
+    assert(!PushTemplates::supported(&ci));
+    last.offset = 1609;
+    assert(!PushTemplates::supported(&ci));
+    last = original;
+    last.stride = 8;
+    assert(!PushTemplates::supported(&ci));
+    last = original;
+    last.descriptorCount = UINT32_MAX;
+    assert(!PushTemplates::supported(&ci));
+    last = original;
+    last.descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK;
+    assert(!PushTemplates::supported(&ci));
+
+    auto saved = registry.find(handle, layout, 3);
+    assert(saved && saved->size() == 1656 && saved->entries.size() == 4);
+    assert(saved->entries[3].descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    registry.layouts.erase(handle);
+    assert(!registry.find(handle, layout, 3));
+
+    // Existing two-buffer captures use the same typed prefix and no gaps.
+    entries[0] = {0, 0, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 0, sizeof(VkDescriptorBufferInfo)};
+    ci.descriptorUpdateEntryCount = 1;
+    ci.pipelineBindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
+    ci.set = 0;
+    assert(PushTemplates::supported(&ci));
+    registry.remember(handle, &ci);
+    assert(registry.find(handle, layout, 0)->size() == 48);
+    ci.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
+    assert(!PushTemplates::supported(&ci));
+}
+
 int main() {
+    pushLayouts();
     using U = Stream::U;
     using Byte = Stream::Byte;
     Stream stream(__FILE__, "/dev/null");

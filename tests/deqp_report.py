@@ -85,6 +85,8 @@ def verify_vk(folder, expected, outputs, issues):
                     ))
                     if "descriptor_checks" in row:
                         layouts[-1]["shader"] = row["descriptor_checks"]["native"]
+                    if "loader" in row["vendor_self"]:
+                        layouts[-1]["vendor_loader"] = row["vendor_self"]["loader"]
                 elif status == "pass":
                     raise ValueError(f"unverified Vulkan pass {name}")
                 else:
@@ -234,6 +236,9 @@ def render(report):
     layouts = len(report["descriptor_playback_failures"])
     layout_note = (f"另有 {layouts:,} 例原廠播放兩種錄檔都在 `vkGetDescriptorSetLayoutSizeEXT` 回報未實作。"
                    "MTK 播放兩份錄檔均與原生相同，僅列單向。" if layouts else "")
+    loader_errors = sum("vendor_loader" in row for row in report["descriptor_playback_failures"])
+    if loader_errors:
+        layout_note += f"其中 {loader_errors:,} 例原廠自播與匯出另有重複範本指標的載入錯誤。"
     slow = report["totals"]["native"]["slow_skipped"]
     placed = report["verified_outputs"].get("Vulkan_bda_placement_cases", 0)
     bda = (f"Vulkan 雙向相同的案例中，{placed:,} 例使用固定裝置位址配置，"

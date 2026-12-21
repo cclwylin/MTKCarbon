@@ -489,6 +489,23 @@ def forwards(names):
   full_layer::resolve<PFN_vkCmdExecuteGeneratedCommandsEXT>(
       "vkCmdExecuteGeneratedCommandsEXT", commandBuffer, &owner);""")
         print("  Event e;")
+        if n == "vkCmdPushDescriptorSetWithTemplate2":
+            # Carbon 0.17 cannot read its repeated pData token. With no
+            # extension chain the original command carries identical arguments.
+            print("""
+  const auto *info = pPushDescriptorSetWithTemplateInfo;
+  if (!info || info->sType != VK_STRUCTURE_TYPE_PUSH_DESCRIPTOR_SET_WITH_TEMPLATE_INFO || info->pNext) {
+    e.fail("unsupported push template chain");
+    return;
+  }
+  e.opcode(%s);
+  pack(e, commandBuffer);
+  pack(e, info->descriptorUpdateTemplate);
+  pack(e, info->layout);
+  pack(e, info->set);
+  pack_push(e, info->descriptorUpdateTemplate, info->layout, info->set, info->pData);
+}""" % hex(opcodes["vkCmdPushDescriptorSetWithTemplate"]))
+            continue
         if n == "vkCreateIndirectCommandsLayoutEXT":
             print("""
   auto portable = *pCreateInfo;
@@ -573,7 +590,7 @@ def forwards(names):
             print("""
   if (result == VK_SUCCESS) {
     if (!PushTemplates::supported(pCreateInfo)) e.fail("unsupported descriptor template");
-    else pushTemplates.layouts[*pDescriptorUpdateTemplate] = pCreateInfo->pipelineLayout;
+    else pushTemplates.remember(*pDescriptorUpdateTemplate,pCreateInfo);
   }""")
         elif n == "vkDestroyDescriptorUpdateTemplate":
             print("  pushTemplates.layouts.erase(descriptorUpdateTemplate);")
@@ -594,6 +611,7 @@ def writer():
         "vkGetPhysicalDeviceMemoryProperties2", "vkGetPhysicalDeviceFeatures2",
         "vkGetPhysicalDeviceQueueFamilyProperties2",
     ], nodes)
+    structures.remove("VkPushDescriptorSetWithTemplateInfo")  # encoded by the command wrapper
     print("#ifndef VK_ENABLE_BETA_EXTENSIONS\n#define VK_ENABLE_BETA_EXTENSIONS\n#endif")
     print('#include "full_layer.hpp"')
     manifest_storage(nodes)

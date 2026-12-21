@@ -29,7 +29,7 @@ import full
 import full_stream
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR,
-    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, descriptor_shader_stage,
+    LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_outputs, descriptor_shader_stage, template2_case,
 )
 
 LAYER = "VK_LAYER_MTK_compute_observer"
@@ -54,6 +54,32 @@ def check_play_diagnostic(tag, detail, errors, log):
     if (errors != [detail.split(" exit 1 ", 1)[1], followup]
             or "File loading has finished (0 errors, 0 warnings)" not in log or "PVRCarbon|Finished" not in log):
         raise ValueError(f"{tag} incomplete playback log or unexpected diagnostics")
+
+
+def template_loader_evidence(detail, errors, log, packet, export_log, calls):
+    """Require both vendor tools to misread the *same* repeated pData token.
+
+    The packet starts at the offset reported by a completed MTK replay. Do
+    not write pointer values or the derived API and call IDs to the journal.
+    """
+    match = LAYOUT_SELF_ERROR.fullmatch(detail)
+    if (not match or len(packet) != 76 or struct.unpack_from("<I", packet)[0] != 0x040002B2
+            or struct.unpack_from("<IQ", packet, 20) != (1000545006, 0)):
+        raise ValueError("unexpected push template packet")
+    token, again, words = struct.unpack_from("<QQQ", packet, 52)
+    if not token or again != token or not 2 <= words <= 64 or words % 2:
+        raise ValueError("invalid repeated template data")
+    extra = ["PVRCarbon|ERROR: File loading has finished (1 error, 0 warnings)",
+             f"PVRCarbon|ERROR: * Unrecognised call (Api: {(token >> 24) & 31} Id: {token & 65535})"]
+    expected = [detail.split(" exit 1 ", 1)[1],
+                f"PVRCarbon|ERROR: Failed to playback call '{match[1]}' (Unimplemented)"]
+    last = re.search(r"^#(\d+) Frame 0 Thread \d+ vkCmdPushDescriptorSetWithTemplate2\s*\Z", calls, re.M)
+    if (errors != expected + extra or "PVRCarbon|Finished" not in log
+            or [line for line in export_log.splitlines() if "PVRCarbon|ERROR:" in line] != extra
+            or not last or int(last[1]) <= int(match[1])
+            or not re.search(rf"^#{match[1]} Frame 0 Thread \d+ vkGetDescriptorSetLayoutSizeEXT$", calls, re.M)):
+        raise ValueError("unconfirmed template loader failure")
+    return dict(reason="duplicate_template_data_token", last_exported_call=int(last[1]))
 
 
 def multiple_shader_checks(text, stage):
@@ -220,6 +246,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
         VK_INSTANCE_LAYERS=LAYER,
     )
     layout = None
+    template2 = len(names) == 1 and template2_case(names[0])
+    loader = None
     if bda_placement:
         if use_amber or not names or not all(n.startswith(BDA_PREFIX) for n in names):
             raise ValueError("BDA placement requires a dedicated BDA batch")
@@ -242,7 +270,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
     (work / "vulkan").symlink_to(args.data, target_is_directory=True)
 
     def invoke(tag, cmd, *, check_binary=False, **extra):
-        nonlocal layout
+        nonlocal layout, loader
         log = work / (tag + ".log")
         with log.open("wb") as f:
             proc = subprocess.run(
@@ -270,7 +298,25 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 msg[-160:],
             )
             failure = f"{tag} exit {proc.returncode} {detail[:240]}"
-            check_play_diagnostic(tag, failure, errors, msg)
+            if (template2 and tag == "pvrself" and LAYOUT_SELF_ERROR.fullmatch(failure)
+                    and len(errors) == 4 and rows[names[0]]["pvr_to_mtk"].get("match") is True):
+                # Only a completed playback of this vendor capture supplies a
+                # trusted record boundary. Independently check the vendor export.
+                replay_log = (work / "mtkplay.log").read_text()
+                offsets = re.findall(r"^\d+ @(\d+) 040002b2$", replay_log, re.M)
+                if len(offsets) != 1 or not re.search(r"MTKCarbon: replayed \d+ records, 0 presents", replay_log):
+                    raise ValueError("missing push template replay")
+                with calls.open("rb") as source:
+                    source.seek(int(offsets[0]))
+                    packet = source.read(76)
+                exported = subprocess.run(
+                    [args.pvr / "CLI/Linux_x86_64/PVRCarbonToTxt", "--export-arguments=0",
+                     "-o=vendor-calls.txt", "pvr.pvrcbn"], cwd=work, env=env, timeout=args.timeout,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
+                loader = template_loader_evidence(failure, errors, msg, packet, exported.stdout,
+                                                  (work / "vendor-calls.txt").read_text())
+            else:
+                check_play_diagnostic(tag, failure, errors, msg)
             if LAYOUT_PLAY_ERROR.fullmatch(failure) or LAYOUT_SELF_ERROR.fullmatch(failure):
                 partial = work / (tag + ".raw")
                 if partial.exists() and partial.stat().st_size:
@@ -376,7 +422,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 raise ValueError("missing capture output")
             if tag == "pvr":
                 calls, external = full_stream.prepare(trace, work)
-                invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, "--offscreen"])
+                invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, "--offscreen"],
+                       **({"MTK_VERBOSE": "1"} if template2 else {}))
             else:
                 try:
                     diagnostics = vendor_play("pvrplay", trace, check_binary)
@@ -396,6 +443,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                             vendor_play("pvrself", work / "pvr.pvrcbn", False)
                         except ValueError as control:
                             row["vendor_self"] = dict(error=str(control), batch_size=1, match=False)
+                            if loader:
+                                row["vendor_self"]["loader"] = loader
                         if layout_case:
                             if stage:
                                 row["descriptor_checks"] = {

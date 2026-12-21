@@ -99,19 +99,49 @@ static auto read_ranges(Stream &s, uint32_t count,
 }
 
 static const void *read_push(Stream &s, VkDescriptorUpdateTemplate handle, VkPipelineLayout layout,
-                             uint32_t set) {
-    s.require(s.pushTemplates.matches(handle, layout, set) && s.get<uint64_t>(),
+                             uint32_t set, bool repeatedToken = false) {
+    const auto *info = s.pushTemplates.find(handle, layout, set);
+    auto token = s.get<uint64_t>();
+    s.require(info && token && (!repeatedToken || s.get<uint64_t>() == token),
               "invalid push descriptor template arguments");
-    for (auto field : PushTemplates::prefix)
-        s.require(s.get<uint32_t>() == field, "invalid push template payload");
-    auto buffers = s.alloc<VkDescriptorBufferInfo>(2);
-    for (unsigned i = 0; i < 2; ++i) {
-        auto &entry = buffers[i];
-        unpack(s, entry);
-        auto size = s.sizes.at(uint64_t(entry.buffer));
-        s.require(entry.offset < size && entry.range &&
-                  (entry.range == VK_WHOLE_SIZE || entry.range <= size - entry.offset),
-                  "invalid push descriptor buffer range");
+    s.count(info->entries.size() * 2);
+    for (const auto &entry : info->entries)
+        s.require(s.get<VkDescriptorType>() == entry.descriptorType &&
+                  s.get<uint32_t>() == entry.descriptorCount, "invalid push template payload");
+
+    // Reconstruct the original sparse layout in aligned, zeroed storage.
+    auto data = reinterpret_cast<uint8_t *>(s.alloc<uint64_t>(info->size() / 8));
+    for (const auto &entry : info->entries) {
+        auto type = entry.descriptorType;
+        for (uint32_t i = 0; i < entry.descriptorCount; ++i) {
+            auto dst = data + entry.offset + i * entry.stride;
+            if (entry.stride == sizeof(uint64_t)) {
+                auto value = s.lookup(s.get<uint64_t>());
+                s.require(value, "missing push descriptor handle");
+                std::memcpy(dst, &value, sizeof value);
+            } else if (type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+                VkDescriptorBufferInfo buffer;
+                unpack(s, buffer);
+                auto it = s.sizes.find(uint64_t(buffer.buffer));
+                s.require(it != s.sizes.end() && buffer.offset < it->second && buffer.range &&
+                          (buffer.range == VK_WHOLE_SIZE || buffer.range <= it->second - buffer.offset),
+                          "invalid push descriptor buffer range");
+                std::memcpy(dst, &buffer, sizeof buffer);
+            } else {
+                VkDescriptorImageInfo image{};
+                if (type == VK_DESCRIPTOR_TYPE_SAMPLER || type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    unpack(s, image.sampler);
+                else
+                    s.skip(sizeof(VkSampler));
+                if (type != VK_DESCRIPTOR_TYPE_SAMPLER) {
+                    unpack(s, image.imageView);
+                    unpack(s, image.imageLayout);
+                } else {
+                    s.skip(sizeof(VkImageView) + sizeof(VkImageLayout));
+                }
+                std::memcpy(dst, &image, sizeof image);
+            }
+        }
     }
-    return buffers;
+    return data;
 }

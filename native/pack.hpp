@@ -276,14 +276,40 @@ static void ranges(Event &e, uint32_t count, const VkAccelerationStructureBuildG
 static PushTemplates pushTemplates;
 static void pack_push(Event &e, VkDescriptorUpdateTemplate handle, VkPipelineLayout layout,
                       uint32_t set, const void *data) {
-    if (!data || !pushTemplates.matches(handle, layout, set)) {
+    const auto *info = pushTemplates.find(handle, layout, set);
+    if (!data || !info) {
         e.fail("unknown push descriptor template");
         return;
     }
     token(e, data);
-    e.put(PushTemplates::prefix);
-    VkDescriptorBufferInfo buffers[2];
-    std::memcpy(buffers, data, sizeof buffers);
-    for (const auto &buffer : buffers)
-        pack(e, buffer);
+    e.put(uint64_t(2 * info->entries.size()));
+    for (const auto &entry : info->entries) {
+        e.put(entry.descriptorType);
+        e.put(entry.descriptorCount);
+    }
+    for (const auto &entry : info->entries) {
+        auto type = entry.descriptorType;
+        for (uint32_t i = 0; i < entry.descriptorCount; ++i) {
+            const auto *src = static_cast<const uint8_t *>(data) + entry.offset + i * entry.stride;
+            if (entry.stride == sizeof(uint64_t)) {
+                // Texel buffer view or acceleration structure handle.
+                uint64_t value;
+                std::memcpy(&value, src, sizeof value);
+                e.put(value);
+            } else if (type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+                VkDescriptorBufferInfo value;
+                std::memcpy(&value, src, sizeof value);
+                pack(e, value);
+            } else {
+                VkDescriptorImageInfo value{};
+                if (type == VK_DESCRIPTOR_TYPE_SAMPLER || type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    std::memcpy(&value.sampler, src + offsetof(VkDescriptorImageInfo, sampler), sizeof value.sampler);
+                if (type != VK_DESCRIPTOR_TYPE_SAMPLER) {
+                    std::memcpy(&value.imageView, src + offsetof(VkDescriptorImageInfo, imageView), sizeof value.imageView);
+                    std::memcpy(&value.imageLayout, src + offsetof(VkDescriptorImageInfo, imageLayout), sizeof value.imageLayout);
+                }
+                pack(e, value);
+            }
+        }
+    }
 }

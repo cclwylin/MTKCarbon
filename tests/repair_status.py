@@ -51,12 +51,18 @@ MULTIPLE_BINDINGS = re.compile(
     rf"{_DESCRIPTOR_PREFIX}multiple\.({_DESCRIPTOR_STAGE})"
     r"_buffers(?:1_sets1|(?:1_sets3|2_sets4)(?:_imm_samplers)?|3_sets1|8_sets1)"
 )
-# These mutable descriptor variants expose a single uvec4 SSBO. The other
+# These descriptor variants expose a single uvec4 SSBO. The other
 # graphics stages (including input-attachment masks) yield no observer range.
+_SSBO_STAGE = r"(compute_comp|graphics_(?:ahit|call|chit|comp|miss|rgen|sect))"
 MUTABLE_BINDINGS = re.compile(
-    rf"{_DESCRIPTOR_PREFIX}mutable_descriptor\."
-    r"(compute_comp|graphics_(?:ahit|call|chit|comp|miss|rgen|sect))"
+    rf"{_DESCRIPTOR_PREFIX}mutable_descriptor\.{_SSBO_STAGE}"
     r"_type_mask(?:1|2|3|4|6|8|12|15|16|32|48|64|128|192|240|255)"
+)
+# A single pushed set needs no descriptor buffer layout size query. Never
+# apply the vendor layout exception to those bidirectionally testable cases.
+PUSH_BINDINGS = re.compile(
+    rf"{_DESCRIPTOR_PREFIX}push_(?:descriptor|template)\.{_SSBO_STAGE}"
+    r"_(?:sets2_push_set[01]|sets3_push_set[012]|sets4_push_set[03])(?:_commands_2)?"
 )
 _LAYOUT_DIAGNOSTIC = (
     r"exit 1 PVRCarbon\|ERROR: Failed to play vkGetDescriptorSetLayoutSizeEXT "
@@ -92,8 +98,27 @@ def multiple_stage(name):
 
 def descriptor_shader_stage(name):
     """Variants whose expected SSBO count comes from the active CTS shader."""
-    match = MUTABLE_BINDINGS.fullmatch(name)
+    match = MUTABLE_BINDINGS.fullmatch(name) or PUSH_BINDINGS.fullmatch(name)
     return match[1].split("_")[1] if match else multiple_stage(name)
+
+
+def template2_case(name):
+    return bool(PUSH_BINDINGS.fullmatch(name) and ".push_template." in name and name.endswith("_commands_2"))
+
+
+def layout_control(name, control):
+    """Keep any vendor loader defect distinct from the unimplemented query."""
+    match = LAYOUT_SELF_ERROR.fullmatch(control.get("error", ""))
+    if not match or control.get("batch_size") != 1 or control.get("match") is not False:
+        return False
+    if set(control) == {"error", "batch_size", "match"}:
+        return True
+    if not template2_case(name) or set(control) != {"error", "batch_size", "match", "loader"}:
+        return False
+    loader = control["loader"]
+    return (isinstance(loader, dict) and set(loader) == {"reason", "last_exported_call"}
+            and loader["reason"] == "duplicate_template_data_token"
+            and type(loader["last_exported_call"]) is int and loader["last_exported_call"] > int(match[1]))
 
 
 def descriptor_shader_outputs(row):
@@ -157,9 +182,7 @@ def current_verdict(row):
                 and reverse.get("match") is False and reverse.get("capture_sha256") == expected
                 and set(reverse) == {"match", "error", "capture_sha256"}
                 and LAYOUT_PLAY_ERROR.fullmatch(reverse["error"])
-                and control.get("batch_size") == 1 and control.get("match") is False
-                and set(control) == {"error", "batch_size", "match"}
-                and LAYOUT_SELF_ERROR.fullmatch(control["error"])):
+                and layout_control(row["case"], control)):
             return "vendor_layout_play_unimplemented"
     if (
         row["case"] in FD_CASES

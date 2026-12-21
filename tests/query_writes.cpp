@@ -103,6 +103,108 @@ static void VKAPI_CALL getDescriptor(VkDevice, const VkDescriptorGetInfoEXT *inf
     std::memset(out, int(info->type), size);
 }
 
+static unsigned pushed = 0;
+static void VKAPI_CALL pushDescriptor(VkCommandBuffer, VkPipelineBindPoint point,
+                                      VkPipelineLayout, uint32_t set, uint32_t count,
+                                      const VkWriteDescriptorSet *writes) {
+    assert(point == VK_PIPELINE_BIND_POINT_COMPUTE && set == 0 && count == 1);
+    assert(writes[0].descriptorCount == 2 && writes[0].pImageInfo[1].imageView);
+    ++pushed;
+}
+
+// Vulkan 1.4's core entry point is a separate Carbon command from the KHR alias.
+static void pushDescriptors(VkCommandBuffer cmd, const void *table, FILE *file) {
+    auto layout = reinterpret_cast<VkPipelineLayout>(0x1234);
+    VkDescriptorImageInfo images[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        images[i].imageView = reinterpret_cast<VkImageView>(uintptr_t(0x100 + i));
+        images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.descriptorCount = 2;
+    write.pImageInfo = images;
+    for (bool khr : {false, true}) {
+        const char *name = khr ? "vkCmdPushDescriptorSetKHR" : "vkCmdPushDescriptorSet";
+        full_layer::dispatch().devices[table].commands[name] =
+            reinterpret_cast<PFN_vkVoidFunction>(pushDescriptor);
+        auto push = reinterpret_cast<PFN_vkCmdPushDescriptorSet>(generated(name));
+        assert(push);
+        auto start = std::ftell(file);
+        push(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &write);
+        uint32_t words[39];
+        assert(std::ftell(file) == start + long(sizeof words));
+        assert(std::fseek(file, start, SEEK_SET) == 0);
+        assert(std::fread(words, 1, sizeof words, file) == sizeof words);
+        assert(words[0] == (khr ? 0x040000cfu : 0x040002afu));
+        assert(words[3] == VK_PIPELINE_BIND_POINT_COMPUTE && words[4] == 0x1234 && words[6] == 0);
+        assert(words[7] == 1 && words[10] == 1 && words[12] == write.sType);
+        assert(words[19] == 2 && words[20] == write.descriptorType && words[23] == 2);
+        assert(words[27] == 0x100 && words[29] == images[0].imageLayout);
+        assert(words[32] == 0x101 && words[34] == images[1].imageLayout);
+        assert(std::fseek(file, 0, SEEK_END) == 0);
+    }
+    assert(pushed == 2);
+}
+
+static void VKAPI_CALL pushTemplate2(VkCommandBuffer, const VkPushDescriptorSetWithTemplateInfo *info) {
+    assert(info && !info->pNext && info->set == 1 && info->pData);
+    ++pushed;
+}
+
+// Carbon 0.17's WithTemplate2 recording repeats the data token, which its
+// own player misreads. An unchained call can use the equivalent legacy form.
+static void pushTemplateWire(VkCommandBuffer cmd, const void *table, FILE *file) {
+    auto layout = reinterpret_cast<VkPipelineLayout>(0x2345);
+    auto handle = reinterpret_cast<VkDescriptorUpdateTemplate>(0x1234);
+    const VkDescriptorUpdateTemplateEntry entries[] = {
+        {0, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0, 24},
+        {1, 0, 2, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 80, 8},
+        {2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 120, 24}};
+    VkDescriptorUpdateTemplateCreateInfo ci{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO, nullptr, 0, 3, entries,
+        VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS, VK_NULL_HANDLE,
+        VK_PIPELINE_BIND_POINT_COMPUTE, layout, 1};
+    assert(PushTemplates::supported(&ci));
+    pushTemplates.remember(handle, &ci);
+    uint64_t data[18];
+    std::memset(data, 0xab, sizeof data); // unused sampler, alignment and inter-entry gaps
+    data[1] = 0x101;
+    data[2] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    data[10] = 0x202;
+    data[11] = 0x303;
+    data[15] = 0x404;
+    data[16] = 16;
+    data[17] = 64;
+    const VkPushDescriptorSetWithTemplateInfo info{
+        VK_STRUCTURE_TYPE_PUSH_DESCRIPTOR_SET_WITH_TEMPLATE_INFO, nullptr, handle, layout, 1, data};
+    full_layer::dispatch().devices[table].commands["vkCmdPushDescriptorSetWithTemplate2"] =
+        reinterpret_cast<PFN_vkVoidFunction>(pushTemplate2);
+    auto push = reinterpret_cast<PFN_vkCmdPushDescriptorSetWithTemplate2>(
+        generated("vkCmdPushDescriptorSetWithTemplate2"));
+    auto start = std::ftell(file);
+    auto before = pushed;
+    assert(push);
+    push(cmd, &info);
+    assert(pushed == before + 1);
+    pushTemplates.layouts.erase(handle);
+
+    // 40 bytes of arguments, 32 bytes of type/count header, 60 bytes of values.
+    uint32_t packet[33];
+    assert(std::ftell(file) == start + long(sizeof packet));
+    assert(std::fseek(file, start, SEEK_SET) == 0);
+    assert(std::fread(packet, 1, sizeof packet, file) == sizeof packet);
+    assert(packet[0] == 0x040002b1 && packet[3] == 0x1234 && packet[5] == 0x2345);
+    assert(packet[7] == 1 && (packet[8] || packet[9]));
+    const uint32_t payload[] = {
+        6, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 2,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, 0, 0, 0x101, 0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        0x202, 0, 0x303, 0, 0x404, 0, 16, 0, 64, 0};
+    assert(std::memcmp(packet + 10, payload, sizeof payload) == 0);
+    assert(std::fseek(file, 0, SEEK_END) == 0);
+}
+
 static void VKAPI_CALL layoutSupport(VkDevice, const VkDescriptorSetLayoutCreateInfo *info,
                                     VkDescriptorSetLayoutSupport *support) {
     assert(info->bindingCount == 2 && info->pBindings[1].descriptorType == VK_DESCRIPTOR_TYPE_MUTABLE_EXT);
@@ -339,6 +441,8 @@ int main() {
     stencilLayouts(device, table, s.file);
     descriptorWrites(device, table, s.file);
     mutableDescriptors(device, table, s.file);
+    pushDescriptors(reinterpret_cast<VkCommandBuffer>(&table), table, s.file);
+    pushTemplateWire(reinterpret_cast<VkCommandBuffer>(&table), table, s.file);
     std::fclose(s.file);
     s.file = nullptr;
 

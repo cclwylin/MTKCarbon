@@ -1,28 +1,80 @@
-// Carbon 0.17 Vulkan 1.4 push templates. Only this packed shape has been
-// verified against vendor traces. Never use arbitrary offsets into pData.
+// Carbon 0.17 describes push data as (type, count) pairs followed by packed
+// values. Offsets and strides are host-side metadata, not wire padding.
 #pragma once
 #include <unordered_map>
+#include <vector>
 #include <vulkan/vulkan.h>
 
 struct PushTemplates {
-    static_assert(sizeof(VkDescriptorBufferInfo) == 24);
-    static constexpr uint32_t prefix[] = {2, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
-    std::unordered_map<VkDescriptorUpdateTemplate, VkPipelineLayout> layouts;
+    static_assert(sizeof(VkDescriptorBufferInfo) == 24 && sizeof(VkDescriptorImageInfo) == 24);
+    struct Layout {
+        VkPipelineLayout pipeline;
+        uint32_t set;
+        std::vector<VkDescriptorUpdateTemplateEntry> entries;
+
+        size_t size() const {
+            const auto &last = entries.back();
+            return last.offset + last.stride * last.descriptorCount;
+        }
+    };
+    std::unordered_map<VkDescriptorUpdateTemplate, Layout> layouts;
+
+    static size_t elementSize(VkDescriptorType type) {
+        switch (type) {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+            return sizeof(VkDescriptorBufferInfo);
+        case VK_DESCRIPTOR_TYPE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+            return sizeof(VkDescriptorImageInfo);
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+            return sizeof(VkBufferView);
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+            return sizeof(VkAccelerationStructureKHR);
+        default:
+            return 0;
+        }
+    }
 
     static bool supported(const VkDescriptorUpdateTemplateCreateInfo *ci) {
         if (!ci || ci->sType != VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO ||
-            ci->pNext || ci->flags || ci->descriptorUpdateEntryCount != 1 ||
-            !ci->pDescriptorUpdateEntries ||
+            ci->pNext || ci->flags || !ci->descriptorUpdateEntryCount ||
+            ci->descriptorUpdateEntryCount > 32 || !ci->pDescriptorUpdateEntries ||
             ci->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS ||
-            ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE || !ci->pipelineLayout || ci->set)
+            !ci->pipelineLayout || ci->set >= 32 ||
+            (ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE &&
+             ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS &&
+             ci->pipelineBindPoint != VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR))
             return false;
-        const auto &entry = ci->pDescriptorUpdateEntries[0];
-        return !entry.dstBinding && !entry.dstArrayElement && entry.descriptorCount == 2 &&
-               entry.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER &&
-               !entry.offset && entry.stride == sizeof(VkDescriptorBufferInfo);
+        // Accept only ordered, nonoverlapping, naturally packed arrays. The
+        // template may leave gaps between bindings. Never copy those gaps.
+        size_t end = 0;
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < ci->descriptorUpdateEntryCount; ++i) {
+            const auto &e = ci->pDescriptorUpdateEntries[i];
+            auto size = elementSize(e.descriptorType);
+            if (!size || e.stride != size || e.dstBinding != i || e.dstArrayElement ||
+                !e.descriptorCount || e.descriptorCount > 32 - count || e.offset < end ||
+                e.offset % 8 || e.offset > 65536 - size * e.descriptorCount)
+                return false;
+            count += e.descriptorCount;
+            end = e.offset + size * e.descriptorCount;
+        }
+        return true;
     }
-    bool matches(VkDescriptorUpdateTemplate handle, VkPipelineLayout layout, uint32_t set) const {
+
+    void remember(VkDescriptorUpdateTemplate handle, const VkDescriptorUpdateTemplateCreateInfo *ci) {
+        auto first = ci->pDescriptorUpdateEntries;
+        layouts[handle] = {ci->pipelineLayout, ci->set, {first, first + ci->descriptorUpdateEntryCount}};
+    }
+    const Layout *find(VkDescriptorUpdateTemplate handle, VkPipelineLayout layout, uint32_t set) const {
         auto it = layouts.find(handle);
-        return !set && it != layouts.end() && it->second == layout;
+        if (it == layouts.end() || it->second.pipeline != layout || it->second.set != set)
+            return nullptr;
+        return &it->second;
     }
 };

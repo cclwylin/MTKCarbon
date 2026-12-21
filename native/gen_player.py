@@ -250,6 +250,8 @@ def command(n):
             '  s.require(pAllocateInfo && pAllocateInfo->allocationSize<=(1ull<<30), "memory allocation size");'
         )
         print("  Stream::Descriptor imported; s.importFd(device,pAllocateInfo,imported);")
+    if n == "vkCmdPushDescriptorSetWithTemplate2":
+        print('  s.require(pPushDescriptorSetWithTemplateInfo, "missing push template info");')
     if n == "vkCreateDescriptorUpdateTemplate":
         print('  s.require(pDescriptorUpdateTemplate && PushTemplates::supported(pCreateInfo), "unsupported descriptor template");')
     if n == "vkCreateIndirectCommandsLayoutEXT":
@@ -298,7 +300,7 @@ def command(n):
         else:
             print(f"  s.bind(tokens_{key},{key});")
     post = {
-        "vkCreateDescriptorUpdateTemplate": "s.pushTemplates.layouts[*pDescriptorUpdateTemplate]=pCreateInfo->pipelineLayout;",
+        "vkCreateDescriptorUpdateTemplate": "s.pushTemplates.remember(*pDescriptorUpdateTemplate,pCreateInfo);",
         "vkDestroyDescriptorUpdateTemplate": "s.pushTemplates.layouts.erase(descriptorUpdateTemplate);",
         "vkCreatePipelineLayout": "s.saveRange(*pPipelineLayout, pCreateInfo);",
         "vkDestroyPipelineLayout": "s.forgetLayout(pipelineLayout);",
@@ -339,7 +341,11 @@ print('#include "unpack.hpp"')
 for t in structures:
     print(f"static void unpack(Stream& s, {t}& a) {{")
     for m in fields(types[t]):
-        print("  " + read_member(m, "a."))
+        if t == "VkPushDescriptorSetWithTemplateInfo" and m.findtext("name") == "pData":
+            print('  s.require(a.sType==VK_STRUCTURE_TYPE_PUSH_DESCRIPTOR_SET_WITH_TEMPLATE_INFO && !a.pNext, "invalid push template info");')
+            print('  a.pData=read_push(s,a.descriptorUpdateTemplate,a.layout,a.set,true);')
+        else:
+            print("  " + read_member(m, "a."))
     if t == "VkMutableDescriptorTypeCreateInfoEXT":
         print('  s.require(!a.mutableDescriptorTypeListCount || a.pMutableDescriptorTypeLists, "missing mutable descriptor lists");')
     if t == "VkMutableDescriptorTypeListEXT":
