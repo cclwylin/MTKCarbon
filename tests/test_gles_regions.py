@@ -53,6 +53,18 @@ class ShaderEnvironmentTests(unittest.TestCase):
                 self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
                 self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
 
+    def test_negative_compute_link_keeps_native_extensions_only_for_that_probe(self):
+        for mode in ("callbacks", "log", "get_error"):
+            prefix = f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.shader."
+            with self.subTest(mode=mode):
+                env = cross_environment(prefix + "link_compute_shader")
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+                self.assertNotIn("MTK_GLES_SHADER_PROBE", env)
+                for other in ("compile_compute_shader", "link_program", "link_compute_shader_extra"):
+                    self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + other))
+                self.assertEqual(cross_environment(prefix + "link_program")["MTK_GLES_SHADER_PROBE"], "1")
+
     def test_negative_cube_array_checks_size_on_native_es_version(self):
         for mode in ("callbacks", "log", "get_error"):
             prefix = f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.texture."
