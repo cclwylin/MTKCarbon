@@ -1844,6 +1844,14 @@ GL_EVENT(
         auto length = attribute ? std::strlen(attribute) : 0;
         if (!length || length > 4096)
             event(0x105u);
+        else if (shaderProbe() && (!gl<decltype(&glIsProgram)>("glIsProgram")(program) ||
+                                   index >= GLuint(state(GL_MAX_VERTEX_ATTRIBS)) ||
+                                   !std::strncmp(attribute, "gl_", 3))) {
+            if (!std::strcmp(attribute, "test") || !std::strcmp(attribute, "gl_test"))
+                rejectShaderCall(2, program, index, attribute[0] == 'g');
+            else
+                event(0x105u);
+        }
         else {
             Packet packet(2, program, index, token);
             packet.blob(attribute, length);
@@ -2297,6 +2305,15 @@ GL_EVENT(glUniform3ui, (GLint i, GLuint x, GLuint y, GLuint z), (i, x, y, z),
 GL_EVENT(glUniform4ui, (GLint i, GLuint x, GLuint y, GLuint z, GLuint w), (i, x, y, z, w),
          recordGL(0xe5, i, x, y, z, w))
 GL_EVENT(glUniformBlockBinding, (GLuint program, GLuint index, GLuint slot), (program, index, slot),
+         if (shaderProbe()) {
+             GLint count = 0;
+             if (gl<decltype(&glIsProgram)>("glIsProgram")(program))
+                 gl<decltype(&glGetProgramiv)>("glGetProgramiv")(program, GL_ACTIVE_UNIFORM_BLOCKS, &count);
+             if (index >= GLuint(count)) {
+                 rejectShaderCall(0xe7, program, index, slot);
+                 return;
+             }
+         }
          recordGL(0xe7, program, index, slot))
 GL_EVENT(glMemoryBarrier, (GLbitfield flags), (flags), recordGL(0x10f, flags))
 GL_EVENT(glGenTextures, (GLsizei n, GLuint *ids), (n, ids), names(0x34, n, ids, true))

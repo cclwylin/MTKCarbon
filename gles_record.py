@@ -258,6 +258,11 @@ def shader_error_packet(op, a, b, c, error, binary=None):
     """Preserve a rejected call followed by the application's glGetError."""
     if op in (0xAE, 0xA0, 0x92, *SAMPLER_GET, *SAMPLER_SET):
         args = sampler_error_args(op, a, b, c, error)
+    elif op == 2 and a and b and ((not c and error in (0x501, 0x502)) or (c == 1 and error == 0x502)):
+        name = b"gl_test" if c else b"test"
+        args = pack("IIQQ", a, b, PTR, len(name)) + name + bytes(-len(name) & 3)
+    elif op == 0xE7 and a and not c and error == (0x501 if b or a == 0xFFFFFFFF else 0x502):
+        args = pack("III", a, b, c)
     elif not a or (c and op not in (0xD1, 0xD2)):
         raise ValueError("invalid GLES shader probe arguments")
     elif op in (0x39, 0x4A) and b == 0xFFFFFFFF and error in (0, 0x501, 0x502):

@@ -1017,10 +1017,7 @@ class Player:
         ):
             self.image(op)
         elif op == 0xE7:
-            program, index, binding = s.get("III")
-            require(program in c.objects, "unknown program for uniform block")
-            c.fn("glUniformBlockBinding", "uuu")(c.objects[program], index, binding)
-            s.take(8)
+            self.program_binding(op)
         elif op == 0x109:
             self.resource_query(op)
         elif op in (0x39, 0x4A):
@@ -3914,6 +3911,64 @@ class Player:
         if not errors:
             require(value.value == recorded, "glGetProgramiv result mismatch")
 
+    def program_binding(self, op):
+        """Validate rejected bindings against the local object type and limits."""
+        s, c = self.s, self.ctx
+        key, index = s.get("II")
+        if op == 2:
+            require(s.get("Q"), "missing attribute name")
+            raw = s.blob(limit=4096)
+            fn, fmt, arg = "glBindAttribLocation", "uup", C.create_string_buffer(raw)
+        else:
+            fn, fmt, arg = "glUniformBlockBinding", "uuu", s.get()
+        errors = s.get("Q")
+        if not errors:
+            require(key in c.objects, "unknown program for binding")
+            c.fn(fn, fmt)(c.objects[key], index, arg)
+            return
+
+        code = s.get()
+        require(errors == 1 and code in (0x501, 0x502) and
+                s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, code),
+                "inconsistent program binding error")
+        unknown = key == 0xFFFFFFFF and key not in c.objects
+        if unknown:
+            obj = 0xFFFFFFFE
+            require(obj not in c.objects.values(), "binding probe name in use")
+        else:
+            require(key and key in c.objects, "unknown binding probe object")
+            obj = c.objects[key]
+        program = c.fn("glIsProgram", "u", B)(obj)
+        shader = c.fn("glIsShader", "u", B)(obj)
+        require(int(bool(program)) + int(bool(shader)) == int(not unknown),
+                "unexpected binding probe object type")
+        if op == 2:
+            limit = c.binding(0x8869)
+            if program and index == limit:
+                require(raw == b"test", "invalid out-of-range attribute probe")
+                expected = 0x501
+            else:
+                require(index == limit - 1 and raw == (b"gl_test" if program else b"test"),
+                        "invalid reserved attribute or object probe")
+                expected = 0x501 if unknown else 0x502
+        else:
+            require(arg == 0, "unexpected uniform block binding point")
+            if program:
+                # The suite also passes MAX_UNIFORM_BUFFER_BINDINGS as
+                # the block index. Check the actual invalid index, not the label.
+                query = c.fn("glGetProgramiv", "uup")
+                blocks, uniforms = I(-1), I(-1)
+                query(obj, 0x8A36, C.byref(blocks))
+                query(obj, 0x8B86, C.byref(uniforms))
+                require(0 < blocks.value <= index and uniforms.value >= 0 and
+                        index in (0xFFFFFFFF, uniforms.value + 1, c.binding(0x8A2F)),
+                        "unexpected uniform block index")
+            else:
+                require(index == 0, "invalid uniform block object probe")
+            expected = 0x502 if shader else 0x501
+        require(code == expected, "unexpected program binding error")
+        self.buffer_probe_error(fn, fmt, (obj, index, arg), expected)
+
     def rejected_shader_call(self, op):
         """Replay a recorded failure without publishing an object or a successful state change."""
         s, c = self.s, self.ctx
@@ -4099,12 +4154,7 @@ class Player:
                 stages.discard(shader)
             s.take(8)
         elif op == 2:
-            program = object_id()
-            index, token = s.get("IQ")
-            require(token, "missing attribute name")
-            name = C.create_string_buffer(s.blob(limit=4096))
-            c.fn("glBindAttribLocation", "uup")(program, index, name)
-            s.take(8)
+            self.program_binding(op)
         elif op == 0xD2:  # glProgramParameteri
             program = object_id()
             pname, value, errors = s.get("IiQ")
