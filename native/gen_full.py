@@ -489,11 +489,7 @@ def forwards(names):
             print("""
   if (result == VK_SUCCESS) {
     auto req = full_image_requirements(device, *pImage);
-    if (pCreateInfo->tiling == VK_IMAGE_TILING_OPTIMAL &&
-        pCreateInfo->initialLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
-        !(pCreateInfo->flags & (VK_IMAGE_CREATE_ALIAS_BIT | VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
-                                VK_IMAGE_CREATE_DISJOINT_BIT)))
-        full_layer::recorder().allocations[device].optimal[*pImage] = {req.size};
+    full_layer::recorder().allocations[device].createdImage(*pImage, *pCreateInfo, req.size);
     requirements(e, 1, device, *pImage, req, sparse);
   }""")
         elif n == "vkCreateBuffer":

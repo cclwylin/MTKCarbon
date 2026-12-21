@@ -43,17 +43,33 @@ struct Mapping {
 struct Allocations {
     std::unordered_map<VkDeviceMemory, uint64_t> sizes;
     std::map<VkDeviceMemory, Mapping> maps;
-    // A host-visible allocation can contain a device-written, opaque image.
+    // A host-visible allocation can contain a device-written image.
     // Sampling it between asynchronous submits would turn a partial GPU
     // write into a host upload, overwriting the image during replay.
-    struct OptimalImage { VkDeviceSize size; VkDeviceMemory memory = VK_NULL_HANDLE; };
-    std::unordered_map<VkImage, OptimalImage> optimal;
+    struct DeviceImage { VkDeviceSize size; VkDeviceMemory memory = VK_NULL_HANDLE; };
+    std::unordered_map<VkImage, DeviceImage> deviceImages;
     std::unordered_map<VkDeviceMemory, VkImage> bindings;
+
+    void createdImage(VkImage image, const VkImageCreateInfo &info, VkDeviceSize size) {
+        if (info.initialLayout != VK_IMAGE_LAYOUT_UNDEFINED ||
+            (info.flags & (VK_IMAGE_CREATE_ALIAS_BIT | VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
+                           VK_IMAGE_CREATE_DISJOINT_BIT)))
+            return;
+        if (info.tiling != VK_IMAGE_TILING_OPTIMAL) {
+            // LINEAR permits coherent host writes. Only opt in for workloads
+            // known to populate these destinations by GPU copy, never by CPU.
+            const char *mode = std::getenv("MTK_FULL_DEVICE_LINEAR_COPIES");
+            if (info.tiling != VK_IMAGE_TILING_LINEAR || !mode || std::strcmp(mode, "1") ||
+                !(info.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+                return;
+        }
+        deviceImages[image] = {size};
+    }
 
     void bind(VkDeviceMemory memory, VkImage image, VkDeviceSize offset) {
         auto size = sizes.find(memory);
-        auto it = optimal.find(image);
-        if (offset || size == sizes.end() || it == optimal.end() || it->second.size != size->second)
+        auto it = deviceImages.find(image);
+        if (offset || size == sizes.end() || it == deviceImages.end() || it->second.size != size->second)
             image = VK_NULL_HANDLE;
         // Keep automatic sampling for shared memory and buffer aliases.
         auto slot = bindings.emplace(memory, image);
@@ -67,11 +83,11 @@ struct Allocations {
     }
 
     void destroyImage(VkImage image) {
-        auto it = optimal.find(image);
-        if (it == optimal.end()) return;
+        auto it = deviceImages.find(image);
+        if (it == deviceImages.end()) return;
         auto slot = bindings.find(it->second.memory);
         if (slot != bindings.end() && slot->second == image) bindings.erase(slot);
-        optimal.erase(it);
+        deviceImages.erase(it);
     }
 };
 

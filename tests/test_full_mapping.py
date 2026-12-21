@@ -19,7 +19,9 @@ class MappingTests(unittest.TestCase):
                 "-std=c++17", str(source), "-o", str(binary),
             ], check=True)
             for mode in ("initial", "large", "nonzero", "raw", "submit", "flush", "invalidate", "free",
-                         "optimal", "explicit", "alias", "destroy", "suballocation"):
+                         "optimal", "explicit", "alias", "destroy", "suballocation",
+                         "linear", "linear_copy", "linear_flush", "linear_alias",
+                         "linear_initialized", "linear_source"):
                 with self.subTest(mode=mode):
                     self.check_upload(binary, mode)
 
@@ -28,10 +30,13 @@ class MappingTests(unittest.TestCase):
         data = binary.with_suffix(".data." + mode)
         env = dict(os.environ, MTK_FULL_LOG=str(log))
         env.pop("MTK_FULL_DATA", None)
+        env.pop("MTK_FULL_DEVICE_LINEAR_COPIES", None)
+        if mode.startswith("linear_"):
+            env["MTK_FULL_DEVICE_LINEAR_COPIES"] = "1"
         if mode != "raw":
             env["MTK_FULL_DATA"] = str(data)
         subprocess.run([binary, mode], env=env, check=True)
-        if mode == "optimal":
+        if mode in ("optimal", "linear_copy"):
             self.assertFalse(log.exists())
             self.assertFalse(data.exists())
             return
@@ -43,7 +48,7 @@ class MappingTests(unittest.TestCase):
             return struct.pack("<IQQQ", 0x04020003, token, offset, length)
 
         page = 4096
-        if mode in ("explicit", "alias", "destroy", "suballocation"):
+        if mode in ("explicit", "alias", "destroy", "suballocation") or mode.startswith("linear"):
             self.assertEqual(calls, header(0, page) + b"\x07" + bytes(page - 1))
             self.assertFalse(data.exists())
             return

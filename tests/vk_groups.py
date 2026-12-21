@@ -272,6 +272,13 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                     MTK_FULL_LOG=work / "events",
                 )
             )
+            # use_after_copy uploads through staging buffers. A mapped
+            # linear destination can still be changing at the next submit.
+            if tag == "mtk" and all(name.startswith("dEQP-VK.api.copy_and_blit.core.use_after_copy.")
+                                    for name in selected):
+                extra["MTK_FULL_DEVICE_LINEAR_COPIES"] = "1"
+                for name in selected:
+                    rows[name]["mtk_device_linear_copies"] = True
             if live(tag, selected, **extra) != ["Pass"] * len(selected):
                 raise ValueError("cases failed during recording")
             if tag == "mtk":
