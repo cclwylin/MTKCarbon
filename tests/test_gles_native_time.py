@@ -91,6 +91,55 @@ class NativeDrawTimeout(unittest.TestCase):
         self.assertFalse(journal.seen)
 
     @patch.object(gles_all, "paused", return_value=False)
+    def test_copy_surface_retry_preserves_old_batches_and_pass_order(self, _):
+        prefix = "dEQP-GLES31.functional.copy_image"
+        plain, compressed, mixed = names = [prefix + "." + group + ".case"
+                                            for group in ("non_compressed", "compressed", "mixed")]
+        groups = {prefix: names}
+        job = gles_all.Journal(self.args, groups, {})
+        with self.simulate(["Pass"]):
+            job.append(gles_all.probe(self.args, [plain], False))
+        for retry in (False, True):
+            job.append(dict(seconds=180, retry=retry, exit="timeout",
+                            rows=[[compressed, "Interrupted", "Interrupted", "timeout"]]))
+        original = {p: p.read_bytes() for p in job.batch_dir.glob("*.gz")}
+        resumed = gles_all.Journal(self.args, groups, {})
+        self.assertEqual(resumed.retry, {compressed})
+        with self.simulate(["Pass"]) as run:
+            resumed.run(groups)
+        self.assertEqual([c.args[4] for c in run.call_args_list], [[compressed], [mixed]])
+        for call in run.call_args_list:
+            self.assertIn("--deqp-surface-height=160", call.args[0])
+            self.assertNotIn("--deqp-surface-height=90", call.args[0])
+        for path, raw in original.items():
+            self.assertEqual(path.read_bytes(), raw)
+        rebuilt = gles_all.Journal(self.args, groups, {})
+        with gzip.open(rebuilt.passes, "rt") as f:
+            self.assertEqual(f.read().splitlines(), names)
+        with gzip.open(rebuilt.results, "rt") as f:
+            self.assertEqual([r["attempt"] for r in csv.DictReader(f)], ["1", "3", "1"])
+        self.assertFalse(rebuilt.retry)
+
+    @patch.object(gles_all, "paused", return_value=False)
+    def test_copy_surface_splits_batches_and_does_not_retry_forever(self, _):
+        prefix = "dEQP-GLES31.functional.copy_image."
+        plain, compressed = prefix + "non_compressed.a", prefix + "compressed.b"
+        groups = {prefix: [plain, compressed]}
+        job = gles_all.Journal(self.args, groups, {})
+        self.args.stop_after = 1
+        with self.simulate(["Pass"]) as run:
+            job.run(groups)
+        self.assertEqual(run.call_args.args[4], [plain])
+        self.assertIn("--deqp-surface-height=90", run.call_args.args[0])
+        self.args.stop_after = 4
+        with self.simulate([None], "timeout") as run:
+            job.run(groups)
+        self.assertEqual(run.call_count, 2)
+        rebuilt = gles_all.Journal(self.args, groups, {})
+        self.assertFalse(rebuilt.retry)
+        self.assertEqual(rebuilt.counts["total"], {"Pass": 1, "Interrupted": 1})
+
+    @patch.object(gles_all, "paused", return_value=False)
     def test_resource_error_retries_only_affected_case_after_restart(self, _):
         before, active, after = self.names
         job = gles_all.Journal(self.args, self.groups, {})

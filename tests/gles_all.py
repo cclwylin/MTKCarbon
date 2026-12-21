@@ -19,7 +19,7 @@ import signal
 import tempfile
 import time
 
-from gles_coverage import DISPLAY, ROOT, VERSIONS, command, digest, environment, roster, setup_job
+from gles_coverage import DISPLAY, ROOT, VERSIONS, case_display, command, digest, environment, roster, setup_job
 from gles_screen import FLAGS, REV, parse
 from regression_pause import paused
 
@@ -67,6 +67,9 @@ def scheduled(groups, size):
 def probe(args, names, retry):
     from case_time import apply_case_limit, run_timed
 
+    display = case_display(names[0])
+    if any(case_display(name) != display for name in names):
+        raise ValueError("mixed GLES surface sizes in a batch")
     env = environment()
     env.update(MESA_SHADER_CACHE_DIR=str(args.out / "mesa"), MESA_SHADER_CACHE_MAX_SIZE="32M")
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
@@ -74,7 +77,7 @@ def probe(args, names, retry):
         setup_job(args.suite, work)
         (work / "run.list").write_text("\n".join(names) + "\n")
         cmd = ["prlimit", "--as=1610612736", "--fsize=33554432", "--core=0", "--",
-               command(args.suite, names[0])[0], *FLAGS, *DISPLAY]
+               command(args.suite, names[0])[0], *FLAGS, *display]
         start = time.monotonic()
         cause, expired_name = run_timed(cmd, work, env, args.timeout, names)
         elapsed = round(time.monotonic() - start, 3)
@@ -97,7 +100,10 @@ def probe(args, names, retry):
             if status == "Pass" and abnormal:
                 status = "PassAbnormalExit"
             rows.append((name, status, raw.get(name, "NotReached"), unescape(detail) or abnormal))
-    return dict(seconds=elapsed, retry=retry, exit=cause or "exit 0", rows=rows)
+    batch = dict(seconds=elapsed, retry=retry, exit=cause or "exit 0", rows=rows)
+    if display != DISPLAY:
+        batch["display"] = display
+    return batch
 
 
 def subsets(name):
@@ -123,6 +129,7 @@ class Journal:
         self.counts = {k: Counter() for k in self.totals}
         self.seen = set()
         self.retry = set()
+        self.attempts = Counter()
         self.batches = 0
         self.seconds = 0.0
         self.exits = Counter()
@@ -162,6 +169,14 @@ class Journal:
                 continue
             if batch["retry"] != (name in self.retry):
                 raise ValueError("unexpected retry " + name)
+            self.attempts[name] += 1
+            # Old compressed copy probes could stall verifying an image
+            # taller than the default pbuffer. Preserve both old attempts,
+            # then retry once with the corrected surface on journal rebuild.
+            if (status == "Interrupted" and batch["exit"] == "timeout"
+                    and "display" not in batch and case_display(name) != DISPLAY):
+                self.retry.add(name)
+                continue
             # A batch can exhaust its address space or hit the deadline.
             # Retry once in a fresh process under the same limits. Keep a
             # repeated failure visible and never retry a confirmed slow draw.
@@ -171,7 +186,7 @@ class Journal:
             self.retry.discard(name)
             self.seen.add(name)
             writer.writerow((name, status, qpa, detail, self.batches,
-                             batch["exit"], 2 if batch["retry"] else 1))
+                             batch["exit"], self.attempts[name]))
             if status == "Pass":
                 passes.write(name + "\n")
             for key in subsets(name):
@@ -214,7 +229,12 @@ class Journal:
                 if paused():
                     return
                 retry = [n for n in pending if n in self.retry]
-                self.append(probe(self.args, retry[:1] or pending, bool(retry)))
+                if retry:
+                    self.append(probe(self.args, retry[:1], True))
+                else:
+                    display = case_display(pending[0])
+                    batch = [n for n in pending if case_display(n) == display]
+                    self.append(probe(self.args, batch, False))
 
 
 def main():

@@ -28,6 +28,16 @@ DISPLAY = [
     "--deqp-surface-height=90",
     "--deqp-gl-config-name=rgba8888d24s8",
 ]
+COPY_DISPLAY = [arg.replace("height=90", "height=160") for arg in DISPLAY]
+
+
+def case_display(name):
+    # CTS verifies block-aligned images (e.g. 132x124) through the pbuffer.
+    # Keep native screening, observation and both recordings at the same size.
+    if name.startswith(("dEQP-GLES31.functional.copy_image.compressed.",
+                        "dEQP-GLES31.functional.copy_image.mixed.")):
+        return COPY_DISPLAY
+    return DISPLAY
 
 
 def roster(suite):
@@ -80,13 +90,13 @@ def environment():
     return env
 
 
-def command(suite, name):
+def command(suite, name, *, display=DISPLAY):
     b = "deqp-" + name.split(".")[0].lower()[5:]
     return [
         suite / b.removeprefix("deqp-") / b,
         "--deqp-case=" + name,
         "--deqp-log-filename=result.qpa",
-        *DISPLAY,
+        *display,
     ]
 
 
@@ -518,7 +528,10 @@ def cross(args, name):
         path = Path(d)
         setup_job(args.suite, path)
         env = cross_environment(name)
-        cmd = command(args.suite, name)
+        display = case_display(name)
+        if display != DISPLAY:
+            row["display"] = display
+        cmd = command(args.suite, name, display=display)
         tool = ROOT / "MTKCarbon"
         pvr = args.pvr
         feedback = name.startswith("dEQP-GLES3.functional.transform_feedback.")
