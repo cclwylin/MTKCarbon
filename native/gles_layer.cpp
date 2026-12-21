@@ -2021,7 +2021,8 @@ void recordReadBuffer(GLenum src) {
     }
     if (error)
         Packet(0xd3, src, uint64_t(1), error);
-    else if (graphics || src == GL_COLOR_ATTACHMENT0)
+    // Read probes can select GL_NONE or an unattached slot before a draw.
+    else if (graphics || state(GL_READ_FRAMEBUFFER_BINDING))
         recordGL(0xd3, src);
 }
 GL_EVENT(glReadBuffer, (GLenum src), (src), recordReadBuffer(src))
