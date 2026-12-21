@@ -68,11 +68,11 @@ done
 
 ## 重現 Sascha 90
 
-使用已有的 MTKCarbon 單幀錄檔與對應的原生 RGBA8。下列測試不會啟動原廠工具或 dEQP。
+使用 MTKCarbon 單幀錄檔與相同驅動下的原生 RGBA8。加上 `--check-png` 時需要 Python Pillow。下列測試不會啟動原廠工具或 dEQP。
 
 ```bash
 python3 tests/sascha_cpp.py --captures "$CAPTURES" --scratch "$RUN" \
-  --jobs 3 --output "$RUN/sascha90-cpp.csv"
+  --jobs 3 --repeat 2 --check-png --output "$RUN/sascha90-cpp.csv"
 ```
 
 `$CAPTURES` 使用現有 Sascha 批次目錄結構。一般案例讀取 `exact/<sample>/record/mtk.pvrcbn` 和 `recordings/<sample>/native.rgba`，離屏案例讀取 `renderheadless/{mtk.pvrcbn,native.rgba}`。每例執行 `export-cpp --verify`，再將 C++ 讀回和原生畫面逐位元組比對。成功後刪除測試用專案並保留結果和日誌。重用相同的 `$RUN` 會略過輸入雜湊一致的成功案例，修改匯出器或環境後請換新目錄。
@@ -81,6 +81,10 @@ python3 tests/sascha_cpp.py --captures "$CAPTURES" --scratch "$RUN" \
 
 ```bash
 MTK_CPP_TEST=1 \
+MTK_CPP_TIMELINE_TRACE="$CAPTURES/exact/timelinesemaphore/record/mtk.pvrcbn" \
 MTK_CPP_FULL_TRACE="$CAPTURES/exact/triangle/record/mtk.pvrcbn" \
 MTK_CPP_HEADLESS_TRACE="$CAPTURES/renderheadless/mtk.pvrcbn" make test
 ```
+
+
+[Mesa 26.2.2 雙次執行結果](../reports/sascha90-cpp-mesa262.csv) 另列 90 組輸入、原生畫面、MTK 播放、C++ 和 PNG 雜湊。用該驅動重建全部原生基準，沿用 78 份可播放的錄檔，另用 MTKCarbon 重錄兩個多重取樣、八個光追、`shaderobjects`、`textoverlay`。這些錄檔受裝置能力、驅動專用二進位資料和顯示文字影響。請保留原始基準與新錄檔的對應關係。對於 `timelinesemaphore` 的零起始時間軸與完整暫存上傳，重複 ROI 時會重建時間軸並還原粒子初始資料，避免模擬推進到下一幀。

@@ -220,6 +220,22 @@ class VulkanRunTests(unittest.TestCase):
             self.assertEqual(edited, edited[:4] * (meta["width"] * meta["height"]))
 
 
+@unittest.skipUnless(os.getenv("MTK_CPP_TIMELINE_TRACE"), "set MTK_CPP_TIMELINE_TRACE to a timeline capture")
+class TimelineTests(unittest.TestCase):
+    def test_reset_storage_and_timeline_without_reinitializing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "project"
+            args = [CLI, "cpp", os.environ["MTK_CPP_TIMELINE_TRACE"], "-o", out,
+                    "--verify", "--repeat", "3"]
+            info = json.loads(subprocess.check_output(args, timeout=180))
+            self.assertEqual(info["repeat_sha256"], [info["sha256"]] * 3)
+            self.assertEqual(info["dispatches"], 2)
+            roi = (out / "roi.cpp").read_text()
+            self.assertIn("restoreHistory(s)", roi)
+            self.assertNotIn("init();", roi)
+            self.assertEqual(len({f.read_bytes() for f in out.glob("frame_*.png")}), 1)
+
+
 @unittest.skipUnless(os.getenv("MTK_CPP_HEADLESS_TRACE"), "set MTK_CPP_HEADLESS_TRACE to a full MTK renderheadless capture")
 class LinearImageTests(unittest.TestCase):
     def test_mtk_linear_image(self):

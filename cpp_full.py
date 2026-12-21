@@ -248,6 +248,64 @@ def _checkpoint(code, rows, names, lo):
     return range(0)
 
 
+def _timeline_setup(code, rows, names, lo, hi):
+    """Recognize a zero-based timeline driving an in-place compute update.
+
+    Keep the live destination buffer and descriptors. Only the transient
+    staging upload, copy and synchronization are replayed on later iterations.
+    """
+    ops = [names.get(str(op), "") for _, op in rows]
+    if "vkCmdDispatch" not in ops[lo:hi] or not any(
+            n in ("vkWaitSemaphores", "vkWaitSemaphoresKHR") for n in ops[lo:hi]):
+        return None, ()
+
+    def payload(i):
+        return code[rows[i][0] + 4:rows[i + 1][0]]
+
+    waits = [payload(i) for i in range(lo, hi) if ops[i] in ("vkWaitSemaphores", "vkWaitSemaphoresKHR")]
+    if (len(waits) != 1 or len(waits[0]) != 96 or struct.unpack_from("<I", waits[0], 32)[0] != 1
+            or struct.unpack_from("<Q", waits[0], 76)[0] != 0):
+        return None, ()
+    token = struct.unpack_from("<Q", waits[0], 52)[0]
+    creates = []
+    for i in range(lo):
+        if ops[i] == "vkCreateSemaphore":
+            data = payload(i)
+            if (len(data) == 84 and struct.unpack_from("<IQIQ", data, 28) == (1000207002, 0, 1, 0)
+                    and struct.unpack_from("<Q", data, 76)[0] == token):
+                creates.append(i)
+    if len(creates) != 1:
+        return None, ()
+    # Only standalone copies from a transient, externally uploaded source.
+    pattern = ("vkCreateBuffer", "", "", "vkAllocateMemory", "vkMapMemory", "",
+               "vkUnmapMemory", "vkBindBufferMemory", "vkCreateBuffer", "", "",
+               "vkAllocateMemory", "vkBindBufferMemory", "vkAllocateCommandBuffers",
+               "vkBeginCommandBuffer", "vkCmdCopyBuffer", "vkEndCommandBuffer",
+               "vkCreateFence", "vkQueueSubmit", "vkWaitForFences", "vkDestroyFence",
+               "vkFreeCommandBuffers", "vkDestroyBuffer", "vkFreeMemory")
+    for start in range(lo - len(pattern) + 1):
+        if ops[start] != "vkCreateBuffer" or any(
+                name and ops[start+j] != name for j, name in enumerate(pattern)):
+            continue
+        if rows[start+5][1] != 0x04020003:
+            continue
+        copy = payload(start+15)
+        if len(copy) != 68:
+            continue
+        src, dst, count = struct.unpack_from("<QQI", copy, 8)
+        src_offset, dst_offset, size = struct.unpack_from("<QQQ", copy, 44)
+        target = payload(start+8)
+        if (count != 1 or src_offset or dst_offset or len(target) != 96
+                or struct.unpack_from("<Q", target, 32)[0] != size
+                or not struct.unpack_from("<I", target, 40)[0] & 0x20
+                or struct.unpack_from("<Q", payload(start+7), 8)[0] != src
+                or struct.unpack_from("<Q", payload(start+12), 8)[0] != dst
+                or struct.unpack_from("<Q", payload(start+22), 8)[0] != src):
+            continue
+        return creates[0], (*range(start, start+8), *range(start+13, start+len(pattern)))
+    return None, ()
+
+
 def _semaphores(code, rows, names, lo, hi):
     """Restore the binary semaphore hand-off between setup compute and graphics.
 
@@ -353,6 +411,12 @@ def _emit(out, code, rows, names, bounds=None):
     labels[0x04020003] = "mapped memory update"
     early_acquire = None
     checkpoint = _checkpoint(code, rows, names, lo)
+    timeline, upload = _timeline_setup(code, rows, names, lo, hi)
+    reset_timeline = []
+    if upload:
+        if checkpoint:
+            raise ValueError("multiple independent GPU checkpoints")
+        checkpoint = upload
     restore_commands = []
     with (out / "parameters.bin").open("wb") as params, (out / "init.cpp").open("w") as setup, \
             (out / "roi.cpp").open("w") as frame:
@@ -395,8 +459,12 @@ def _emit(out, code, rows, names, bounds=None):
                         draws += 1
                     if name.startswith("vkCmdDispatch"):
                         dispatches += 1
+                    if i == timeline:
+                        device = _handle("Device", struct.unpack_from("<Q", payload)[0])
+                        sem = _handle("Semaphore", struct.unpack_from("<Q", payload, 76)[0])
+                        reset_timeline = [f"vkDestroySemaphore({device}, {sem}, nullptr);", text]
                     if i in checkpoint:
-                        if i == checkpoint.start:
+                        if i == checkpoint[0]:
                             source.write("    markCheckpoint(s);\n")
                         restore_commands.append(text)
                     source.write("    " + text.replace("\n", "\n    ") + "\n")
@@ -412,6 +480,10 @@ def _emit(out, code, rows, names, bounds=None):
                 source.write("    Stream& s = createState();\n")
             elif phase == "roi":
                 source.write("    Stream& s = beginFrame();\n")
+                if reset_timeline:
+                    source.write("    // Timeline counters only increase. Start a new one after device idle.\n")
+                    for text in reset_timeline:
+                        source.write(f"    if (repeating()) {text}\n")
                 if restore_commands:
                     source.write("    if (repeating()) restoreHistory(s);\n")
                 for restore in _semaphores(code, rows, names, lo, hi):

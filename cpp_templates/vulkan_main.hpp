@@ -51,7 +51,16 @@ inline void writePixels(const std::string& extent, const std::string& image) {
     if (!std::cout.write(bytes.data(), bytes.size()).flush())
         throw std::runtime_error("cannot write frame to stdout");
 }
+// A transient upload can reuse tokens later assigned to persistent buffers.
+// Replaying it must not discard the live bindings needed by draws or teardown.
+struct Bindings {
+    decltype(Stream::live) live;
+    decltype(Stream::sizes) sizes;
+    decltype(Stream::mapped) mapped;
+};
+
 struct State {
+    std::unique_ptr<Bindings> saved;
     Scratch scratch;
     std::string image = scratch.path + "/frame.raw";
     std::string extent = scratch.path + "/extent";
@@ -136,12 +145,22 @@ void markCheckpoint(Stream& s) {
 }
 
 void seekCheckpoint(Stream& s) {
+    auto& saved = frame_output::state->saved;
+    saved = std::make_unique<frame_output::Bindings>();
+    saved->live = s.live;
+    saved->sizes = s.sizes;
+    saved->mapped = s.mapped;
     s.data.clear();
     s.data.seekg(frame_output::state->checkpoint);
     s.require(bool(s.data), "cannot rewind GPU checkpoint");
 }
 
 void seekFrame(Stream& s) {
+    if (auto saved = std::move(frame_output::state->saved)) {
+        s.live.swap(saved->live);
+        s.sizes.swap(saved->sizes);
+        s.mapped.swap(saved->mapped);
+    }
     s.data.clear();
     s.data.seekg(frame_output::state->uploads);
     s.require(bool(s.data), "cannot rewind ROI uploads");
