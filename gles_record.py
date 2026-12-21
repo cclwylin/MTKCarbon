@@ -15,8 +15,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from gles_play import (
-    DRAW_APIS, TEXTURE_BUFFER_FORMATS, TEXTURE_BUFFER_QUERIES, TEXTURE_PARAMETERS,
-    texture_parameter_error,
+    DRAW_APIS, RASTER_OPS, SCALAR, TEXTURE_BUFFER_FORMATS, TEXTURE_BUFFER_QUERIES,
+    TEXTURE_PARAMETERS, raster_error, sync_probe_error, texture_parameter_error,
 )
 from writer import field, pack
 
@@ -58,7 +58,7 @@ def environment(proxy, rgba=None):
                   "MTK_GLES_TEXPARAM_PROBE",
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE",
                   "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE", "MTK_GLES_LOCATION_PROBE",
-                  "MTK_GLES_UNIFORM_PROBE", "MTK_GLES_FEEDBACK_PROBE"):
+                  "MTK_GLES_UNIFORM_PROBE", "MTK_GLES_FEEDBACK_PROBE", "MTK_GLES_FRAGMENT_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if "MTK_GLES_BUFFER_READ" in env:
@@ -337,6 +337,27 @@ PROBE_MATRICES = {
 }
 
 
+def sync_probe_packet(op, key, flags, timeout, result, error):
+    expected = sync_probe_error(op, key, flags, timeout)
+    if error != expected or result != (0x911D if op == 0x9A else 0):
+        raise ValueError("unexpected GLES sync probe result")
+    if op == 0xAA:
+        args = pack("II", key, flags)
+    elif op == 0xA1:
+        args = pack("Q", key)
+    else:
+        if key not in (0, PTR):
+            raise ValueError("unexpected GLES sync token")
+        args = pack("QIQ", key, flags, timeout)
+    packet = pack("I", 0x02000000 | op) + args
+    packet += pack("QI", 1, error) if error else pack("Q", 0)
+    if op == 0xAA:
+        packet += pack("Q", 0)
+    elif op == 0x9A:
+        packet += pack("I", result)
+    return packet + pack("IQI", 0x0200003C, 0, error)
+
+
 def uniform_probe_packet(log, offset, locations):
     """Check the dEQP uniform payload and the application's next glGetError."""
     if offset + 16 > len(log):
@@ -386,8 +407,59 @@ def uniform_probe_packet(log, offset, locations):
     return log[start:end - 8] + errors + pack("IQI", 0x0200003C, 0, error), end + 8, bool(error)
 
 
+def query_probe_packet(log, offset):
+    """Preserve the ordered query sequence and its original error observations."""
+    if offset + 24 > len(log):
+        raise ValueError("short GLES query probe")
+    tag, op, a, b, marker, error = struct.unpack_from("<6I", log, offset)
+    if tag != 0x115:
+        raise ValueError("unexpected GLES query opcode")
+    # dEQP closes simultaneous occlusion and feedback queries with one check.
+    # A zero result for the pair establishes success for both ends.
+    if (op, a, b) == (0xA8, 0x8C2F, 0) and log[offset + 16:offset + 40] == pack(
+            "6I", 0x115, 0xA8, 0x8C88, 0, 0x10A, 0):
+        return pack("IIQ", 0x020000A8, a, 0), offset + 16
+    if marker != 0x10A:
+        raise ValueError("missing GLES query error observation")
+    if op in (0xAD, 0x9F) and (a, b, error) == (0xFFFFFFFF, int(op == 0xAD), 0x501):
+        args = pack("IQ", a, PTR if b else 0)
+    elif op in (0x8E, 0xA8):
+        begin = op == 0x8E
+        valid_name = (b != 0 or (a, error) == (0x8C2F, 0x502)) if begin else b == 0
+        valid_result = ((a == 0xFFFFFFFF and error == 0x500)
+                        or (a in (0x8C2F, 0x8C88) and error in (0, 0x502))
+                        or (begin and a == 0x8D6A and error == 0x502))
+        if not valid_name or not valid_result:
+            raise ValueError("invalid GLES query probe arguments or error")
+        args = pack("II", a, b) if begin else pack("I", a)
+    else:
+        raise ValueError("invalid GLES query probe")
+    errors = pack("QI", 1, error) if error else pack("Q", 0)
+    return pack("I", 0x02000000 | op) + args + errors + pack("IQI", 0x0200003C, 0, error), offset + 24
+
+
+def raster_probe_packet(log, offset):
+    """Pair negative raster state setters with the application's glGetError."""
+    if offset + 8 > len(log):
+        raise ValueError("truncated GLES raster probe")
+    tag, op = struct.unpack_from("<II", log, offset)
+    if tag != 0x114 or op not in RASTER_OPS:
+        raise ValueError("unexpected GLES raster opcode")
+    fmt = "<" + SCALAR[op][1].replace("u", "I")
+    start = offset + 8
+    end = start + struct.calcsize(fmt)
+    if end + 8 > len(log):
+        raise ValueError("truncated GLES raster probe")
+    args = struct.unpack_from(fmt, log, start)
+    marker, error = struct.unpack_from("<II", log, end)
+    if marker != 0x10A or not error or error != raster_error(op, args, None):
+        raise ValueError("unverified GLES raster error")
+    tail = pack("QIIQI", 1, error, 0x0200003C, 0, error)
+    return pack("I", 0x02000000 | op) + log[start:end] + tail, end + 8
+
+
 def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
-           shader_probe=False, uniform_probe=False,
+           shader_probe=False, uniform_probe=False, fragment_probe=False,
            buffer_upload="sub_data", buffer_usage=0x88E5):
     partial_write = buffer_upload == "map_write_partial"
     if buffer_read:
@@ -447,12 +519,24 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
+        if code == 0x115:
+            if not fragment_probe:
+                raise ValueError("unexpected GLES query probe")
+            packet, offset = query_probe_packet(log, offset)
+            commands += packet
+            continue
         if code == 0x113:
             if not uniform_probe:
                 raise ValueError("unexpected GLES uniform probe")
             packet, offset, rejected = uniform_probe_packet(log, offset, uniform_locations)
             commands += packet
             rejected_uniform |= rejected
+            continue
+        if code == 0x114:
+            if not fragment_probe:
+                raise ValueError("unexpected GLES raster probe")
+            packet, offset = raster_probe_packet(log, offset)
+            commands += packet
             continue
         if code == 0x112:
             if not shader_probe or offset + 28 > len(log):
@@ -463,6 +547,15 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             commands += shader_error_packet(op, a, b, c, error, shader_binary)
             rejected_shader |= bool(error)
             offset += 28
+            continue
+        if code == 0x116:
+            if not fragment_probe or offset + 40 > len(log):
+                raise ValueError("unexpected or truncated GLES sync probe")
+            op, key, flags, timeout, result, marker, error = struct.unpack_from("<IQIQIII", log, offset + 4)
+            if marker != 0x10A:
+                raise ValueError("missing GLES sync probe error")
+            commands += sync_probe_packet(op, key, flags, timeout, result, error)
+            offset += 40
             continue
         if code == 0x110:
             packet, offset = texture_upload_probe(log, offset)
@@ -789,6 +882,7 @@ def record(command, out, rgba=None, frames=1):
             indirect_probe=env.get("MTK_GLES_INDIRECT_PROBE") == "1",
             shader_probe=env.get("MTK_GLES_SHADER_PROBE") == "1",
             uniform_probe=env.get("MTK_GLES_UNIFORM_PROBE") == "1",
+            fragment_probe=env.get("MTK_GLES_FRAGMENT_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):
             raise ValueError("incomplete GLES live output")

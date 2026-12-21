@@ -703,6 +703,35 @@ SCALAR = {
 }
 
 
+# Number of leading enum arguments after the optional draw buffer index.
+# Stencil reference values and masks may legally have all bits set.
+_RASTER_ENUMS = {
+    27: 1, 34: 1, 48: 1,  # CullFace, DepthFunc, FrontFace
+    99: 1, 100: 2, 102: 1, 103: 3, 104: 4,  # StencilFunc, MaskSeparate and Op
+    8: 1, 9: 2, 10: 2, 11: 4,  # BlendEquation and BlendFunc
+    0x13B: 2, 0x13C: 1, 0x13D: 4, 0x13E: 2,
+}
+RASTER_OPS = frozenset(_RASTER_ENUMS) | {88, 96, 141}
+
+
+def raster_error(op, args, max_draw_buffers):
+    """Match rejected scalar state calls before letting them reach the driver."""
+    if op in (96, 141):  # Scissor / Viewport: negative origins are legal.
+        return 0x501 if min(args[2:]) < 0 else 0
+    if op == 88:
+        return 0x501 if args[0] <= 0 else 0
+    if op not in _RASTER_ENUMS:
+        return 0
+    if 0x13B <= op <= 0x13E:
+        index, *args = args
+        if index:
+            # Only playback has a live GL_MAX_DRAW_BUFFERS to check.
+            if max_draw_buffers is not None and not (0 < max_draw_buffers <= index):
+                return 0
+            return 0x501 if 0xFFFFFFFF not in args else 0
+    return 0x500 if 0xFFFFFFFF in args[:_RASTER_ENUMS[op]] else 0
+
+
 def attribute_bytes(components, typ):
     if typ in (0x8D9F, 0x8368):  # INT / UNSIGNED_INT_2_10_10_10_REV
         require(components == 4, "packed vertex attribute needs four components")
@@ -720,6 +749,24 @@ def attribute_bytes(components, typ):
     }.get(typ)
     require(size, "unsupported attribute type")
     return size * components
+
+
+def sync_probe_error(op, key, flags, timeout):
+    """Only dEQP negative commands. No live fence may enter a blocking wait."""
+    ignored = (1 << 64) - 1
+    if op == 0xAA and not timeout:
+        if (key, flags) == (0xFFFFFFFF, 0):
+            return 0x500
+        if (key, flags) == (0x9117, 0x10):
+            return 0x501
+    if op == 0xF5 and ((not key and (flags, timeout) == (0, ignored))
+                       or (key and (flags, timeout) in ((0x10, ignored), (0, 0)))):
+        return 0x501
+    if op == 0x9A and timeout == 10000 and flags == (4 if key else 0):
+        return 0x501
+    if op == 0xA1 and not flags and not timeout and key in (0, 1):
+        return 0x501 if key else 0
+    raise ValueError("unexpected sync probe")
 
 
 class Player:
@@ -913,6 +960,22 @@ class Player:
             else:
                 args = [s.get(t if t in ("i", "f") else "I") for t in fmt]
             errors = s.get("Q")
+            if errors and op == 0xA8:
+                target = args[0]
+                require(errors == 1 and target in (0xFFFFFFFF, 0x8C2F, 0x8C88), "recorded glEndQuery error")
+                if target == 0x8C2F and s.data[s.pos + 4:s.pos + 8] != struct.pack("<I", 0x0200003C):
+                    # Lifetime traces can end a deleted active query without an explicit glGetError.
+                    require(s.get() == 0x502, "recorded glEndQuery error")
+                    self.buffer_probe_error("glEndQuery", fmt, args, 0x502)
+                else:
+                    self.probe_error_query("glEndQuery", fmt, args, 0x500 if target == 0xFFFFFFFF else 0x502)
+                return
+            if errors and op in RASTER_OPS:
+                limit = c.binding(0x8824) if 0x13B <= op <= 0x13E else None
+                expected = raster_error(op, args, limit)
+                require(errors == 1 and expected, f"invalid gl{name} error")
+                self.probe_error_query("gl" + name, fmt, args, expected)
+                return
             if errors and op in (0x8F, 0xA9, 0xD0, 0xD5):
                 require(errors == 1, "invalid transform feedback error count")
                 self.rejected_feedback(op, "gl" + name, fmt, args)
@@ -963,13 +1026,10 @@ class Player:
             c.fn("gl" + name, fmt)(*args)
             if errors:
                 expected = s.get()
-                # Deleting the active GL_ANY_SAMPLES_PASSED query ends it.
-                # A subsequent glEndQuery must raise GL_INVALID_OPERATION.
-                end_inactive = op == 0xA8 and args == [0x8C2F] and expected == 0x502
                 # The EXT error tests deliberately issue invalid clip modes.
                 invalid_clip = op == 0x18B and expected == 0x500
                 invalid_clear = op == 15 and args[0] & ~0x4500 and expected == 0x501
-                if errors != 1 or not (end_inactive or invalid_clip or invalid_clear):
+                if errors != 1 or not (invalid_clip or invalid_clear):
                     raise ValueError(f"recorded gl{name} error 0x{expected:x}")
                 require(
                     c.fn("glGetError", "", U)() == expected,
@@ -1943,6 +2003,24 @@ class Player:
             # The lifetime.bind_no_gen cases deliberately exercise an unused
             # name. Require both the recorded failure and a real driver error.
             require(errors == 1, f"unexpected recorded {fn} error count")
+            if op == 0x8E and (key in objects or not key):
+                target = args[0]
+                if target == 0xFFFFFFFF and key in objects:
+                    expected = 0x500
+                else:
+                    # An established occlusion query cannot change target.
+                    invalid = (target == 0x8C88 and c.query_targets.get(key) == 0x8C2F) or (
+                        not key and target == 0x8C2F and 0x8C2F in c.query_targets.values())
+                    if key and key not in c.query_targets and target in (0x8C2F, 0x8D6A, 0x8C88):
+                        # Both occlusion modes share one active query slot.
+                        active = U()
+                        slot = 0x8C2F if target == 0x8D6A else target
+                        c.fn("glGetQueryiv", "uup")(slot, 0x8865, C.byref(active))
+                        invalid = active.value in objects.values() and active.value != objects[key]
+                    require(invalid, "unexpected recorded glBeginQuery error")
+                    expected = 0x502
+                self.probe_error_query(fn, fmt, (target, objects.get(key, 0)), expected)
+                return
             if op == 0x92 and key in objects and args == [c.binding(0x8B4D)]:
                 self.probe_error_query(fn, fmt, (args[0], objects[key]), 0x501)
                 return
@@ -2251,7 +2329,14 @@ class Player:
         """Map wire tokens to live GLsync objects in this context only."""
         s, c = self.s, self.ctx
         if op == 0xAA:
-            condition, flags, errors, key = s.get("IIQQ")
+            condition, flags, errors = s.get("IIQ")
+            if errors:
+                expected = sync_probe_error(op, condition, flags, 0)
+                require(errors == 1 and s.get("IQ") == (expected, 0), "invalid failed fence")
+                self.sync_error_query(expected)
+                self.buffer_probe_error("glFenceSync", "uu", (condition, flags), expected, P)
+                return
+            key = s.get("Q")
             require(
                 condition == 0x9117 and not flags and not errors,
                 "invalid fence command",
@@ -2262,16 +2347,48 @@ class Player:
             c.syncs[key] = live
             return
         key = s.get("Q")
-        require(key in c.syncs, "unknown or deleted fence")
-        live = c.syncs[key]
         if op == 0xA1:
-            require(not s.get("Q"), "recorded fence deletion error")
+            errors = s.get("Q")
+            if errors:
+                require(errors == 1 and key == 1 and not c.syncs and s.get() == 0x501,
+                        "invalid rejected fence deletion")
+                self.sync_error_query(0x501)
+                # Never pass the recorded sentinel as a pointer. Retire a local
+                # fence, then verify the name is invalid before repeating deletion.
+                local = c.fn("glFenceSync", "uu", P)(0x9117, 0)
+                require(local, "probe fence creation failed")
+                c.fn("glDeleteSync", "p")(local)
+                require(not c.fn("glIsSync", "p", B)(local), "probe fence still live")
+                self.buffer_probe_error("glDeleteSync", "p", (local,), 0x501)
+                return
+            if not key:
+                c.fn("glDeleteSync", "p")(None)
+                return
+            require(key in c.syncs, "unknown or deleted fence")
+            live = c.syncs[key]
             c.fn("glDeleteSync", "p")(live)
             # The recorder can reuse an address as soon as it has been deleted.
             del c.syncs[key]
             return
+        require(not key or key in c.syncs, "unknown or deleted fence")
+        live = c.syncs.get(key)
         flags, timeout, errors = s.get("IQQ")
-        require(not errors, "recorded fence wait error")
+        if errors:
+            expected = sync_probe_error(op, key, flags, timeout)
+            require(errors == 1 and s.get() == expected, "invalid fence wait error")
+            args = (live, flags, timeout)
+            if op == 0xF5:
+                self.sync_error_query(expected)
+                self.buffer_probe_error("glWaitSync", "puQ", args, expected)
+            else:
+                require(s.get() == 0x911D, "missing GL_WAIT_FAILED")
+                self.sync_error_query(expected)
+                c.check()
+                failed = c.fn("glClientWaitSync", "puQ", U)(*args)
+                require(c.fn("glGetError", "", U)() == expected and failed == 0x911D,
+                        "client wait rejection mismatch")
+            return
+        require(live, "unknown or deleted fence")
         if op == 0xF5:
             require(not flags and timeout == (1 << 64) - 1, "invalid server wait")
             c.fn("glWaitSync", "puQ")(live, flags, timeout)
@@ -2283,6 +2400,11 @@ class Player:
         require(flags in (0, 1) and recorded in outcomes, "invalid client wait")
         actual = c.fn("glClientWaitSync", "puQ", U)(live, flags, timeout)
         require(actual in outcomes, "client wait failed")
+
+    def sync_error_query(self, expected):
+        s = self.s
+        require(s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
+                "inconsistent sync error query")
 
     def rejected_feedback(self, op, name, fmt, args):
         c = self.ctx
@@ -3390,7 +3512,7 @@ class Player:
                 objects, kind = c.textures, "Textures"
             generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
-            if op in (0xAE, 0xA0, 0xAF, 0xA2) and n == 0xFFFFFFFF:
+            if op in (0xAD, 0x9F, 0xAE, 0xA0, 0xAF, 0xA2) and n == 0xFFFFFFFF:
                 require(bool(p) == generate and s.get("Q") == 1, "invalid negative object count")
                 name = ("glGen" if generate else "glDelete") + kind
                 self.probe_error_query(name, "ip", (-1, C.byref(U()) if generate else None), 0x501)

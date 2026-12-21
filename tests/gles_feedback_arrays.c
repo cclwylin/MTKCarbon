@@ -1,5 +1,5 @@
-// PVRCarbon 2026 R2 cannot record the unused arrays on these two negative
-// transform feedback probes. Keep counts and modes unchanged. Use the limit
+// PVRCarbon 2026 R2 cannot record the unused arrays on these negative
+// query and transform feedback probes. Keep counts and modes unchanged. Use the limit
 // returned to the application itself; never issue additional GL queries.
 #define _GNU_SOURCE
 #include <EGL/egl.h>
@@ -10,6 +10,7 @@
 #include <string.h>
 
 static PFNGLDELETETRANSFORMFEEDBACKSPROC delete_feedback;
+static PFNGLDELETEQUERIESPROC delete_queries;
 static PFNGLTRANSFORMFEEDBACKVARYINGSPROC feedback_varyings;
 static PFNGLGETINTEGERVPROC get_integer;
 static _Thread_local GLint maximum = -1;
@@ -22,6 +23,18 @@ void GL_APIENTRY glGetIntegerv(GLenum pname, GLint *value) {
     get_integer(pname, value);
     if (pname == GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS && value)
         maximum = *value;
+}
+
+void GL_APIENTRY glDeleteQueries(GLsizei n, const GLuint *ids) {
+    if (!delete_queries)
+        delete_queries = (PFNGLDELETEQUERIESPROC)dlsym(RTLD_NEXT, "glDeleteQueries");
+    if (!delete_queries)
+        abort();
+    if (n == -1 && ids) {
+        fprintf(stderr, "GLES debug probe: glDeleteQueries(-1) unused array set to NULL\n");
+        ids = NULL;
+    }
+    delete_queries(n, ids);
 }
 
 void GL_APIENTRY glDeleteTransformFeedbacks(GLsizei n, const GLuint *ids) {
@@ -52,6 +65,10 @@ __eglMustCastToProperFunctionPointerType EGLAPIENTRY eglGetProcAddress(const cha
     if (!lookup)
         abort();
     __eglMustCastToProperFunctionPointerType fn = lookup(name);
+    if (fn && !strcmp(name, "glDeleteQueries")) {
+        delete_queries = (PFNGLDELETEQUERIESPROC)fn;
+        return (__eglMustCastToProperFunctionPointerType)glDeleteQueries;
+    }
     if (fn && !strcmp(name, "glDeleteTransformFeedbacks")) {
         delete_feedback = (PFNGLDELETETRANSFORMFEEDBACKSPROC)fn;
         return (__eglMustCastToProperFunctionPointerType)glDeleteTransformFeedbacks;

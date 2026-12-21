@@ -725,6 +725,9 @@ static bool shaderStage(GLenum type) {
 }
 // Negative probes defer their error field until the application's own glGetError.
 static bool awaitingProbeError = false;
+static bool fragmentProbe() {
+    return commands() && std::getenv("MTK_GLES_FRAGMENT_PROBE");
+}
 static bool shaderProbe() {
     return commands() && std::getenv("MTK_GLES_SHADER_PROBE");
 }
@@ -1003,6 +1006,49 @@ extern "C" void GL_APIENTRY glLinkProgram(GLuint program) {
     Packet packet(89, program, noErrors, 2u, 0x44du);
     packet.blob(log.data(), written);
     packet.append(0u);
+}
+// The debug sync probes use at most one live fence. Keep its address out of
+// the recording and pair rejected commands with the application's glGetError.
+static GLsync probeFence = nullptr;
+static void syncProbe(uint32_t op, uint64_t key, GLbitfield flags = 0, GLuint64 timeout = 0,
+                      GLenum result = 0) {
+    event(0x116u, op, key, flags, timeout, result);
+    awaitingProbeError = true;
+}
+extern "C" GLsync GL_APIENTRY glFenceSync(GLenum condition, GLbitfield flags) {
+    GLsync fence = gl<decltype(&glFenceSync)>("glFenceSync")(condition, flags);
+    if (fragmentProbe()) {
+        if (!fence) syncProbe(0xaa, condition, flags);
+        else if (!probeFence && condition == GL_SYNC_GPU_COMMANDS_COMPLETE && !flags) {
+            probeFence = fence;
+            Packet(0xaa, condition, flags, noErrors, token);
+        } else event(0x105u);
+    }
+    return fence;
+}
+extern "C" void GL_APIENTRY glWaitSync(GLsync fence, GLbitfield flags, GLuint64 timeout) {
+    gl<decltype(&glWaitSync)>("glWaitSync")(fence, flags, timeout);
+    if (fragmentProbe()) {
+        if (fence && fence != probeFence) event(0x105u);
+        else syncProbe(0xf5, fence ? token : 0, flags, timeout);
+    }
+}
+extern "C" GLenum GL_APIENTRY glClientWaitSync(GLsync fence, GLbitfield flags, GLuint64 timeout) {
+    GLenum result = gl<decltype(&glClientWaitSync)>("glClientWaitSync")(fence, flags, timeout);
+    if (fragmentProbe()) {
+        if (fence && fence != probeFence) event(0x105u);
+        else syncProbe(0x9a, fence ? token : 0, flags, timeout, result);
+    }
+    return result;
+}
+extern "C" void GL_APIENTRY glDeleteSync(GLsync fence) {
+    gl<decltype(&glDeleteSync)>("glDeleteSync")(fence);
+    if (!fragmentProbe()) return;
+    if (fence && fence == probeFence) {
+        Packet(0xa1, token, noErrors);
+        probeFence = nullptr;
+    } else if (uintptr_t(fence) <= 1) syncProbe(0xa1, uintptr_t(fence));
+    else event(0x105u);
 }
 extern "C" GLuint GL_APIENTRY glCreateShaderProgramv(GLenum type, GLsizei count,
                                                       const GLchar *const *strings) {
@@ -2035,7 +2081,20 @@ GL_EVENT(glUniform4f, (GLint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d), (i,
          recordUniform(0x7b, i, a, b, c, d))
 GL_EVENT(glClearDepthf, (GLfloat value), (value), recordGL(17, value))
 GL_EVENT(glClearStencil, (GLint value), (value), recordGL(18, value))
-GL_EVENT(glDepthFunc, (GLenum x), (x), recordGL(34, x))
+// Only rejected setters in the negative coverage tests are immediately
+// followed by glGetError. Preserve masks and signed reference values as data.
+template <class... Args>
+static void recordRaster(uint32_t op, bool invalid, Args... args) {
+    if (invalid && fragmentProbe()) {
+        event(0x114u, op, args...);
+        awaitingProbeError = true;
+    } else if (op == 96 || op == 141) {
+        event(op, args...);
+    } else {
+        recordGL(op, args...);
+    }
+}
+GL_EVENT(glDepthFunc, (GLenum x), (x), recordRaster(34, x == UINT32_MAX, x))
 GL_EVENT(glDepthMask, (GLboolean x), (x), recordGL(35, uint32_t(x)))
 GL_EVENT(glDepthRangef, (GLfloat a, GLfloat b), (a, b), recordGL(36, a, b))
 GL_EVENT(glSampleCoverage, (GLfloat value, GLboolean invert), (value, invert),
@@ -2044,8 +2103,9 @@ GL_EVENT(glMinSampleShading, (GLfloat value), (value), recordGL(0x313, value))
 GL_EVENT(glMinSampleShadingOES, (GLfloat value), (value), recordGL(0x313, value))
 GL_EVENT(glStencilMask, (GLuint mask), (mask), recordGL(101, mask))
 GL_EVENT(glStencilFunc, (GLenum func, GLint ref, GLuint mask), (func, ref, mask),
-         recordGL(99, func, ref, mask))
-GL_EVENT(glStencilOp, (GLenum a, GLenum b, GLenum c), (a, b, c), recordGL(103, a, b, c))
+         recordRaster(99, func == UINT32_MAX, func, ref, mask))
+GL_EVENT(glStencilOp, (GLenum a, GLenum b, GLenum c), (a, b, c),
+         recordRaster(103, a == UINT32_MAX || b == UINT32_MAX || c == UINT32_MAX, a, b, c))
 #define VERTEX_ARRAY(suffix)                                                                       \
     GL_EVENT(glGenVertexArrays##suffix, (GLsizei n, GLuint * ids), (n, ids),                       \
              names(0x329, n, ids, true))                                                           \
@@ -2156,8 +2216,10 @@ GL_EVENT(glColorMask, (GLboolean r, GLboolean g, GLboolean b, GLboolean a), (r, 
          event(19, r, g, b, a))
 GL_EVENT(glEnable, (GLenum x), (x), if (cap(x)) event(42, x))
 GL_EVENT(glDisable, (GLenum x), (x), if (cap(x)) event(38, x))
-GL_EVENT(glScissor, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h), event(96, x, y, w, h))
-GL_EVENT(glViewport, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h), event(141, x, y, w, h))
+GL_EVENT(glScissor, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h),
+         recordRaster(96, w < 0 || h < 0, x, y, w, h))
+GL_EVENT(glViewport, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h),
+         recordRaster(141, w < 0 || h < 0, x, y, w, h))
 GL_EVENT(glAttachShader, (GLuint program, GLuint shader), (program, shader),
          if (shaderProbe()) rejectShaderCall(1, program, shader);
          else recordGL(1, program, shader))
@@ -2653,10 +2715,14 @@ GL_EVENT(glReadBuffer, (GLenum src), (src), recordReadBuffer(src))
 GL_EVENT(glReadPixels, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *dst),
          (x, y, w, h, fmt, type, dst), recordRead(x, y, w, h, fmt, type, dst))
 GL_EVENT(glBlendColor, (GLfloat a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordGL(7, a, b, c, d))
-GL_EVENT(glBlendEquation, (GLenum a), (a), recordGL(8, a))
-GL_EVENT(glBlendEquationSeparate, (GLenum a, GLenum b), (a, b), recordGL(9, a, b))
-GL_EVENT(glBlendFunc, (GLenum a, GLenum b), (a, b), recordGL(10, a, b))
-GL_EVENT(glBlendFuncSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(11, a, b, c, d))
+GL_EVENT(glBlendEquation, (GLenum a), (a), recordRaster(8, a == UINT32_MAX, a))
+GL_EVENT(glBlendEquationSeparate, (GLenum a, GLenum b), (a, b),
+         recordRaster(9, a == UINT32_MAX || b == UINT32_MAX, a, b))
+GL_EVENT(glBlendFunc, (GLenum a, GLenum b), (a, b),
+         recordRaster(10, a == UINT32_MAX || b == UINT32_MAX, a, b))
+GL_EVENT(glBlendFuncSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d),
+         recordRaster(11, a == UINT32_MAX || b == UINT32_MAX || c == UINT32_MAX || d == UINT32_MAX,
+                      a, b, c, d))
 GL_EVENT(glBlendBarrier, (), (), recordGL(0x13a))
 GL_EVENT(glBlendBarrierKHR, (), (), recordGL(0x13a))
 
@@ -2682,14 +2748,21 @@ INDEXED_EVENT(glEnablei, (GLenum target, GLuint i), (target, i),
               if (drawBufferIndex(i, target)) recordGL(0x148, target, i))
 INDEXED_EVENT(glDisablei, (GLenum target, GLuint i), (target, i),
               if (drawBufferIndex(i, target)) recordGL(0x144, target, i))
+template <class... Args>
+static void indexedBlend(uint32_t op, GLuint index, Args... args) {
+    if (fragmentProbe() && (((args == UINT32_MAX) || ...) || index >= GLuint(state(GL_MAX_DRAW_BUFFERS))))
+        recordRaster(op, true, index, args...);
+    else if (drawBufferIndex(index))
+        recordGL(op, index, args...);
+}
 INDEXED_EVENT(glBlendEquationi, (GLuint i, GLenum mode), (i, mode),
-              if (drawBufferIndex(i)) recordGL(0x13c, i, mode))
+              indexedBlend(0x13c, i, mode))
 INDEXED_EVENT(glBlendEquationSeparatei, (GLuint i, GLenum rgb, GLenum alpha), (i, rgb, alpha),
-              if (drawBufferIndex(i)) recordGL(0x13b, i, rgb, alpha))
+              indexedBlend(0x13b, i, rgb, alpha))
 INDEXED_EVENT(glBlendFunci, (GLuint i, GLenum src, GLenum dst), (i, src, dst),
-              if (drawBufferIndex(i)) recordGL(0x13e, i, src, dst))
+              indexedBlend(0x13e, i, src, dst))
 INDEXED_EVENT(glBlendFuncSeparatei, (GLuint i, GLenum sr, GLenum dr, GLenum sa, GLenum da),
-              (i, sr, dr, sa, da), if (drawBufferIndex(i)) recordGL(0x13d, i, sr, dr, sa, da))
+              (i, sr, dr, sa, da), indexedBlend(0x13d, i, sr, dr, sa, da))
 INDEXED_EVENT(glColorMaski, (GLuint i, GLboolean r, GLboolean g, GLboolean b, GLboolean a),
               (i, r, g, b, a), if (drawBufferIndex(i)) {
                   const uint32_t mask = uint32_t(r) | (uint32_t(g) << 8) |
@@ -2717,8 +2790,8 @@ COPY_IMAGE_EVENT(glCopyImageSubData)
 COPY_IMAGE_EVENT(glCopyImageSubDataEXT)
 COPY_IMAGE_EVENT(glCopyImageSubDataOES)
 #undef COPY_IMAGE_EVENT
-GL_EVENT(glCullFace, (GLenum a), (a), recordGL(27, a))
-GL_EVENT(glFrontFace, (GLenum a), (a), recordGL(48, a))
+GL_EVENT(glCullFace, (GLenum a), (a), recordRaster(27, a == UINT32_MAX, a))
+GL_EVENT(glFrontFace, (GLenum a), (a), recordRaster(48, a == UINT32_MAX, a))
 GL_EVENT(glGenerateMipmap, (GLenum a), (a),
          if (commands() && std::getenv("MTK_GLES_MIPMAP_PROBE")) {
              event(0x10du, a);
@@ -2740,9 +2813,12 @@ GL_EVENT(glPixelStorei, (GLenum a, GLint b), (a, b), if (commands()) {
     else recordGL(90, a, b);
 })
 GL_EVENT(glPolygonOffset, (GLfloat a, GLfloat b), (a, b), recordGL(91, a, b))
-GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d), recordGL(100, a, b, c, d))
-GL_EVENT(glStencilMaskSeparate, (GLenum a, GLuint b), (a, b), recordGL(102, a, b))
-GL_EVENT(glStencilOpSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d), recordGL(104, a, b, c, d))
+GL_EVENT(glStencilFuncSeparate, (GLenum a, GLenum b, GLint c, GLuint d), (a, b, c, d),
+         recordRaster(100, a == UINT32_MAX || b == UINT32_MAX, a, b, c, d))
+GL_EVENT(glStencilMaskSeparate, (GLenum a, GLuint b), (a, b), recordRaster(102, a == UINT32_MAX, a, b))
+GL_EVENT(glStencilOpSeparate, (GLenum a, GLenum b, GLenum c, GLenum d), (a, b, c, d),
+         recordRaster(104, a == UINT32_MAX || b == UINT32_MAX || c == UINT32_MAX || d == UINT32_MAX,
+                      a, b, c, d))
 GL_EVENT(glUniform2f, (GLint a, GLfloat b, GLfloat c), (a, b, c), recordUniform(115, a, b, c))
 GL_EVENT(glUniform2i, (GLint a, GLint b, GLint c), (a, b, c), recordUniform(117, a, b, c))
 GL_EVENT(glUniform3f, (GLint a, GLfloat b, GLfloat c, GLfloat d), (a, b, c, d), recordUniform(119, a, b, c, d))
@@ -2798,7 +2874,7 @@ GL_EVENT(glCompressedTexImage2D,
              }
          })
 
-GL_EVENT(glLineWidth, (GLfloat width), (width), recordGL(88, width))
+GL_EVENT(glLineWidth, (GLfloat width), (width), recordRaster(88, width <= 0.f, width))
 GL_EVENT(glGenSamplers, (GLsizei n, GLuint *p), (n,p),
          if (shaderProbe() && n == -1 && p) rejectShaderCall(174, uint32_t(n), 1);
          else names(174,n,p,true))
@@ -2902,10 +2978,24 @@ GL_EVENT(glTexStorage3DMultisample,
 GL_EVENT(glTexStorage3DMultisampleOES,
          (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLsizei d, GLboolean fixed),
          (t, samples, fmt, w, h, d, fixed), recordGL(0x165, t, samples, fmt, w, h, d, uint32_t(fixed)))
-GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids), names(0xad, n, ids, true))
-GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids), names(0x9f, n, ids, false))
-GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id), recordGL(0x8e, target, id))
-GL_EVENT(glEndQuery, (GLenum target), (target), recordGL(0xa8, target))
+// A negative count has no array elements. Pair it and the begin/end probes
+// with the application's own error check without clearing any driver state.
+static void queryProbe(GLuint op, GLuint a, GLuint b = 0) {
+    event(0x115u, op, a, b);
+    awaitingProbeError = true;
+}
+GL_EVENT(glGenQueries, (GLsizei n, GLuint *ids), (n, ids),
+         if (fragmentProbe() && n == -1 && ids) queryProbe(0xad, uint32_t(n), 1);
+         else names(0xad, n, ids, true))
+GL_EVENT(glDeleteQueries, (GLsizei n, const GLuint *ids), (n, ids),
+         if (fragmentProbe() && n == -1) queryProbe(0x9f, uint32_t(n));
+         else names(0x9f, n, ids, false))
+GL_EVENT(glBeginQuery, (GLenum target, GLuint id), (target, id),
+         if (fragmentProbe()) queryProbe(0x8e, target, id);
+         else recordGL(0x8e, target, id))
+GL_EVENT(glEndQuery, (GLenum target), (target),
+         if (fragmentProbe()) queryProbe(0xa8, target);
+         else recordGL(0xa8, target))
 GL_EVENT(glGetQueryObjectuiv, (GLuint id, GLenum pname, GLuint *out), (id, pname, out),
          if (commands() && out && pname == GL_QUERY_RESULT)
              Packet(0xbc, id, pname, token, noErrors, uint64_t(1), *out))
@@ -3302,7 +3392,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
          std::getenv("MTK_GLES_TEXPARAM_PROBE") || std::getenv("MTK_GLES_TEXTURE_PROBE") ||
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
          std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE") ||
-         std::getenv("MTK_GLES_UNIFORM_PROBE")))
+         std::getenv("MTK_GLES_UNIFORM_PROBE") || std::getenv("MTK_GLES_FRAGMENT_PROBE")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
@@ -3409,6 +3499,12 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glCompileShader);
     HOOK(glProgramParameteri);
     HOOK(glCreateShaderProgramv);
+    if (std::getenv("MTK_GLES_FRAGMENT_PROBE")) {
+        HOOK(glFenceSync);
+        HOOK(glWaitSync);
+        HOOK(glClientWaitSync);
+        HOOK(glDeleteSync);
+    }
     HOOK(glGenProgramPipelines);
     HOOK(glDeleteProgramPipelines);
     HOOK(glBindProgramPipeline);

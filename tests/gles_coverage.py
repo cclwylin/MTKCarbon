@@ -599,6 +599,15 @@ def cross_environment(name):
     if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
                     r"\.shader\.link_compute_shader", name):
         env.pop("MESA_EXTENSION_OVERRIDE", None)
+    if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                    r"\.fragment\.(scissor|depth_func|viewport|stencil_(func|op)(_separate)?|stencil_mask_separate"
+                    r"|blend_(equation|func)(_separate)?i?|cull_face|front_face|line_width"
+                    r"|(gen|delete)_queries|(begin|end)_query|fence_sync|wait_sync|client_wait_sync|delete_sync)", name):
+        env["MTK_GLES_FRAGMENT_PROBE"] = "1"
+        # Otherwise Mesa reports INVALID_OPERATION before checking the
+        # invalid factor or draw buffer index in these two negative tests.
+        if name.endswith((".blend_funci", ".blend_func_separatei")):
+            env.pop("MESA_EXTENSION_OVERRIDE", None)
     if buffer_read_map(name):
         env["MTK_GLES_BUFFER_READ"] = "1"
         if name.startswith(BUFFER_WRITE_READ_PREFIX):
@@ -887,6 +896,9 @@ def cross(args, name):
                 "invalidate_sub_framebuffer": ("glInvalidateSubFramebuffer", 4),
             }.get(name.rsplit(".", 1)[-1])
         feedback_probe = env.get("MTK_GLES_FEEDBACK_PROBE") == "1"
+        query_probe = env.get("MTK_GLES_FRAGMENT_PROBE") == "1" and name.endswith(".fragment.delete_queries")
+        if query_probe:
+            null_probe = ("glDeleteQueries", 1)
         if feedback_probe:
             null_probe = {
                 "delete_transform_feedbacks": ("glDeleteTransformFeedbacks", 1),
@@ -896,7 +908,7 @@ def cross(args, name):
             # PVRCarbon 2026 R2 cannot finish recording with a non-null array
             # for n=-1 or one past the varying limit. Only the
             # vendor recorder sees NULL for the unused array in this probe.
-            source = "gles_feedback_arrays.c" if feedback_probe else "gles_draw_buffers.c"
+            source = "gles_feedback_arrays.c" if feedback_probe or query_probe else "gles_draw_buffers.c"
             proxy = path / "draw_buffers"
             proxy.mkdir()
             lib = proxy / "libEGL.so"
@@ -907,7 +919,9 @@ def cross(args, name):
             ], check=True)
             (proxy / "libGLESv2.so").symlink_to(lib)
             settings.update(LD_PRELOAD=str(lib), LD_LIBRARY_PATH=f"{proxy}:" + settings["LD_LIBRARY_PATH"])
-            if feedback_probe:
+            if query_probe:
+                row["pvr_null_unused_query_array"] = True
+            elif feedback_probe:
                 row["pvr_null_unused_feedback_arrays"] = null_probe[1]
             elif null_probe[0] == "glDrawBuffers":
                 row["pvr_null_unused_draw_buffer_array"] = True
@@ -1302,7 +1316,8 @@ def describe(summary, totals, stages):
             (
                 "交叉測試會停用 Mesa 的 OES/EXT draw_buffers_indexed 及 primitive_bounding_box 擴充，以避開原廠播放器不支援的狀態重設。"
                 "primitive_bounding_box、draw_buffers_indexed 和 GLES31 的 shaders、tessellation、image_load_store、synchronization、geometry_shading、tessellation_geometry_interaction、sample_shading、separate_shader.validation.es32、texture.format、texture.texture_buffer、blend_equation_advanced 保留原設定。compute 組另指定 GLES 3.1。"
-                "GLES31 的 `debug.negative_coverage` 在三種模式下測試 `shader.link_compute_shader` 時均保留原生擴充。"
+                "GLES31 的 `debug.negative_coverage` 在三種模式下測試 `shader.link_compute_shader`、"
+                "`fragment.blend_funci` 和 `fragment.blend_func_separatei` 時均保留原生擴充。"
                 "同一案例的原生讀回與兩次錄製使用相同覆寫。原廠圖像播放透過 `MTK_GLES_RGBA8=1`、`MTK_GLES_D24S8=1` 選用相同格式，避免預設選中 RGB10_A2 或無深度緩衝的設定。"
                 "跨組探測與 [專項測試](gles-suite.md) 有重疊，兩者不能相加。"
             ),
