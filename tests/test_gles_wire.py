@@ -1109,6 +1109,19 @@ class GLESWireTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "state map|buffer state"):
                 encode(partial + suffix, 4, state_maps=True)
 
+    def test_uploaded_attachment_before_draw_and_srgb_state(self):
+        config = words(0x101) + words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
+        rect = words(160, 90, 3, 0, 0, 128, 128, 128, 128)
+        read = words(0x10B) + rect
+        payload, size, compute = encode(config + words(42, 0x8DB9) + read + words(38, 0x8DB9) + read, 2)
+        self.assertEqual((size, compute), (2 * 128 * 128 * 4, False))
+        self.assertIn(words(0x0200002A, 0x8DB9, 0, 0, 0x0200005C), payload)
+        self.assertIn(words(0x02000026, 0x8DB9, 0, 0, 0x0200005C), payload)
+        with self.assertRaisesRegex(ValueError, "clear or draw"):
+            encode(config + words(0x107) + rect, 1)
+        with self.assertRaisesRegex(ValueError, "rectangle"):
+            encode(config + read[:-4] + words(127), 1)
+
     def test_read_format_pair_needs_both_one_pixel_probes(self):
         config = words(0x101) + words(0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8).ljust(264, b"\0")
         red = words(0x106, 160, 90, 3, 0, 0, 1, 1)

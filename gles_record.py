@@ -135,6 +135,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
         0x106: 28,
         0x107: 36,
         0x108: 36,  # GL_BGRA_EXT read, same rectangle layout
+        0x10B: 36,  # RGBA8 read of an attachment initialized by glTexImage2D
     }
     offset = seen = 0
     config = surface = None
@@ -257,8 +258,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
             size += chunk
             if size > 256 << 20:
                 raise ValueError("typed output too large")
-        elif code in (0x100, 0x106, 0x107, 0x108):
-            if code in (0x106, 0x107, 0x108):
+        elif code in (0x100, 0x106, 0x107, 0x108, 0x10B):
+            if code in (0x106, 0x107, 0x108, 0x10B):
                 w, h, version, x, y, rw, rh = struct.unpack_from("<7I", payload)
                 fw, fh = struct.unpack_from("<2I", payload, 28) if code != 0x106 else (w, h)
                 if not (0 < rw <= fw - x and 0 < rh <= fh - y and max(fw, fh) <= 4096):
@@ -272,7 +273,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
                 or not 0 < h <= 4096
                 or version not in (2, 3)
                 or surface not in (None, (w, h, version))
-                or not (cleared or drawn or (format_probe and read and (x, y, rw, rh) == (0, 0, 1, 1)))
+                or not (cleared or drawn or code == 0x10B or (format_probe and read and (x, y, rw, rh) == (0, 0, 1, 1)))
             ):
                 raise ValueError("expected one GLES2/3 surface with clear or draw")
             surface = (w, h, version)

@@ -84,7 +84,11 @@ bool configured = false;
 // An unbound FBO retains its texture even after glDeleteTextures, and a
 // later bind can reuse that name. Retain the image levels by object lifetime.
 // A single layer of a 2D array has the same 2D mip extents as a 2D texture.
-using Levels2D = std::map<GLint, std::pair<GLsizei, GLsizei>>;
+struct Level2D {
+    GLsizei width, height;
+    bool uploaded = false;
+};
+using Levels2D = std::map<GLint, Level2D>;
 using Texture2D = std::shared_ptr<Levels2D>;
 std::map<GLuint, Texture2D> textures2D;
 std::map<GLuint, GLenum> textureTargets;
@@ -106,7 +110,7 @@ void attach2D(GLenum target, GLenum attachment, GLuint id) {
 }
 
 // The read framebuffer can be larger than the EGL pbuffer.
-bool readAttachmentSize(GLint &width, GLint &height, bool &texture) {
+bool readAttachmentSize(GLint &width, GLint &height, bool &texture, bool &uploaded) {
     auto get = gl<decltype(&glGetIntegerv)>("glGetIntegerv");
     const auto *version = gl<decltype(&glGetString)>("glGetString")(GL_VERSION);
     bool es3 = version && std::strstr(reinterpret_cast<const char *>(version), "OpenGL ES 3.");
@@ -130,8 +134,9 @@ bool readAttachmentSize(GLint &width, GLint &height, bool &texture) {
         auto size = image->second->find(level);
         if (size == image->second->end()) return false;
         texture = true;
-        width = size->second.first;
-        height = size->second.second;
+        width = size->second.width;
+        height = size->second.height;
+        uploaded = size->second.uploaded;
         return true;
     }
     if (kind != GL_RENDERBUFFER) return false;
@@ -230,9 +235,9 @@ void shot(bool read, int w = 0, int h = 0, bool computeSetup = false,
         return;
     }
     GLint rw = width, rh = height;
-    bool texture = false;
+    bool texture = false, uploaded = false;
     bool attached = (read || (!commands() && std::getenv("MTK_GLES_RECTS"))) &&
-                    readAttachmentSize(rw, rh, texture);
+                    readAttachmentSize(rw, rh, texture, uploaded);
     if (rw < 1 || rh < 1 || rw > 4096 || rh > 4096 ||
         (read && (x < 0 || y < 0 || w < 1 || h < 1 || w > rw - x || h > rh - y))) {
         event(0xffffffffu);
@@ -248,7 +253,8 @@ void shot(bool read, int w = 0, int h = 0, bool computeSetup = false,
         width = w;
         height = h;
     } else if (attached) {
-        if (read) event(0x107u, width, height, version, x, y, w, h, rw, rh);
+        // A texture initialized from client data can be read before the first draw.
+        if (read) event(uploaded ? 0x10bu : 0x107u, width, height, version, x, y, w, h, rw, rh);
         width = read ? w : rw;
         height = read ? h : rh;
     } else if (read && (w != width || h != height)) {
@@ -1417,9 +1423,10 @@ void drawIndirect(GLenum mode, GLenum type, const void *offset) {
         recordGL(0xfe, mode, uint64_t(offset));
 }
 bool cap(GLenum x) {
+    constexpr GLenum framebufferSrgbExt = 0x8DB9;
     return x == GL_SCISSOR_TEST || x == GL_DITHER || x == GL_DEPTH_TEST || x == GL_STENCIL_TEST ||
            x == GL_RASTERIZER_DISCARD || x == GL_PRIMITIVE_RESTART_FIXED_INDEX ||
-           x == GL_BLEND || x == GL_CULL_FACE || x == GL_POLYGON_OFFSET_FILL ||
+           x == framebufferSrgbExt || x == GL_BLEND || x == GL_CULL_FACE || x == GL_POLYGON_OFFSET_FILL ||
            x == GL_SAMPLE_COVERAGE || x == GL_SAMPLE_ALPHA_TO_COVERAGE || x == GL_SAMPLE_SHADING;
 }
 } // namespace
@@ -1659,8 +1666,13 @@ extern "C" void GL_APIENTRY glTexImage2D(GLenum target, GLint level, GLint inter
     }
     Packet packet(0x69, target, level, internal, w, h, border, fmt, type,
                   data ? token : uint64_t(0));
-    if (data)
+    if (data) {
         packet.blob(data, pixelBytes(w, h, fmt, type));
+        if (target == GL_TEXTURE_2D && fmt == GL_RGBA && type == GL_UNSIGNED_BYTE) {
+            GLuint id = state(GL_TEXTURE_BINDING_2D);
+            if (id) (*texture2D(id))[level].uploaded = true;
+        }
+    }
     packet.append(noErrors);
 }
 GL_EVENT(glGenRenderbuffers, (GLsizei n, GLuint *ids), (n, ids), names(0x33, n, ids, true))
