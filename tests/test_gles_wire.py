@@ -412,6 +412,12 @@ class GLESWireTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "short"):
             layout.pixels(src[:-1])
 
+        # A two-row normalized 16-bit image retains both bytes per channel.
+        layout = pixel_pack(ctx, 2, 2, 8)
+        self.assertEqual((layout.start, layout.stride, layout.extent), (56, 24, 96))
+        src = bytes(range(layout.extent))
+        self.assertEqual(layout.pixels(src), src[56:72] + src[80:96])
+
         # Read original 32-bit channels without converting their bit patterns.
         def read(x, y, w, h, fmt, typ, dest):
             self.assertEqual((fmt, typ), (0x1908, 0x1406))
@@ -519,6 +525,9 @@ class GLESWireTests(unittest.TestCase):
                 player.buffers(0x311)
             return player.run()
 
+        self.assertEqual(replay(0x1908, 0x1403, size=16, capacity=16), [raw[:16]])
+        with self.assertRaisesRegex(ValueError, "storage bounds"):
+            replay(0x1908, 0x1403, size=16, capacity=15)
         for fmt, typ in ((0x1908, 0x1406), (0x8D99, 0x1404), (0x8D99, 0x1405)):
             self.assertEqual(replay(fmt, typ), [raw])
         for change, reason in (
@@ -720,7 +729,7 @@ class GLESWireTests(unittest.TestCase):
     def test_integer64_state_checks_every_component_and_object_mapping(self):
         player = Player.__new__(Player)
         player.current = 1
-        state = {0x8D69: (1,), 0x0D3A: (1024, 2048), 0x0C23: (1, 0, 0, 1),
+        state = {0x8D69: (1,), 0x8DB9: (1,), 0x0D3A: (1024, 2048), 0x0C23: (1, 0, 0, 1),
                  0x0BA2: (-5, 7, 32, 13), 0x8894: (42,), 0x86A3: (8, 9, 10)}
 
         def query(pname, data):

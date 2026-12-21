@@ -290,13 +290,13 @@ def typed_layout(log):
     """Preserve the ordered byte counts and read rectangles of the GL observer."""
     reads, regions = [], []
     for match in re.finditer(
-        r"readback (90d2|92c0|8d99|1406|1404|1908|8892|8f36|8c8e|8a11) (\d+)(?: (\d+) (\d+) (\d+) (\d+))?", log
+        r"readback (90d2|92c0|8d99|1406|1404|1403|1908|8892|8f36|8c8e|8a11) (\d+)(?: (\d+) (\d+) (\d+) (\d+))?", log
     ):
         tag, size, *rect = match.groups()
         reads.append((tag, int(size)))
         if rect[0] is not None:
             regions.append(tuple(map(int, rect)))
-        elif tag in ("8d99", "1406", "1404", "1908"):
+        elif tag in ("8d99", "1406", "1404", "1403", "1908"):
             return [], []
     return reads, regions
 
@@ -455,6 +455,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.geometry_shading.",
         "dEQP-GLES31.functional.tessellation_geometry_interaction.",
         "dEQP-GLES31.functional.sample_shading.",
+        "dEQP-GLES31.functional.fbo.color.texcubearray.",
         "dEQP-GLES31.functional.blend_equation_advanced.",
     )) and not any(
         x in name for x in (".primitive_bounding_box.", ".draw_buffers_indexed.")
@@ -641,6 +642,7 @@ def cross(args, name):
                     ("8d99", "rgba32ui"),
                     ("1406", "rgba32f"),
                     ("1404", "rgba32i"),
+                    ("1403", "rgba16"),
                     ("1908", "rgba8"),
                 ):
                     row[label + "_bytes"] = sum(n for kind, n in shapes if kind == tag)
@@ -1005,7 +1007,7 @@ def summarize(group, total, rows):
             f"matched_{kind}_bytes": sum(
                 r.get(f"{kind}_bytes", 0) for r in rows if r.get("cross") == "Both"
             )
-            for kind in ("rgba32ui", "rgba32i", "rgba32f", "rgba8")
+            for kind in ("rgba32ui", "rgba32i", "rgba32f", "rgba16", "rgba8")
         },
         "pvr_record": sum("pvr_bytes" in r for r in rows),
         "mtk_record": sum("mtk_bytes" in r for r in rows),
@@ -1068,7 +1070,7 @@ def describe(summary, totals, stages):
                 "只針對 160×90 原生通過的選定案例嘗試交叉錄放。錄製欄要求產生非空檔案且應用程式測試通過，沒有用錄製成功推定可回放。"
                 "使用獨立執行的原生程式讀回作為比對基準。PVR → MTK 使用 PVRCarbon 原始錄製與 MTKCarbon 播放。"
                 "MTK → PVR 要求 MTK 錄製當下與原廠播放器實際執行的輸出都一致。逐位元組比較完整 RGBA8 讀回序列，"
-                "其他輸出由獨立觀測器判定 SSBO、原子計數器與 RGBA32UI、RGBA32I、RGBA32F 的讀回大小及順序，再比對完整資料。沒有對應輸出的查詢與其他測例均不算相同。"
+                "其他輸出由獨立觀測器判定 SSBO、原子計數器與 RGBA16、RGBA32UI、RGBA32I、RGBA32F 的讀回大小及順序，再比對完整資料。沒有對應輸出的查詢與其他測例均不算相同。"
             ),
             "",
             (
@@ -1080,7 +1082,7 @@ def describe(summary, totals, stages):
             "",
             (
                 "缺少比對基準的 {no_reference} 例中，{no_readback} 例通過觀測執行但沒有讀回，{observer_nonpass} 例在觀測環境中未通過或未完成。"
-                "雙向一致的 SSBO 共 {matched_ssbo_bytes} 位元組，原子計數器 {matched_atomic_bytes} 位元組，RGBA32UI {matched_rgba32ui_bytes} 位元組，RGBA32I {matched_rgba32i_bytes} 位元組，RGBA32F {matched_rgba32f_bytes} 位元組，混合格式中的 RGBA8 {matched_rgba8_bytes} 位元組。影像數欄只計純 RGBA8 或 BGRA8。任一方向有相同長度但內容不一致的測例共 {byte_mismatch} 例。"
+                "雙向一致的 SSBO 共 {matched_ssbo_bytes} 位元組，原子計數器 {matched_atomic_bytes} 位元組，RGBA32UI {matched_rgba32ui_bytes} 位元組，RGBA32I {matched_rgba32i_bytes} 位元組，RGBA32F {matched_rgba32f_bytes} 位元組，RGBA16 {matched_rgba16_bytes} 位元組，混合格式中的 RGBA8 {matched_rgba8_bytes} 位元組。影像數欄只計純 RGBA8 或 BGRA8。任一方向有相同長度但內容不一致的測例共 {byte_mismatch} 例。"
             ).format(**totals),
             "",
             "### 兩個方向的結果分類",

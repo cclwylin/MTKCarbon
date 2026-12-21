@@ -71,7 +71,7 @@ void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum 
     read(x, y, w, h, format, type, p);
     const int normalized = format == GL_RGBA && type == GL_UNSIGNED_BYTE && getenv("WATCH_RGBA8");
     const int extent = normalized ? 4096 : 1024;
-    if (!(normalized || (format == GL_RGBA && type == GL_FLOAT) ||
+    if (!(normalized || (format == GL_RGBA && (type == GL_FLOAT || type == GL_UNSIGNED_SHORT)) ||
           (format == GL_RGBA_INTEGER && (type == GL_INT || type == GL_UNSIGNED_INT))) ||
         w <= 0 || h <= 0 || w > extent || h > extent || !p)
         return;
@@ -92,7 +92,7 @@ void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum 
     // Bound the last byte before pointer arithmetic. Skip pixels shifts the
     // origin of every row and does not reduce the number of columns read.
     const size_t limit = 64u << 20;
-    const size_t bpp = normalized ? 4 : 16;
+    const size_t bpp = normalized ? 4 : type == GL_UNSIGNED_SHORT ? 8 : 16;
     const size_t row = (size_t)w * bpp;
     const size_t pitch = length ? (size_t)length : (size_t)w;
     if (pitch > limit / bpp || (size_t)pixels > limit / bpp)

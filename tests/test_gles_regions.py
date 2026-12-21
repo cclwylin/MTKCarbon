@@ -2,7 +2,7 @@
 
 import unittest
 
-from gles_coverage import cross_environment, direct_regions_match, replay_regions
+from gles_coverage import cross_environment, direct_regions_match, replay_regions, typed_layout
 
 
 class ShaderEnvironmentTests(unittest.TestCase):
@@ -20,6 +20,7 @@ class ShaderEnvironmentTests(unittest.TestCase):
                      "geometry_shading.query.max_geometry_input_components",
                      "tessellation_geometry_interaction.render.scatter.geometry_scatter_layers",
                      "sample_shading.min_sample_shading.multisample_texture_samples_2_color",
+                     "fbo.color.texcubearray.rgba32i",
                      "blend_equation_advanced.basic.multiply"):
             env = cross_environment(prefix + case)
             self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
@@ -32,6 +33,11 @@ class ShaderEnvironmentTests(unittest.TestCase):
 
 
 class ReadRegionsTests(unittest.TestCase):
+    def test_normalized_16_bit_read_requires_rectangle(self):
+        self.assertEqual(typed_layout("readback 1403 92160 0 0 128 90"),
+                         ([("1403", 92160)], [(0, 0, 128, 90)]))
+        self.assertEqual(typed_layout("readback 1403 92160"), ([], []))
+
     def setUp(self):
         self.rects = [(1, 1, 2, 2), (0, 0, 1, 2)]
         self.full = [(0, 0, 4, 3), (0, 0, 2, 2)]

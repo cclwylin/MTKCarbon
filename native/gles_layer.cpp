@@ -508,7 +508,7 @@ bool usedActiveShaderProgram = false;
 GLint activeTexture = GL_TEXTURE0;
 void setupTypedGraphics() {
     // Register graphics metadata before the first typed read, without a
-    // synthetic swap that would convert the client's 32-bit channels to RGBA8.
+    // synthetic swap that would convert the client's typed channels to RGBA8.
     static bool typedGraphics = false;
     if (commands() && graphics && !compute && !typedGraphics) {
         shot(false, 0, 0, true);
@@ -579,7 +579,7 @@ void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type,
         shot(true, w, h, false, x, y, dst);
         return;
     }
-    const bool typed = (fmt == GL_RGBA && type == GL_FLOAT) ||
+    const bool typed = (fmt == GL_RGBA && (type == GL_FLOAT || type == GL_UNSIGNED_SHORT)) ||
                        (fmt == GL_RGBA_INTEGER && (type == GL_INT || type == GL_UNSIGNED_INT));
     const int limit = normalized ? 4096 : 1024;
     if ((!typed && !normalized) || x < 0 || y < 0 || w < 1 || h < 1 || w > limit || h > limit) {
@@ -615,7 +615,7 @@ void recordRead(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type,
         return;
     }
     PixelPack layout{};
-    if (!clientPack(w, h, 16, layout) || uintptr_t(dst) > UINTPTR_MAX - layout.span) {
+    if (!clientPack(w, h, type == GL_UNSIGNED_SHORT ? 8 : 16, layout) || uintptr_t(dst) > UINTPTR_MAX - layout.span) {
         event(0xffffffffu);
         return;
     }

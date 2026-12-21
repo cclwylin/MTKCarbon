@@ -3,7 +3,7 @@
 Input is a 0.17 Linux capture with one active GL context at a time. GL objects are recreated locally.
 Captured addresses are presence flags and identities, never native pointers.
 Output is RGBA8 in glReadPixels order (bottom row first), or an ordered
-sequence of raw SSBO, atomic-counter and RGBA32F/I/UI readbacks.
+sequence of raw SSBO, atomic-counter, RGBA16 and RGBA32F/I/UI readbacks.
 """
 
 import ctypes as C
@@ -134,6 +134,15 @@ I, U, P, F, B = C.c_int32, C.c_uint32, C.c_void_p, C.c_float, C.c_ubyte
 TYPES = {"i": I, "u": U, "p": P, "f": F, "b": B, "q": C.c_ssize_t, "Q": C.c_uint64}
 
 
+# GL format and type determine the byte extent, including client row padding.
+TYPED_PIXELS = {
+    (0x1908, 0x1403): (8, "RGBA16"),
+    (0x1908, 0x1406): (16, "RGBA32F"),
+    (0x8D99, 0x1404): (16, "RGBA32I"),
+    (0x8D99, 0x1405): (16, "RGBA32UI"),
+}
+
+
 @dataclass(frozen=True)
 class PixelPack:
     """Layout of written pixels within the pack destination, in bytes."""
@@ -167,7 +176,7 @@ def pixel_pack(c, w, h, unit):
     require(
         0 < w <= 4096
         and 0 < h <= 4096
-        and unit in (4, 16)
+        and unit in (4, 8, 16)
         and (not row_length or row_length >= w)
         and min(skip_rows, skip_pixels) >= 0,
         "invalid or overlapping pixel pack rows",
@@ -436,7 +445,7 @@ class Context:
 STATE64_SCALARS = frozenset({
     # Enable flags, write masks, sample coverage and transform feedback state.
     0x8D69, 0x8C89, 0x0B44, 0x8037, 0x809E, 0x80A0, 0x0C11, 0x0B90,
-    0x0B71, 0x0BE2, 0x0BD0, 0x0B72, 0x80AB, 0x8DFA, 0x8E24, 0x8E23,
+    0x0B71, 0x0BE2, 0x0BD0, 0x8DB9, 0x0B72, 0x80AB, 0x8DFA, 0x8E24, 0x8E23,
     # Limits, version numbers, precision and framebuffer bit depths.
     0x8D6B, 0x9111, 0x8A30, 0x8A31, 0x8A33, 0x0D50, 0x8073, 0x0D33,
     0x88FF, 0x851C, 0x84E8, 0x8824, 0x8CDF, 0x80E9, 0x80E8, 0x821D,
@@ -763,9 +772,9 @@ class Player:
         x, y, w, h, fmt, typ = layout
         if (fmt, typ) == (0x1908, 0x1401):
             unit = 4
-        elif (fmt, typ) in ((0x1908, 0x1406), (0x8D99, 0x1404), (0x8D99, 0x1405)):
+        elif (fmt, typ) in TYPED_PIXELS:
             require(w <= 1024 and h <= 1024, "oversized typed PBO readback")
-            unit = 16
+            unit = TYPED_PIXELS[fmt, typ][0]
         else:
             raise ValueError("unsupported PBO readback format")
         require(c.pack_read is None and not c.mapped, "overlapping PBO readbacks")
@@ -1425,29 +1434,27 @@ class Player:
                 self.readbacks.append(raw)
                 self.image_reads.append(raw)
                 self.read_rects.append((x, y, w, h))
-            elif (fmt, typ) in ((0x1908, 0x1406), (0x8D99, 0x1404), (0x8D99, 0x1405)):
+            elif (fmt, typ) in TYPED_PIXELS:
+                unit, kind = TYPED_PIXELS[fmt, typ]
                 require(
                     token
                     and 0 < w <= 1024
                     and 0 < h <= 1024
                     and x + w <= 4096
                     and y + h <= 4096
-                    and sum(map(len, self.ssbo)) + w * h * 16 <= 256 << 20,
+                    and sum(map(len, self.ssbo)) + w * h * unit <= 256 << 20,
                     "unsupported typed readback",
                 )
-                # Read back the original four 32-bit channels, preserving
-                # signed integers and all floating-point bit patterns.
+                # Keep all four channels at the requested precision.
                 if self.dispatched:
                     c.fn("glMemoryBarrier", "u")(0x400)
-                raw = client_pixels(c, layout, 16)
+                raw = client_pixels(c, layout, unit)
                 self.compare_pack(layout, raw)
                 self.ssbo.append(raw)
                 self.image_reads.append(raw)
                 self.read_rects.append((x, y, w, h))
                 self.typed_rects.append((x, y, w, h))
-                self.typed_formats.add(
-                    {0x1406: "RGBA32F", 0x1404: "RGBA32I", 0x1405: "RGBA32UI"}[typ]
-                )
+                self.typed_formats.add(kind)
                 self.mixed = True
             else:
                 raise ValueError("unsupported GLES readback extent or pixel format")
