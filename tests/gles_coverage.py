@@ -328,7 +328,8 @@ def typed_layout(log):
     """Preserve the ordered byte counts and read rectangles of the GL observer."""
     reads, regions = [], []
     for match in re.finditer(
-        r"readback (90d2|92c0|8d99|1406|1404|1403|1908|8892|8f36|8c8e|8a11) (\d+)(?: (\d+) (\d+) (\d+) (\d+))?", log
+        r"readback (90d2|92c0|8d99|1406|1404|1403|1908|8892|8893|8f36|8f37|88eb|88ec|8c8e|8a11) "
+        r"(\d+)(?: (\d+) (\d+) (\d+) (\d+))?", log
     ):
         tag, size, *rect = match.groups()
         reads.append((tag, int(size)))
@@ -491,6 +492,22 @@ def check_feedback(path, row):
             row[stage + "_tf_result"] = row[direction]
 
 
+def buffer_read_map(name):
+    """Expected target, offset, size and access in the dEQP sub-data read tests."""
+    prefix = "dEQP-GLES3.functional.buffer.map.read.sub_data."
+    if not name.startswith(prefix):
+        return None
+    target, _, extent = name[len(prefix):].rpartition("_")
+    tag = {
+        "array": "8892", "element_array": "8893", "copy_read": "8f36", "copy_write": "8f37",
+        "pixel_pack": "88eb", "pixel_unpack": "88ec", "transform_feedback": "8c8e", "uniform": "8a11",
+    }.get(target)
+    if tag and extent in ("full", "partial"):
+        offset, size = ("0", "1019") if extent == "full" else ("17", "501")
+        return tag, offset, size, "1"
+    return None
+
+
 def cross_environment(name):
     env = environment()
     # Hiding either extension family lowers Mesa to GLSL ES 3.10.
@@ -517,6 +534,8 @@ def cross_environment(name):
         )
     if name.startswith("dEQP-GLES31.functional.compute."):
         env["MESA_GLES_VERSION_OVERRIDE"] = "3.1"
+    if buffer_read_map(name):
+        env["MTK_GLES_BUFFER_READ"] = "1"
     if (name.startswith("dEQP-GLES31.functional.debug.negative_coverage.")
             and name.endswith((".buffer.blit_framebuffer", ".buffer.blit_framebuffer_multisample"))):
         env["MTK_GLES_BLIT_PROBE"] = "1"
@@ -556,6 +575,7 @@ def cross(args, name):
         tool = ROOT / "MTKCarbon"
         pvr = args.pvr
         feedback = name.startswith("dEQP-GLES3.functional.transform_feedback.")
+        buffer_read = buffer_read_map(name)
         state_maps = name.startswith((
             "dEQP-GLES3.functional.state_query.buffer_object.buffer_access_flags_",
             "dEQP-GLES3.functional.state_query.buffer_object.buffer_mapped_",
@@ -666,6 +686,8 @@ def cross(args, name):
             playback = vendor_ssbo(path, env)
             if state_maps:
                 playback["WATCH_STATE_MAPS"] = "1"
+            if buffer_read:
+                playback["WATCH_BUFFER_READ"] = "1"
             if formats.is_file():
                 playback["WATCH_RGBA8"] = "1"
             extra = dict(playback, WATCH_SSBO=str(path / "typed.raw"))
@@ -675,12 +697,16 @@ def cross(args, name):
             status = program("typed_observer", cmd, extra)
             log = (path / "typed_observer.log").read_text(errors="replace")
             shapes, typed_regions = typed_layout(log)
-            if state_maps:
-                # glBufferData(NULL) has undefined initial contents. Require
-                # the full sequence of actual GL access flags as well as bytes.
+            if state_maps or buffer_read:
                 map_pattern = r"mapped ([0-9a-f]+) (\d+) (\d+) ([0-9a-f]+)"
                 access = re.findall(map_pattern, log)
                 row["native_maps"] = access
+            if buffer_read:
+                if access != [buffer_read] or shapes != [(buffer_read[0], int(buffer_read[2]))]:
+                    shapes = []
+            if state_maps:
+                # glBufferData(NULL) has undefined initial contents. Require
+                # the full sequence of actual GL access flags as well as bytes.
                 expected_maps = [(tag, 16) for tag in ("8892", "8f36", "8c8e", "8a11")]
                 if (shapes != expected_maps or len(access) != 68
                         or [(t, int(n)) for t, x, n, a in access if a == "1"] != expected_maps):
@@ -713,7 +739,7 @@ def cross(args, name):
                     # Only vendor playback needs this. The independent native
                     # control above must use the application's own EGL config.
                     playback = vendor_ssbo(path, playback, rgba8_egl=args.egl)
-        verified_size = count > 0
+        verified_size = count > 0 and (not buffer_read or bool(row.get("reads")))
         flush_probe = not ref and row["observed"] == "Pass" and name in {
             f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.buffer.flush_mapped_buffer_range"
             for mode in ("callbacks", "log", "get_error")
@@ -911,7 +937,7 @@ def cross(args, name):
                 if "reads" in row:
                     shapes, regions = typed_layout(log)
                     row["pvr_play_reads"] = shapes
-                    if state_maps:
+                    if state_maps or buffer_read:
                         row["pvr_play_maps"] = re.findall(map_pattern, log)
                         if row["pvr_play_maps"] != row["native_maps"]:
                             row["mtk_to_pvr"] = "WrongMapState"
@@ -942,7 +968,9 @@ def cross(args, name):
                 row["pvr_to_mtk"] = "DebugMapControlMismatch"
         if feedback:
             check_feedback(path, row)
-        if not ref:
+        if buffer_read and not row.get("reads"):
+            row["cross"] = "NotVerified"
+        elif not ref:
             row["cross"] = "NoReference"
         elif row["pvr_to_mtk"] == row["mtk_to_pvr"] == "Match":
             row["cross"] = "Both"

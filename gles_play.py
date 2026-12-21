@@ -2617,7 +2617,7 @@ class Player:
         if data is None and target not in (0x8892, 0x8893, 0x8F3F):
             return
         require(
-            data is not None and offset + len(source) <= len(data),
+            data is not None and 0 <= offset and offset + len(source) <= len(data),
             "vertex or index upload range",
         )
         if not isinstance(data, bytearray):
@@ -2625,6 +2625,32 @@ class Player:
             self.ctx.buffer_data[key] = data
         data[offset : offset + len(source)] = source
         self.ctx.index_bounds.pop(key, None)
+
+    def read_uploaded_buffer(self, target, offset, length, access, token, captured):
+        """Validate a standalone read map of data uploaded through glBufferSubData."""
+        s, c = self.s, self.ctx
+        key = c.bindings.get(target)
+        data = c.buffer_data.get(key)
+        require(target in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
+                and key and token and access == 1 and c.pack_read is None
+                and not self.ssbo and len(captured) in (0, length)
+                and data is not None and offset + length <= len(data) == c.buffer_sizes.get(key),
+                "invalid buffer read mapping")
+        # The vendor may also have recorded the application's error check.
+        if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+            require(s.get("IQI") == (0x0200003C, 0, 0), "recorded buffer read error")
+        require(s.get() in (0x02000311, 0x020000EE) and s.get() == target
+                and not s.blob(limit=0) and s.get("QI") == (0, 1), "invalid buffer read unmap")
+        ptr = c.fn("glMapBufferRange", "uqqu", P)(target, offset, length, access)
+        require(ptr, "buffer read map failed")
+        try:
+            actual = C.string_at(ptr, length)
+        finally:
+            require(c.fn("glUnmapBuffer", "u", B)(target), "buffer read unmap failed")
+        require(actual == data[offset:offset + length] and (not captured or captured == actual),
+                "mapped buffer read differs")
+        self.ssbo.append(actual)
+        self.mixed = True
 
     def failed_map(self, target, offset, length, access):
         # A failed map returns NULL, so the next packet follows the pointer
@@ -2690,12 +2716,15 @@ class Player:
         s, c = self.s, self.ctx
         args = s.get("IIqqq")
         src, dst, start, offset, size = args
-        require((src, dst) == (0x8F36, 0x8F37) and
+        # The two ES 3.0 operands name independent binding points, not
+        # necessarily COPY_READ_BUFFER and COPY_WRITE_BUFFER.
+        targets = (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
+        require(src in targets and dst in targets and
                 all(-128 << 20 <= n <= 128 << 20 for n in args[2:]), "invalid copy parameters")
         a, b = c.bindings.get(src), c.bindings.get(dst)
         errors = s.get("Q")
         expected = 0
-        if not a or not b or mapped in (src, dst):
+        if not a or not b or (mapped is not None and c.bindings.get(mapped) in (a, b)):
             expected = 0x502
         else:
             require(a in c.buffer_sizes and b in c.buffer_sizes, "unknown copy capacity")
@@ -3012,7 +3041,8 @@ class Player:
                         require(c.fn("glUnmapBuffer", "u", B)(target), "buffer unmap failed")
                 return
             if op == 13:
-                require(token and 0 <= offset and offset + size <= 128 << 20, "buffer subrange")
+                require(token and key and 0 <= offset and offset + size <= c.buffer_sizes.get(key, 0),
+                        "buffer subrange")
                 require(len(data) == size, "subrange length")
                 c.fn("glBufferSubData", "uqqp")(target, offset, size, data)
                 self.patch_buffer(target, offset, data)
@@ -3044,7 +3074,10 @@ class Player:
             # An element buffer can be reallocated via a copy target. Cached
             # index bounds belong to the allocation, not the binding target.
             c.index_bounds.pop(key, None)
-            if target in (0x8892, 0x8893, 0x8F3F, 0x8F36, 0x8F37, 0x8C8E):
+            # GLES 3.0 allows a store allocated through either pixel buffer
+            # target or UNIFORM_BUFFER to be rebound for vertex/index uploads.
+            if target in (0x8892, 0x8893, 0x8F3F, 0x8F36, 0x8F37, 0x8C8E,
+                          0x88EB, 0x88EC, 0x8A11):
                 c.buffer_data[key] = data if data else bytearray(size)
             else:
                 c.buffer_data.pop(key, None)
@@ -3080,6 +3113,8 @@ class Player:
             # The recorder may have embedded a copy of the read mapping.
             # Consume its extent only. Return bytes from the replay device.
             captured = s.blob()
+            if os.getenv("MTK_GLES_BUFFER_READ") == "1":
+                return self.read_uploaded_buffer(target, offset, length, access, _token, captured)
             if self.mapped_queries(
                 target, offset, length, access, errors, _token, captured
             ):
@@ -3155,7 +3190,9 @@ class Player:
                 if target == 0x88EB:
                     # The dEQP PBO control reads the same image directly next.
                     # Compare the real mapped bytes without adding a duplicate frame.
-                    pending.data = pending.packing.pixels(C.string_at(ptr, length))
+                    packed = C.string_at(ptr, length)
+                    self.patch_buffer(target, offset, packed)
+                    pending.data = pending.packing.pixels(packed)
                 elif target == 0x8C8E:
                     feedback = C.string_at(ptr, length)
                 elif (target == 0x8892 and offset == 0 and length == 5 and

@@ -740,6 +740,8 @@ class GLESWireTests(unittest.TestCase):
                 context=1,
                 bindings={target: 7},
                 buffer_sizes={7: capacity},
+                buffer_data={7: bytearray(capacity)},
+                index_bounds={7: {}},
                 mapped=None,
                 pack_read=None,
                 color_extent=lambda: (4, 4),
@@ -762,6 +764,8 @@ class GLESWireTests(unittest.TestCase):
                 + bytes(size)
             )
             player.buffers(0xCF)
+            self.assertEqual(ctx.buffer_data[7][:size], raw[:size])
+            self.assertNotIn(7, ctx.index_bounds)
             if compare:
                 ctx.bindings[target] = 0
                 player.s = stream(

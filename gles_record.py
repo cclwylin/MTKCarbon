@@ -49,9 +49,8 @@ def environment(proxy, rgba=None):
         env["MTK_GLES_TF"] = os.environ["MTK_GLES_TF"]
     if os.environ.get("MTK_GLES_DEBUG_MAP"):
         env["MTK_GLES_DEBUG_MAP"] = os.environ["MTK_GLES_DEBUG_MAP"]
-    if os.environ.get("MTK_GLES_STATE_MAPS") == "1":
-        env["MTK_GLES_STATE_MAPS"] = "1"
-    for probe in ("MTK_GLES_BLIT_PROBE", "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE"):
+    for probe in ("MTK_GLES_STATE_MAPS", "MTK_GLES_BUFFER_READ", "MTK_GLES_BLIT_PROBE",
+                  "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if rgba and "MTK_GLES_RECTS" in os.environ:
@@ -120,7 +119,7 @@ def setup(width, height, version, config):
     return data
 
 
-def encode(log, frames, *, state_maps=False, format_probe=False):
+def encode(log, frames, *, state_maps=False, format_probe=False, buffer_read=False):
     probe_formats = []
     sizes = {
         15: 4,
@@ -147,6 +146,10 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
     commands = bytearray()
     map_reads = []
     map_queries = []
+    bindings = {}
+    allocation = upload = buffer_id = None
+    capacity = 0
+    unmapped = False
     cleared = attachment_cleared = typed = dispatched = drawn = unsupported = False
     size = 0
     while offset < len(log):
@@ -188,7 +191,31 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
             if length < 12 or length % 4 or end > len(log) or log[offset + 11] != 2:
                 raise ValueError("invalid GLES packet")
             op = struct.unpack_from("<I", log, offset + 8)[0] & 0xFFFFFF
-            if state_maps and op == 0xCF:
+            if buffer_read and op == 3:
+                if length != 20 or any(log[end-8:end]):
+                    raise ValueError("invalid buffer read binding")
+                target, name = struct.unpack_from("<II", log, offset + 12)
+                bindings[target] = name
+            if buffer_read and op == 12:
+                if length != 36 or allocation is not None:
+                    raise ValueError("invalid buffer read allocation")
+                allocation, capacity, ptr, usage, errors = struct.unpack_from("<IQQIQ", log, offset + 12)
+                buffer_id = bindings.get(allocation)
+                # A new, empty GL_STATIC_READ store within the layer's maxBuffer limit.
+                if (allocation not in (0x8892, 0x8893, 0x8F36, 0x8F37, 0x88EB, 0x88EC, 0x8C8E, 0x8A11)
+                        or not buffer_id or not 0 < capacity <= 64 << 20
+                        or (ptr, usage, errors) != (0, 0x88E5, 0)):
+                    raise ValueError("unexpected buffer read allocation")
+            if buffer_read and op == 13:
+                # One full sub-data upload, including four-byte packet padding.
+                if not capacity or length != 48 + ((capacity + 3) & ~3) or upload is not None:
+                    raise ValueError("invalid buffer read upload")
+                upload, start, count, ptr, extent = struct.unpack_from("<IQQQQ", log, offset + 12)
+                if (upload != allocation or bindings.get(upload) != buffer_id
+                        or not ptr or (start, count, extent) != (0, capacity, capacity)
+                        or any(log[end-8:end])):
+                    raise ValueError("incomplete buffer read upload")
+            if (state_maps or buffer_read) and op == 0xCF:
                 if length != 52:
                     raise ValueError("invalid state map packet")
                 target, start, count, access, errors, token, payload_size = struct.unpack_from(
@@ -196,8 +223,19 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
                 )
                 if errors or not token or payload_size:
                     raise ValueError("invalid state map result")
+                # Standalone reads must fit both the upload and the player's map limit.
+                if buffer_read and (target != upload or bindings.get(target) != buffer_id
+                                    or map_reads or access != 1 or not 0 < count <= 16 << 20
+                                    or start + count > capacity):
+                    raise ValueError("unexpected buffer read map")
                 if access == 1:
                     map_reads.append((target, start, count))
+            if buffer_read and op == 0x311:
+                if (length != 28 or unmapped or seen != 1 or not map_reads
+                        or bindings.get(upload) != buffer_id
+                        or struct.unpack_from("<IQQI", log, offset + 12) != (upload, 0, 0, 1)):
+                    raise ValueError("invalid buffer read unmap")
+                unmapped = True
             if state_maps and op in (0x3B, 0xB4):
                 width = 4 if op == 0x3B else 8
                 if length != 36 + width:
@@ -263,6 +301,8 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
                 raise ValueError("zero length typed readback")
             if state_maps and (chunk != 16 or seen != len(map_reads)):
                 raise ValueError("unmatched state map readback")
+            if buffer_read and (seen != 1 or not map_reads or chunk != map_reads[0][2]):
+                raise ValueError("unmatched buffer readback")
             size += chunk
             if size > 256 << 20:
                 raise ValueError("typed output too large")
@@ -302,7 +342,10 @@ def encode(log, frames, *, state_maps=False, format_probe=False):
             commands += pack("I", 0x02000000 | code) + payload + bytes(8)
     if dispatched and drawn and (typed or not seen):
         raise ValueError("mixed graphics and compute workloads are unsupported")
-    if typed and state_maps:
+    if buffer_read:
+        if not typed or not unmapped or seen != 1 or drawn or dispatched or attachment_cleared or swaps:
+            raise ValueError("incomplete buffer readback")
+    elif typed and state_maps:
         targets = [0x8892, 0x8F36, 0x8C8E, 0x8A11]
         if (map_reads != [(t, 0, 16) for t in targets] or map_queries != targets
                 or seen != 4 or size != 64 or drawn or dispatched or swaps):
@@ -345,6 +388,7 @@ def record(command, out, rgba=None, frames=1):
             raise ValueError("missing or oversized GLES event stream")
         calls, size, compute = encode(
             events.read_bytes(), frames, state_maps=env.get("MTK_GLES_STATE_MAPS") == "1",
+            buffer_read=env.get("MTK_GLES_BUFFER_READ") == "1",
             format_probe=os.getenv("MTK_GLES_FORMAT_PROBE") == "1",
         )
         if rgba and (not Path(rgba).is_file() or Path(rgba).stat().st_size != size):

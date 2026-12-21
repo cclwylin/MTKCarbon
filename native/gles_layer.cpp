@@ -494,10 +494,22 @@ bool stateMap(GLenum target) {
     return enabled && (target == GL_ARRAY_BUFFER || target == GL_COPY_READ_BUFFER ||
                        target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_UNIFORM_BUFFER);
 }
+// The read-only buffer probes have no draw or dispatch to start a typed stream.
+bool bufferRead(GLenum target) {
+    static const bool enabled = [] {
+        const char *value = std::getenv("MTK_GLES_BUFFER_READ");
+        return value && !std::strcmp(value, "1");
+    }();
+    return enabled && (target == GL_ARRAY_BUFFER || target == GL_ELEMENT_ARRAY_BUFFER ||
+                       target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER ||
+                       target == GL_PIXEL_PACK_BUFFER || target == GL_PIXEL_UNPACK_BUFFER ||
+                       target == GL_TRANSFORM_FEEDBACK_BUFFER || target == GL_UNIFORM_BUFFER);
+}
 bool bufferTarget(GLenum target) {
     const bool copyProbe = (target == GL_COPY_READ_BUFFER || target == GL_COPY_WRITE_BUFFER) &&
                            std::getenv("MTK_GLES_DEBUG_MAP");
-    return stateMap(target) || copyProbe || target == GL_SHADER_STORAGE_BUFFER || target == GL_UNIFORM_BUFFER ||
+    return stateMap(target) || bufferRead(target) || copyProbe ||
+           target == GL_SHADER_STORAGE_BUFFER || target == GL_UNIFORM_BUFFER ||
            target == GL_ATOMIC_COUNTER_BUFFER || target == GL_DISPATCH_INDIRECT_BUFFER ||
            target == GL_PIXEL_PACK_BUFFER || target == GL_PIXEL_UNPACK_BUFFER || target == GL_ARRAY_BUFFER ||
            target == GL_ELEMENT_ARRAY_BUFFER || target == GL_DRAW_INDIRECT_BUFFER ||
@@ -1007,12 +1019,14 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
         }
     }
     const bool probe = stateMap(target);
-    if (probe && ptr) {
+    const bool readProbe = bufferRead(target);
+    if ((probe || readProbe) && ptr) {
         GLint actual = -1;
         gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv")(
             target, GL_BUFFER_ACCESS_FLAGS, &actual);
         if (GLbitfield(actual) != access ||
-            (access == GL_MAP_READ_BIT && (offset || length != 16)))
+            (probe && access == GL_MAP_READ_BIT && (offset || length != 16)) ||
+            (readProbe && access != GL_MAP_READ_BIT))
             std::abort();
     }
     const GLbitfield writeAccess = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT |
@@ -1024,7 +1038,7 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
         event(0xffffffffu);
         return ptr;
     }
-    if (probe && access == GL_MAP_READ_BIT && commands()) {
+    if ((probe || readProbe) && access == GL_MAP_READ_BIT && commands()) {
         static bool configuredMap = false;
         if (!configuredMap) {
             shot(false, 0, 0, true);
@@ -1052,8 +1066,8 @@ extern "C" void *GL_APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GL
         setupTypedGraphics();
         resultBytes(ptr, length);
     } else if (access == GL_MAP_READ_BIT &&
-               (probe || (!graphics && target != GL_PIXEL_PACK_BUFFER &&
-                          target != GL_TRANSFORM_FEEDBACK_BUFFER))) {
+               (probe || readProbe || (!graphics && target != GL_PIXEL_PACK_BUFFER &&
+                                       target != GL_TRANSFORM_FEEDBACK_BUFFER))) {
         resultBytes(ptr, length);
     }
     return ptr;
@@ -1653,13 +1667,35 @@ extern "C" void GL_APIENTRY glCopyBufferSubData(GLenum src, GLenum dst, GLintptr
                                                  GLintptr to, GLsizeiptr n) {
     gl<decltype(&glCopyBufferSubData)>("glCopyBufferSubData")(src, dst, from, to, n);
     if (!commands()) return;
-    if (src != GL_COPY_READ_BUFFER || dst != GL_COPY_WRITE_BUFFER) {
+    // ES 3.0 allows either operand to use any buffer target. Only the copy
+    // targets happen to have the same enum as their binding query.
+    auto binding = [](GLenum target) -> GLenum {
+        switch (target) {
+        case GL_ARRAY_BUFFER: return GL_ARRAY_BUFFER_BINDING;
+        case GL_ELEMENT_ARRAY_BUFFER: return GL_ELEMENT_ARRAY_BUFFER_BINDING;
+        case GL_COPY_READ_BUFFER: return GL_COPY_READ_BUFFER_BINDING;
+        case GL_COPY_WRITE_BUFFER: return GL_COPY_WRITE_BUFFER_BINDING;
+        case GL_PIXEL_PACK_BUFFER: return GL_PIXEL_PACK_BUFFER_BINDING;
+        case GL_PIXEL_UNPACK_BUFFER: return GL_PIXEL_UNPACK_BUFFER_BINDING;
+        case GL_TRANSFORM_FEEDBACK_BUFFER: return GL_TRANSFORM_FEEDBACK_BUFFER_BINDING;
+        case GL_UNIFORM_BUFFER: return GL_UNIFORM_BUFFER_BINDING;
+        default: return GL_NONE;
+        }
+    };
+    const GLenum readBinding = binding(src), writeBinding = binding(dst);
+    if (!readBinding || !writeBinding) {
         event(0xffffffffu);
         return;
     }
     Packet record(0x9d, src, dst, int64_t(from), int64_t(to), int64_t(n));
-    const GLint a = state(src), b = state(dst);
-    if (!a || !b || (mapped.address && (mapped.target == src || mapped.target == dst))) {
+    const GLint a = state(readBinding), b = state(writeBinding);
+    GLint readMapped = 0, writeMapped = 0;
+    if (a && b && mapped.address) {
+        auto query = gl<decltype(&glGetBufferParameteriv)>("glGetBufferParameteriv");
+        query(src, GL_BUFFER_MAPPED, &readMapped);
+        query(dst, GL_BUFFER_MAPPED, &writeMapped);
+    }
+    if (!a || !b || readMapped || writeMapped) {
         record.fields(uint64_t(1), uint32_t(GL_INVALID_OPERATION));
         return;
     }
