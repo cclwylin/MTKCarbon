@@ -1,0 +1,175 @@
+{
+  "scope": "Native Vulkan only. Each test repeated in a separate process with and without Gallium tracing. Independent repetitions are excluded from the main totals.",
+  "device": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "batch": "binding_model/00048427.json.gz",
+  "cases": [
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_different_sets",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_pc_first",
+      "native": "Fail",
+      "trace_on": "Fail",
+      "trace_off": "Fail",
+      "mismatches": [
+        {
+          "index": 4,
+          "expected": 100,
+          "actual": 0
+        },
+        {
+          "index": 5,
+          "expected": 200,
+          "actual": 0
+        },
+        {
+          "index": 6,
+          "expected": 300,
+          "actual": 0
+        },
+        {
+          "index": 7,
+          "expected": 400,
+          "actual": 0
+        }
+      ]
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_pc_first_different_sets",
+      "native": "Fail",
+      "trace_on": "Fail",
+      "trace_off": "Fail",
+      "mismatches": [
+        {
+          "index": 4,
+          "expected": 100,
+          "actual": 0
+        },
+        {
+          "index": 5,
+          "expected": 200,
+          "actual": 0
+        },
+        {
+          "index": 6,
+          "expected": 300,
+          "actual": 0
+        },
+        {
+          "index": 7,
+          "expected": 400,
+          "actual": 0
+        }
+      ]
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_pc_first_single_layout",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_separate_offsets",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_separate_offsets_different_sets",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_separate_offsets_pc_first",
+      "native": "Fail",
+      "trace_on": "Fail",
+      "trace_off": "Fail",
+      "mismatches": [
+        {
+          "index": 8,
+          "expected": 100,
+          "actual": 0
+        },
+        {
+          "index": 9,
+          "expected": 200,
+          "actual": 0
+        },
+        {
+          "index": 10,
+          "expected": 300,
+          "actual": 0
+        },
+        {
+          "index": 11,
+          "expected": 400,
+          "actual": 0
+        }
+      ]
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_separate_offsets_pc_first_different_sets",
+      "native": "Fail",
+      "trace_on": "Fail",
+      "trace_off": "Fail",
+      "mismatches": [
+        {
+          "index": 8,
+          "expected": 100,
+          "actual": 0
+        },
+        {
+          "index": 9,
+          "expected": 200,
+          "actual": 0
+        },
+        {
+          "index": 10,
+          "expected": 300,
+          "actual": 0
+        },
+        {
+          "index": 11,
+          "expected": 400,
+          "actual": 0
+        }
+      ]
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_separate_offsets_pc_first_single_layout",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_separate_offsets_single_layout",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    },
+    {
+      "case": "dEQP-VK.binding_model.dynamic_offset.two_pipelines_single_layout",
+      "native": "Pass",
+      "trace_on": "Pass",
+      "trace_off": "Pass",
+      "mismatches": []
+    }
+  ]
+}
