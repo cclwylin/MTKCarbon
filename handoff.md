@@ -16,6 +16,14 @@ Vulkan 有 4 例原廠錄製失敗、0 例原廠播放未實作。均保留 `cro
 
 <!-- deqp-report-end -->
 
+### 2026-12-21 08:49:58 台灣時間，GLES 第 57 批仍暫停
+
+08:47 續跑後，`debug.negative_coverage.callbacks.buffer.flush_mapped_buffer_range` 出現錄放錯誤。保留 `$WORK/repair-request.json`、原批 54 列和 `$WORK/resumed/gles-debug-flush-map/original`。四個工作均已退出，沒有鎖占用，階段為 `repair`。目前原生已查 385,259，交叉已查 58,429，雙向相同 53,717。相較上方正式快照分別增加 3,096、405、345 例，留待下次正式報告統計。
+
+- 原生單例與原廠錄製時的 dEQP 都通過。PVRCarbon 2026 R2 產出的外部資料段宣告長度超出實際資料，MTK 讀入時回報 `truncated external write`。未變更長度檢查，未將不完整資料送交播放器。原廠錄檔只保留於工作區，未提交。
+- [MTK 端修正 237ca97](https://github.com/cclwylin/MTKCarbon/commit/237ca976287e4752af2ea3e46b12b990568d2fcf) 保留預期失敗的顯式 flush 指令及帶正負號的參數，不把失敗長度當作上傳位元組數。單獨重跑 MTK 錄製時應用程式通過，從產生緩衝區到刪除共 19 筆指令在新 Mesa pbuffer 驗證，9 次預期驅動錯誤均符合。[獨立驗證](reports/gles31-debug-flush.json)沒有影像讀回，不算雙向或單向。合併後 `make test` 通過 270 項 Python 測試和兩個 C++ 測試程式。
+- 原廠錄至 MTK 播仍缺少可完整解析的錄檔。下一輪先確認原廠對這項負向測試的錄製支援。未解決前保留暫停記號，不覆寫原批，不新增例外。
+
 ### 2026-12-21 08:00 台灣時間的回歸修正
 
 - **07:58 暫停，08:04 恢復。** GLES 第 51 批首個異常為 `geometry_shading.query.geometry_linked_vertices_out`。原廠錄檔在 `glGetProgramiv` 回報預期的 `GL_INVALID_OPERATION` 時沒有輸出陣列。MTK 把錯誤碼與下一筆指令誤讀成長度。[修正 de11d65](https://github.com/cclwylin/MTKCarbon/commit/de11d657a5017f3ce25e87267d6c25d92727a4f8) 核對幾何程式查詢值、驅動錯誤和後續的 `glGetError` 指令，也補齊 framebuffer 分層與多重取樣配置。原例重試保留 `NoReference`。延伸測試確認 sample shading 需要 GLSL ES 3.20，交叉環境保留該組的原生擴充，錄製端補記啟用狀態、最小取樣率與多重取樣紋理儲存。[47 例獨立對照](reports/gles31-geometry-sampling.json.gz)含 39 例無讀回與 8 例繪圖。修正前被拒絕的 7 份幾何查詢錄檔均已完整播放，繪圖 40 張影像共 2,621,440 bytes，兩向與 MTK 自播均符合原生。
