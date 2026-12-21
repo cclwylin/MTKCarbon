@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef GL_TEXTURE_BUFFER
+#define GL_TEXTURE_BUFFER 0x8C2A
+#endif
+
 static __eglMustCastToProperFunctionPointerType next(const char *name) {
     PFNEGLGETPROCADDRESSPROC lookup = dlsym(RTLD_NEXT, "eglGetProcAddress");
     if (!lookup)
@@ -76,6 +80,20 @@ void *glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
                 exit(EXIT_FAILURE);
             append(p, (size_t)length, target, 0, 0, 0, 0);
         }
+    }
+    // An image store can write through a texture buffer. Observe the actual
+    // read-only mapping, never the upload or any bytes embedded in the trace.
+    if (target == GL_TEXTURE_BUFFER && access == GL_MAP_READ_BIT && getenv("WATCH_SSBO")) {
+        GLint flags = -1, start = -1, size = -1;
+        PFNGLGETBUFFERPARAMETERIVPROC query = (PFNGLGETBUFFERPARAMETERIVPROC)next("glGetBufferParameteriv");
+        query(target, GL_BUFFER_ACCESS_FLAGS, &flags);
+        query(target, GL_BUFFER_MAP_OFFSET, &start);
+        query(target, GL_BUFFER_MAP_LENGTH, &size);
+        if (!p || offset < 0 || length <= 0 || flags != GL_MAP_READ_BIT ||
+            start != offset || size != length)
+            exit(EXIT_FAILURE);
+        fprintf(stderr, "mapped %04x %d %d %x\n", target, start, size, flags);
+        append(p, (size_t)length, target, 0, 0, 0, 0);
     }
     if ((target == GL_SHADER_STORAGE_BUFFER || target == GL_ATOMIC_COUNTER_BUFFER) &&
         (access & GL_MAP_READ_BIT) && length > 0)

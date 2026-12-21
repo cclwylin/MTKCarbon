@@ -95,11 +95,13 @@ class BufferReadTests(unittest.TestCase):
 
     def probe(self, *, native=LOG, vendor=LOG, corrupt=None, method="sub_data", corrupt_index=-1):
         def invoke(path, command, env, timeout, log, **kwargs):
-            self.assertEqual(env["MTK_GLES_BUFFER_READ"], "1")
+            if method != "texture":
+                self.assertEqual(env["MTK_GLES_BUFFER_READ"], "1")
             stage = log.removesuffix(".log")
             message = ""
             if stage in ("typed_observer", "pvr_play"):
-                self.assertEqual(env["WATCH_BUFFER_READ"], "1")
+                if method != "texture":
+                    self.assertEqual(env["WATCH_BUFFER_READ"], "1")
                 message = native if stage == "typed_observer" else (
                     "File loading has finished (0 errors)\n" + vendor + "PVRCarbon|Finished\n"
                 )
@@ -121,8 +123,26 @@ class BufferReadTests(unittest.TestCase):
                 patch("gles_coverage.observed", lambda path, env, name: env.copy()), \
                 patch("gles_coverage.vendor_ssbo", lambda path, env: env.copy()):
             args = SimpleNamespace(work=tmp, suite=Path(tmp), pvr=Path(tmp), egl="", gles="", timeout=1)
+            if method == "texture":
+                return cross(args, "dEQP-GLES31.functional.image_load_store.buffer.store.rgba32f")
             prefix = READ_WRITE if method == "read_write" else PREFIX.replace("sub_data", method)
             return cross(args, prefix + "pixel_pack_partial")
+
+    def test_texture_map_requires_live_bytes_and_matching_layout(self):
+        valid = "mapped 8c2a 0 501 1\nreadback 8c2a 501\n"
+        row = self.probe(native=valid, vendor=valid, method="texture")
+        self.assertEqual(row["cross"], "Both")
+        self.assertEqual(row["texture_buffer_bytes"], 501)
+        self.assertEqual(row["native_maps"], row["pvr_play_maps"])
+        for wrong in (valid.splitlines()[1], valid.replace("501 1", "501 3"),
+                      valid.replace("501 1", "502 1"), valid + valid):
+            self.assertNotIn("reads", self.probe(native=wrong, vendor=valid, method="texture"))
+            self.assertNotEqual(self.probe(native=valid, vendor=wrong, method="texture")["cross"], "Both")
+        for wrong in (valid.replace(" 0 ", " 1 "), valid.replace("8c2a", "90d2")):
+            self.assertNotEqual(self.probe(native=valid, vendor=wrong, method="texture")["cross"], "Both")
+        for stage in ("typed", "mtk_live", "mtk_play", "pvr_play"):
+            self.assertNotEqual(self.probe(native=valid, vendor=valid, method="texture",
+                                           corrupt=stage)["cross"], "Both")
 
     def test_read_write_requires_both_reads_and_exact_middle_mapping(self):
         read = "mapped 88eb 0 1019 1\nreadback 88eb 1019\n"

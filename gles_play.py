@@ -2228,14 +2228,26 @@ class Player:
         else:
             c.fn("glTexBuffer", "uuu")(target, internal, c.buffers[key])
 
-    def texture_buffer_upload(self, offset, length, access, token, initial):
-        """A dEQP texture buffer map modifies an input. It is not an image readback."""
+    def texture_buffer_map(self, offset, length, access, token, initial):
+        """Only a read-only texture buffer map produces a compute readback."""
         s, c = self.s, self.ctx
         target = 0x8C2A
         key = c.bindings.get(target)
         require(key and token and key in c.buffers and c.binding(target) == c.buffers[key]
-                and offset + length <= c.buffer_sizes.get(key, 0)
-                and (access == 3 or (access & 2 and not access & ~0x2E))
+                and offset + length <= c.buffer_sizes.get(key, 0),
+                "invalid texture buffer mapping")
+        if access == 1:
+            # PVR may embed the mapped bytes. Only the replay driver can
+            # supply the result of the preceding image stores.
+            require(len(initial) in (0, length), "invalid texture buffer read extent")
+            require(sum(map(len, self.ssbo)) + length <= 256 << 20,
+                    "storage output exceeds limit")
+            c.fn("glMemoryBarrier", "u")(0x200)  # GL_BUFFER_UPDATE_BARRIER_BIT
+            actual = self.replay_map_pair(target, offset, length, access, check_unmap=False)
+            self.ssbo.append(actual)
+            self.mixed = True
+            return
+        require((access == 3 or (access & 2 and not access & ~0x2E))
                 and (not initial or (access == 3 and len(initial) == length)),
                 "invalid texture buffer mapping")
         # The CTS checks for errors between mapping and unmapping. No GL
@@ -4310,7 +4322,7 @@ class Player:
             # Consume its extent only. Return bytes from the replay device.
             captured = s.blob()
             if target == 0x8C2A:
-                return self.texture_buffer_upload(offset, length, access, _token, captured)
+                return self.texture_buffer_map(offset, length, access, _token, captured)
             if os.getenv("MTK_GLES_BUFFER_READ") == "1":
                 return self.read_uploaded_buffer(target, offset, length, access, _token, captured)
             if access == 3:

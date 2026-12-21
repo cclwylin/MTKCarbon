@@ -1,4 +1,4 @@
-"""ES 3.2 buffer textures, mapped uploads and scalar level queries."""
+"""ES 3.2 buffer textures, mapped uploads, readbacks and scalar level queries."""
 
 import ctypes as C
 import struct
@@ -18,6 +18,8 @@ class TextureBufferReplayTests(unittest.TestCase):
         self.live = {0x8C2C: 31, 0x919F: 16, TARGET: 81}
         self.player = Player.__new__(Player)
         self.player.current = 1
+        self.player.ssbo = []
+        self.player.mixed = False
         self.player.ctx = SimpleNamespace(
             context=1, check=Mock(), binding=self.live.get, bindings={TARGET: 7},
             textures={3: 31}, buffers={7: 81}, buffer_sizes={7: 128}, mapped=None,
@@ -75,6 +77,44 @@ class TextureBufferReplayTests(unittest.TestCase):
             self.calls["glUnmapBuffer"].assert_called_once_with(TARGET)
             self.assertEqual(self.player.ctx.buffer_data[7][4:8], b"1234")
             self.assertNotIn(7, self.player.ctx.index_bounds)
+            self.assertEqual(self.player.ssbo, [])
+
+    def read_map(self, captured=b"", *, offset=8, token=1, unmap=0x02000311,
+                 target=TARGET, upload=b"", status=1, live_status=1):
+        storage = C.create_string_buffer(b"live")
+        self.calls["glMapBufferRange"] = Mock(return_value=C.addressof(storage))
+        self.calls["glUnmapBuffer"] = Mock(return_value=live_status)
+        check = struct.pack("<IQI", 0x0200003C, 0, 0) if captured else b""
+        self.call(0xCF, struct.pack("<IqqIQQQ", TARGET, offset, 4, 1, 0, token, len(captured))
+                  + captured + bytes(-len(captured) % 4) + check
+                  + struct.pack("<IIQ", unmap, target, len(upload)) + upload
+                  + struct.pack("<QI", 0, status))
+
+    def test_read_map_uses_live_output_for_vendor_and_mtk_packets(self):
+        for captured, unmap in ((b"file", 0x02000311), (b"", 0x020000EE)):
+            self.read_map(captured, unmap=unmap)
+            self.calls["glMapBufferRange"].assert_called_once_with(TARGET, 8, 4, 1)
+            self.calls["glUnmapBuffer"].assert_called_once_with(TARGET)
+        self.assertTrue(self.player.mixed)
+        self.assertEqual(self.player.ssbo, [b"live", b"live"])
+        self.assertEqual(self.player.ctx.buffer_data[7], bytearray(128))
+
+    def test_invalid_read_map_or_unmap_never_maps_live_buffer(self):
+        for options in (dict(token=0), dict(offset=125), dict(captured=b"bad"),
+                        dict(target=0x8892), dict(upload=b"data"), dict(status=0)):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.read_map(**options)
+            self.calls["glMapBufferRange"].assert_not_called()
+        self.live[TARGET] = 82
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            self.read_map()
+        self.calls["glMapBufferRange"].assert_not_called()
+        self.assertEqual(self.player.ssbo, [])
+
+    def test_failed_live_unmap_discards_readback(self):
+        with self.assertRaisesRegex(ValueError, "unmap failed"):
+            self.read_map(live_status=0)
+        self.assertEqual(self.player.ssbo, [])
 
     def test_changed_mapped_bytes_and_invalid_extents_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "input differs"):

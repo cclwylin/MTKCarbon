@@ -113,6 +113,28 @@ class RepairTests(unittest.TestCase):
             self.original = gzip.compress(json.dumps([*self.rows[:2], dict(self.bad, **old)]).encode())
             self.assertEqual(self.recheck(repaired)[-1], dict(self.bad, **old))
 
+    def test_texture_store_retry_only_recovers_the_missing_read_map(self):
+        name = "dEQP-GLES31.functional.image_load_store.buffer.store.rgba32f"
+        repaired = self.map_retry(name=name, mtk_live_sha256="a" * 64, mtk_record="Pass",
+                                  pvr_record="Pass", pvr_to_mtk_result="RejectedReplayCall",
+                                  mtk_play_reason="MTKCarbon: GLES offset 0xdb50, opcode 0x20000cf: "
+                                                  "invalid texture buffer mapping")
+        del self.bad["mtk_play_sha256"]
+        self.original = gzip.compress(json.dumps(self.rows).encode())
+        maps = [["8c2a", "0", "1024", "1"]]
+        reads = [["8c2a", 1024]]
+        repaired.update(native_maps=maps, pvr_play_maps=maps, reads=reads, pvr_play_reads=reads)
+        self.assertEqual(self.recheck(repaired), [*self.rows[:2], repaired])
+        for change in (dict(mtk_play_sha256="b" * 64), dict(pvr_play_maps=[]),
+                       dict(reads=[["8c2a", 512]], pvr_play_reads=[["8c2a", 512]]),
+                       dict(native_maps=[["8c2a", "1", "1024", "1"]])):
+            self.assertEqual(self.recheck(dict(repaired, **change)), self.rows)
+        for change in (dict(mtk_live_sha256="b" * 64), dict(mtk_play_reason="unrelated"),
+                       dict(pvr_play_sha256="b" * 64), dict(reads=[["90d2", 1024]])):
+            original = [*self.rows[:2], dict(self.bad, **change)]
+            self.original = gzip.compress(json.dumps(original).encode())
+            self.assertEqual(self.recheck(repaired), original)
+
     def test_map_retry_rejects_mismatches_even_when_both_claimed(self):
         repaired = self.map_retry()
         maps = repaired["native_maps"]

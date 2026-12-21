@@ -350,7 +350,7 @@ def typed_layout(log):
     """Preserve the ordered byte counts and read rectangles of the GL observer."""
     reads, regions = [], []
     for match in re.finditer(
-        r"readback (90d2|92c0|8d99|1406|1404|1403|1908|8892|8893|8f36|8f37|88eb|88ec|8c8e|8a11) "
+        r"readback (90d2|92c0|8c2a|8d99|1406|1404|1403|1908|8892|8893|8f36|8f37|88eb|88ec|8c8e|8a11) "
         r"(\d+)(?: (\d+) (\d+) (\d+) (\d+))?", log
     ):
         tag, size, *rect = match.groups()
@@ -864,10 +864,15 @@ def cross(args, name):
             status = program("typed_observer", cmd, extra)
             log = (path / "typed_observer.log").read_text(errors="replace")
             shapes, typed_regions = typed_layout(log)
-            if state_maps or buffer_read:
+            texture_reads = [(tag, n) for tag, n in shapes if tag == "8c2a"]
+            if state_maps or buffer_read or texture_reads:
                 map_pattern = r"mapped ([0-9a-f]+) (\d+) (\d+) ([0-9a-f]+)"
                 access = re.findall(map_pattern, log)
                 row["native_maps"] = access
+                if texture_reads and [(tag, int(n), flag) for tag, _, n, flag in access] != [
+                    (tag, n, "1") for tag, n in texture_reads
+                ]:
+                    shapes = []
             if buffer_read:
                 if access != buffer_map_sequence(name) or shapes != buffer_map_reads(name):
                     shapes = []
@@ -895,6 +900,7 @@ def cross(args, name):
                 for tag, label in (
                     ("90d2", "ssbo"),
                     ("92c0", "atomic"),
+                    ("8c2a", "texture_buffer"),
                     ("8d99", "rgba32ui"),
                     ("1406", "rgba32f"),
                     ("1404", "rgba32i"),
@@ -1139,7 +1145,7 @@ def cross(args, name):
                 if "reads" in row:
                     shapes, regions = typed_layout(log)
                     row["pvr_play_reads"] = shapes
-                    if state_maps or buffer_read:
+                    if state_maps or buffer_read or texture_reads:
                         row["pvr_play_maps"] = re.findall(map_pattern, log)
                         if row["pvr_play_maps"] != row["native_maps"]:
                             row["mtk_to_pvr"] = "WrongMapState"
@@ -1313,7 +1319,7 @@ def summarize(group, total, rows):
             f"matched_{kind}_bytes": sum(
                 r.get(f"{kind}_bytes", 0) for r in rows if r.get("cross") == "Both"
             )
-            for kind in ("rgba32ui", "rgba32i", "rgba32f", "rgba16", "rgba8")
+            for kind in ("texture_buffer", "rgba32ui", "rgba32i", "rgba32f", "rgba16", "rgba8")
         },
         "pvr_record": sum("pvr_bytes" in r for r in rows),
         "mtk_record": sum("mtk_bytes" in r for r in rows),
@@ -1390,7 +1396,7 @@ def describe(summary, totals, stages):
             "",
             (
                 "缺少比對基準的 {no_reference} 例中，{no_readback} 例通過觀測執行但沒有讀回，{observer_nonpass} 例在觀測環境中未通過或未完成。"
-                "雙向一致的 SSBO 共 {matched_ssbo_bytes} 位元組，原子計數器 {matched_atomic_bytes} 位元組，RGBA32UI {matched_rgba32ui_bytes} 位元組，RGBA32I {matched_rgba32i_bytes} 位元組，RGBA32F {matched_rgba32f_bytes} 位元組，RGBA16 {matched_rgba16_bytes} 位元組，混合格式中的 RGBA8 {matched_rgba8_bytes} 位元組。影像數欄只計純 RGBA8 或 BGRA8。任一方向有相同長度但內容不一致的測例共 {byte_mismatch} 例。"
+                "雙向一致的 SSBO 共 {matched_ssbo_bytes} 位元組，原子計數器 {matched_atomic_bytes} 位元組，紋理緩衝區 {matched_texture_buffer_bytes} 位元組，RGBA32UI {matched_rgba32ui_bytes} 位元組，RGBA32I {matched_rgba32i_bytes} 位元組，RGBA32F {matched_rgba32f_bytes} 位元組，RGBA16 {matched_rgba16_bytes} 位元組，混合格式中的 RGBA8 {matched_rgba8_bytes} 位元組。影像數欄只計純 RGBA8 或 BGRA8。任一方向有相同長度但內容不一致的測例共 {byte_mismatch} 例。"
             ).format(**totals),
             "",
             "### 兩個方向的結果分類",

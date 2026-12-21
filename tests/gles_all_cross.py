@@ -115,25 +115,41 @@ def evaluate(args, name, build):
     return row
 
 
+# This old checkpoint predates typed GL_TEXTURE_BUFFER observations. Its
+# missing layout can be recovered from the original 64 RGBA32F texels.
+TEXTURE_STORE = "dEQP-GLES31.functional.image_load_store.buffer.store.rgba32f"
+
+
 def verified_map_retry(before, after):
     """Recover a missing read layout only from the original bytes and both map traces."""
     name = before["name"]
-    read = buffer_read_map(name)
     ref = before.get("reference_sha256")
-    # A rejected read/write map stopped the old player before either
-    # readback could be published. Keep the original native bytes mandatory.
-    rejected = (name.startswith(BUFFER_READ_WRITE_PREFIX) and "mtk_play_sha256" not in before
-                and before.get("observed") == before.get("pvr_record") == "Pass"
-                and before.get("pvr_to_mtk_result") == "RejectedReplayCall"
-                and re.fullmatch(r"MTKCarbon: GLES offset 0x[0-9a-f]+, opcode 0x20000cf: unsupported storage map",
-                                 before.get("mtk_play_reason", "")))
-    if (not read or not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
-            or (not rejected and before.get("mtk_play_sha256") != ref) or before.get("images") != 0
-            or "native_maps" in before or "reads" in before):
+    if (not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
+            or before.get("images") != 0 or "native_maps" in before or "reads" in before):
         return False
     # The checkpoint and the new evaluation have both been JSON-serialized.
-    maps = [list(entry) for entry in buffer_map_sequence(name)]
-    reads = [list(entry) for entry in buffer_map_reads(name)]
+    if name == TEXTURE_STORE:
+        if (before.get("mtk_live_sha256") != ref or before.get("mtk_record") != "Pass"
+                or "mtk_play_sha256" in before or "pvr_play_sha256" in before):
+            return False
+        maps = [["8c2a", "0", "1024", "1"]]
+        reads = [["8c2a", 1024]]
+        reason = "invalid texture buffer mapping"
+    else:
+        if not buffer_read_map(name):
+            return False
+        maps = [list(entry) for entry in buffer_map_sequence(name)]
+        reads = [list(entry) for entry in buffer_map_reads(name)]
+        reason = "unsupported storage map" if name.startswith(BUFFER_READ_WRITE_PREFIX) else None
+    # A rejected map stops playback before the readback can be published.
+    # Accept missing bytes only for that precise error and a stable source.
+    if before.get("mtk_play_sha256") != ref and not (
+            reason and "mtk_play_sha256" not in before
+            and before.get("observed") == before.get("pvr_record") == "Pass"
+            and before.get("pvr_to_mtk_result") == "RejectedReplayCall"
+            and re.fullmatch(r"MTKCarbon: GLES offset 0x[0-9a-f]+, opcode 0x20000cf: " + reason,
+                             before.get("mtk_play_reason", ""))):
+        return False
     return (
         after.get("cross") == "Both" and after.get("reference") == "Comparable"
         and all(after.get(k) == "Pass" for k in ("observed", "typed_observer", "pvr_record", "mtk_record"))
@@ -173,8 +189,8 @@ def retry_batch(path, history, run, stopping):
                       "typed_rectangles", "read_format")
         )
         if (before.get("reference") == "UnverifiedReadback"
-                and name.startswith((BUFFER_READ_PREFIX + "map_write.", BUFFER_WRITE_READ_PREFIX,
-                                     BUFFER_READ_WRITE_PREFIX))):
+                and (name == TEXTURE_STORE or name.startswith((
+                    BUFFER_READ_PREFIX + "map_write.", BUFFER_WRITE_READ_PREFIX, BUFFER_READ_WRITE_PREFIX)))):
             same_ref &= verified_map_retry(before, after)
         elif before.get("reference_sha256"):
             same_ref &= before.get("reads") == after.get("reads")
