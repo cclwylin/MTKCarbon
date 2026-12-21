@@ -58,6 +58,7 @@ BUILD_FILES = (
     "tests/gles_coverage.py",
     "tests/ssbo.c",
     "tests/gles_draw_buffers.c",
+    "tests/gles_feedback_arrays.c",
     "tests/gles_flush_probe.py",
     "tests/gles_all_cross.py",
     "tests/regression_pause.py",

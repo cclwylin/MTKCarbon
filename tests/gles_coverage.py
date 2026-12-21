@@ -620,6 +620,10 @@ def cross_environment(name):
                     r"(?:invalid_program|incompatible_type|invalid_location)|(?:fv|iv|uiv|_matrixfv)_invalid_count)",
                     name):
         env["MTK_GLES_UNIFORM_PROBE"] = "1"
+    if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                    r"\.shader\.((gen|delete)_transform_feedbacks|(begin|end|bind|pause|resume)_transform_feedback"
+                    r"|get_transform_feedback_varying|transform_feedback_varyings)", name):
+        env["MTK_GLES_SHADER_PROBE"] = env["MTK_GLES_FEEDBACK_PROBE"] = "1"
     if name.startswith("dEQP-GLES31.functional.debug.negative_coverage.") and ".texture." in name:
         # Keep the native ES 3.2 cube-array target. Dropping to 3.1 rejects
         # the target before the driver can validate the ETC2 image size.
@@ -864,21 +868,30 @@ def cross(args, name):
                 "invalidate_framebuffer": ("glInvalidateFramebuffer", 1),
                 "invalidate_sub_framebuffer": ("glInvalidateSubFramebuffer", 4),
             }.get(name.rsplit(".", 1)[-1])
+        feedback_probe = env.get("MTK_GLES_FEEDBACK_PROBE") == "1"
+        if feedback_probe:
+            null_probe = {
+                "delete_transform_feedbacks": ("glDeleteTransformFeedbacks", 1),
+                "transform_feedback_varyings": ("glTransformFeedbackVaryings", 2),
+            }.get(name.rsplit(".", 1)[-1])
         if null_probe:
             # PVRCarbon 2026 R2 cannot finish recording with a non-null array
-            # for n=-1. Preserve every call, count and driver error. Only the
+            # for n=-1 or one past the varying limit. Only the
             # vendor recorder sees NULL for the unused array in this probe.
+            source = "gles_feedback_arrays.c" if feedback_probe else "gles_draw_buffers.c"
             proxy = path / "draw_buffers"
             proxy.mkdir()
             lib = proxy / "libEGL.so"
             subprocess.run([
                 os.getenv("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic",
-                Path(__file__).with_name("gles_draw_buffers.c"), "-o", lib,
+                Path(__file__).with_name(source), "-o", lib,
                 "-ldl", "-Wl,--no-as-needed", "-l:libGLESv2.so.2", "-l:libEGL.so.1",
             ], check=True)
             (proxy / "libGLESv2.so").symlink_to(lib)
             settings.update(LD_PRELOAD=str(lib), LD_LIBRARY_PATH=f"{proxy}:" + settings["LD_LIBRARY_PATH"])
-            if null_probe[0] == "glDrawBuffers":
+            if feedback_probe:
+                row["pvr_null_unused_feedback_arrays"] = null_probe[1]
+            elif null_probe[0] == "glDrawBuffers":
                 row["pvr_null_unused_draw_buffer_array"] = True
             else:
                 row["pvr_null_unused_attachment_array"] = True
@@ -891,8 +904,12 @@ def cross(args, name):
         if status == "Pass" and null_probe:
             api, expected_count = null_probe
             log = (path / "pvr_record.log").read_text(errors="replace")
-            if (log.count(f"{api}(-1) unused array set to NULL") != expected_count
-                    or log.count("unused array set to NULL") != expected_count):
+            if api == "glTransformFeedbackVaryings":
+                counts = re.findall(r"glTransformFeedbackVaryings\((-?\d+)\) unused array set to NULL", log)
+                verified = len(counts) == 2 and counts[0] == "-1" and int(counts[1]) >= 5
+            else:
+                verified = log.count(f"{api}(-1) unused array set to NULL") == expected_count
+            if not verified or log.count("unused array set to NULL") != expected_count:
                 status = row["pvr_record"] = "UnverifiedBufferProbe"
         if flush_probe and status == "Pass":
             calls = path / "pvr.0000.parts" / "0.calls.pvrcbn.part"

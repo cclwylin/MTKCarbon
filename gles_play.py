@@ -912,6 +912,10 @@ class Player:
             else:
                 args = [s.get(t if t in ("i", "f") else "I") for t in fmt]
             errors = s.get("Q")
+            if errors and op in (0x8F, 0xA9, 0xD0, 0xD5):
+                require(errors == 1, "invalid transform feedback error count")
+                self.rejected_feedback(op, "gl" + name, fmt, args)
+                return
             if errors and op in (0, 0x35, 90):
                 # A failed pixel-store call must leave the unpack state intact.
                 expected = s.get()
@@ -1390,20 +1394,35 @@ class Player:
             c.fn("glGetProgramInterfaceiv", "uuup")(c.objects[program], interface, pname, C.byref(value))
             require(bytes(value) == expected, "program interface value differs")
         elif op in (0xDE, 0xC4):
-            key, n, ptr, count = s.get("IIQQ")
-            require(
-                key in c.objects and ptr and 0 < n <= 256 and count == n,
-                "shader name list",
-            )
+            key, n, ptr = s.get("IiQ")
+            require(key in c.objects and (ptr or op == 0xDE), "shader name list")
             labels = []
-            for _ in range(count):
-                require(s.get("Q"), "missing varying name")
-                labels.append(s.blob(limit=4096))
+            if ptr:
+                require(0 < n <= 256 and s.get("Q") == n, "shader name list")
+                for _ in range(n):
+                    require(s.get("Q"), "missing varying name")
+                    labels.append(s.blob(limit=4096))
             if op == 0xDE:
-                c.fn("glTransformFeedbackVaryings", "uipu")(
-                    c.objects[key], count, (C.c_char_p * n)(*labels), s.get()
-                )
-                s.take(8)
+                mode, errors = s.get("IQ")
+                obj = c.objects[key]
+                args = (obj, n, (C.c_char_p * n)(*labels) if ptr else None, mode)
+                if errors:
+                    require(errors == 1, "invalid varying error count")
+                    program = c.fn("glIsProgram", "u", B)(obj)
+                    if not ptr:
+                        # A rejected count carries no string array or length field.
+                        require(program and ((n == -1 and mode == 0x8C8C)
+                                             or (mode == 0x8C8D and n == c.binding(0x8C8B) + 1)),
+                                "invalid varying count probe")
+                        expected = 0x501
+                    else:
+                        require(labels == [b"gl_Position"] and mode == (0 if program else 0x8C8C),
+                                "invalid varying mode or object probe")
+                        expected = 0x500 if program else 0x502 if c.fn("glIsShader", "u", B)(obj) else 0x501
+                    self.probe_error_query("glTransformFeedbackVaryings", "uipu", args, expected)
+                    return
+                require((ptr or n == 0) and mode in (0x8C8C, 0x8C8D), "invalid varying list or mode")
+                c.fn("glTransformFeedbackVaryings", "uipu")(*args)
             else:
                 out = s.get("Q")
                 s.take(8)
@@ -1843,11 +1862,11 @@ class Player:
         else:
             c.fn(name, fmt)(target, pname, arg)
 
-    def sampler_error(self, name, fmt, args, expected):
+    def probe_error_query(self, name, fmt, args, expected):
         s = self.s
         require(s.get() == expected and
                 s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
-                "inconsistent sampler probe error")
+                f"inconsistent {name} probe error")
         self.buffer_probe_error(name, fmt, args, expected)
 
     def sampler_parameter(self, op):
@@ -1902,7 +1921,7 @@ class Player:
             obj = 0xFFFFFFFE
             require(obj not in c.samplers.values() and not c.fn("glIsSampler", "u", B)(obj),
                     "sampler probe name already in use")
-        self.sampler_error(name, fmt, (obj, param, arg), 0x500 if known else 0x502)
+        self.probe_error_query(name, fmt, (obj, param, arg), 0x500 if known else 0x502)
 
     def bind_generated_object(self, op):
         """Replay bindings for which a nonzero name must first be generated."""
@@ -1924,7 +1943,18 @@ class Player:
             # name. Require both the recorded failure and a real driver error.
             require(errors == 1, f"unexpected recorded {fn} error count")
             if op == 0x92 and key in objects and args == [c.binding(0x8B4D)]:
-                self.sampler_error(fn, fmt, (args[0], objects[key]), 0x501)
+                self.probe_error_query(fn, fmt, (args[0], objects[key]), 0x501)
+                return
+            if op == 0x93 and key in objects:
+                bound = c.binding(0x8E25)
+                if args == [0xFFFFFFFF]:
+                    code = 0x500
+                else:
+                    require(args == [0x8E22] and c.binding(0x8E24) and not c.binding(0x8E23)
+                            and objects[key] != bound, "unexpected transform feedback bind error")
+                    code = 0x502
+                self.probe_error_query(fn, fmt, (args[0], objects[key]), code)
+                require(c.binding(0x8E25) == bound, "failed transform feedback bind changed binding")
                 return
             if op == 0x92 and args == [1] and key not in objects:
                 require(s.data[s.pos + 4:s.pos + 20] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
@@ -1943,11 +1973,17 @@ class Player:
                     f"inconsistent recorded {fn} error",
                 )
             # glIs* can be false for names reserved by glGen* but not bound.
-            # Never reuse such a name, or pass an archive ID to the driver.
+            # Mesa prints the rejected name in its debug log. For the feedback
+            # probes use the deleted local name or the explicit UINT_MAX sentinel.
             reserved = set(objects.values())
-            live = 0xFFFFFFFF
-            while live in reserved or live == key:
-                live -= 1
+            removed = getattr(c, "deleted_feedback", {}) if op == 0x93 else {}
+            if op == 0x93 and (key in removed or key == 0xFFFFFFFF):
+                live = removed.get(key, 0xFFFFFFFF)
+                require(live not in reserved, "feedback probe name reused")
+            else:
+                live = 0xFFFFFFFF
+                while live in reserved or live == key:
+                    live -= 1
             require(live > 0, "no unused object name")
             is_object = c.fn("glIs" + kind, "u", B)
             require(not is_object(live), "object name already in use")
@@ -2247,6 +2283,36 @@ class Player:
         actual = c.fn("glClientWaitSync", "puQ", U)(live, flags, timeout)
         require(actual in outcomes, "client wait failed")
 
+    def rejected_feedback(self, op, name, fmt, args):
+        c = self.ctx
+
+        def state():
+            return c.binding(0x8E24), c.binding(0x8E23), c.binding(0x8E25)
+
+        active, paused, bound = state()
+        code = 0x502
+        if op == 0x8F:  # glBeginTransformFeedback
+            if args == [0xFFFFFFFF]:
+                code = 0x500
+            elif active:
+                require(args == [0], "unexpected active feedback begin mode")
+            else:
+                require(args == [4], "unexpected rejected feedback mode")
+                program = c.binding(0x8B8D)
+                if program:
+                    varyings, buffer = I(-1), I(-1)
+                    c.fn("glGetProgramiv", "uup")(program, 0x8C83, C.byref(varyings))
+                    c.fn("glGetIntegeri_v", "uup")(0x8C8F, 0, C.byref(buffer))
+                    require(not varyings.value or not buffer.value, "valid feedback begin state")
+        elif op == 0xD0:
+            require(not active or paused, "unexpected feedback pause failure")
+        elif op == 0xD5:
+            require(not active or not paused, "unexpected feedback resume failure")
+        else:
+            require(not active, "unexpected feedback end failure")
+        self.probe_error_query(name, fmt, args, code)
+        require(state() == (active, paused, bound), "failed call changed transform feedback state")
+
     def feedback_varying(self):
         s, c = self.s, self.ctx
         program, index, limit, length_ptr, size_ptr, type_ptr, name_ptr, errors = s.get(
@@ -2258,10 +2324,22 @@ class Player:
             and 0 < limit <= 4096
             and size_ptr
             and type_ptr
-            and name_ptr
-            and not errors,
+            and name_ptr,
             "invalid transform feedback varying query",
         )
+        if errors:
+            require(errors == 1 and limit == 32 and length_ptr, "invalid varying query probe")
+            obj = c.objects[program]
+            if c.fn("glIsProgram", "u", B)(obj):
+                count = I(-1)
+                c.fn("glGetProgramiv", "uup")(obj, 0x8C83, C.byref(count))
+                require(index == count.value, "unexpected varying index")
+            else:
+                require(index == 0 and not c.fn("glIsShader", "u", B)(obj), "expected deleted program")
+            # The failed query has no output fields. Use local scratch storage.
+            args = (obj, index, limit, C.byref(I()), C.byref(I()), C.byref(U()), C.create_string_buffer(limit))
+            self.probe_error_query("glGetTransformFeedbackVarying", "uuipppp", args, 0x501)
+            return
         expected_length = s.blob(4, 4) if length_ptr else None
         expected_size = s.blob(4, 4)
         expected_type = s.blob(4, 4)
@@ -3240,10 +3318,10 @@ class Player:
                 objects, kind = c.textures, "Textures"
             generate = op in (49, 50, 51, 52, 0xAD, 0xAE, 0xAF, 0x101)
             n, p = s.get("IQ")
-            if op in (0xAE, 0xA0) and n == 0xFFFFFFFF:
-                require(bool(p) == generate and s.get("Q") == 1, "invalid negative sampler count")
-                name = "glGenSamplers" if generate else "glDeleteSamplers"
-                self.sampler_error(name, "ip", (-1, C.byref(U()) if generate else None), 0x501)
+            if op in (0xAE, 0xA0, 0xAF, 0xA2) and n == 0xFFFFFFFF:
+                require(bool(p) == generate and s.get("Q") == 1, "invalid negative object count")
+                name = ("glGen" if generate else "glDelete") + kind
+                self.probe_error_query(name, "ip", (-1, C.byref(U()) if generate else None), 0x501)
                 return
             if op in (28, 49, 29, 50, 31, 51, 33, 52) and n == 0xFFFFFFFF and not p:
                 require(s.get("QI") == (1, 0x501), "invalid negative buffer count error")
@@ -3263,6 +3341,9 @@ class Player:
                 values = (U * n)()
                 c.fn("glGen" + kind, "ip")(n, values)
                 objects.update(zip(ids, values, strict=True))
+                if op == 0xAF:
+                    for key in ids:
+                        getattr(c, "deleted_feedback", {}).pop(key, None)
             elif op == 0xA2:
                 # Failed deletion of active transform feedback preserves the
                 # object, its binding and the indexed buffer slots.
@@ -3270,12 +3351,13 @@ class Player:
                 errors = s.get("Q")
                 if errors:
                     require(
-                        errors == 1 and s.get() == 0x502 and n == 1 and values[0],
+                        errors == 1 and s.get() == 0x502 and n in (1, 2) and all(values)
+                        and len(set(values)) == n,
                         "invalid transform feedback deletion error",
                     )
-                    if s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
+                    if n == 2 or s.data[s.pos:s.pos + 4] == struct.pack("<I", 0x0200003C):
                         require(
-                            s.data[s.pos + 4:s.pos + 16] == struct.pack("<QI", 0, 0x502),
+                            s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
                             "inconsistent transform feedback deletion error",
                         )
                     require(
@@ -3294,6 +3376,7 @@ class Player:
                         "active transform feedback changed after failed deletion",
                     )
                     return
+                c.deleted_feedback = dict(zip(ids, values, strict=True))
                 for key in ids:
                     objects.pop(key, None)
                 c.feedback_slots = {

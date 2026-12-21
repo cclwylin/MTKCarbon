@@ -2845,19 +2845,83 @@ GL_EVENT(glEndQuery, (GLenum target), (target), recordGL(0xa8, target))
 GL_EVENT(glGetQueryObjectuiv, (GLuint id, GLenum pname, GLuint *out), (id, pname, out),
          if (commands() && out && pname == GL_QUERY_RESULT)
              Packet(0xbc, id, pname, token, noErrors, uint64_t(1), *out))
-GL_EVENT(glGenTransformFeedbacks, (GLsizei n, GLuint *ids), (n, ids), names(0xaf, n, ids, true))
+static bool feedbackProbe() {
+    return shaderProbe() && std::getenv("MTK_GLES_FEEDBACK_PROBE");
+}
+GL_EVENT(glGenTransformFeedbacks, (GLsizei n, GLuint *ids), (n, ids),
+         if (feedbackProbe() && n == -1 && ids) rejectShaderCall(0xaf, uint32_t(n), 1);
+         else names(0xaf, n, ids, true))
 GL_EVENT(glDeleteTransformFeedbacks, (GLsizei n, const GLuint *ids), (n, ids),
-         names(0xa2, n, ids, false))
+         if (feedbackProbe() && n == -1 && ids) rejectShaderCall(0xa2, uint32_t(n));
+         else if (feedbackProbe() && n == 2 && ids && state(GL_TRANSFORM_FEEDBACK_ACTIVE) &&
+                  GLuint(state(GL_TRANSFORM_FEEDBACK_BINDING)) == ids[0])
+             rejectShaderCall(0xa2, 2, ids[0], ids[1]);
+         else names(0xa2, n, ids, false))
 GL_EVENT(glBindTransformFeedback, (GLenum target, GLuint id), (target, id),
-         recordGL(0x93, target, id))
-GL_EVENT(glPauseTransformFeedback, (), (), recordGL(0xd0))
-GL_EVENT(glResumeTransformFeedback, (), (), recordGL(0xd5))
-GL_EVENT(glBeginTransformFeedback, (GLenum type), (type),recordGL(143,type))
-GL_EVENT(glEndTransformFeedback, (), (),recordGL(169))
+         if (feedbackProbe() && (target != GL_TRANSFORM_FEEDBACK ||
+                                (id && !gl<decltype(&glIsTransformFeedback)>("glIsTransformFeedback")(id)) ||
+                                (state(GL_TRANSFORM_FEEDBACK_ACTIVE) && !state(GL_TRANSFORM_FEEDBACK_PAUSED))))
+             rejectShaderCall(0x93, target, id);
+         else recordGL(0x93, target, id))
+
+// A failed state change leaves the previous state intact. Sample it before
+// dispatch, without consuming the GL error subsequently queried by dEQP.
+static bool invalidFeedbackState(unsigned op, GLenum mode) {
+    const bool active = state(GL_TRANSFORM_FEEDBACK_ACTIVE);
+    if (op == 0xa9) return !active;
+    if (op == 0xd0) return !active || state(GL_TRANSFORM_FEEDBACK_PAUSED);
+    if (op == 0xd5) return !active || !state(GL_TRANSFORM_FEEDBACK_PAUSED);
+    if (active || mode == 0xffffffffu) return true;
+    GLuint program = state(GL_CURRENT_PROGRAM);
+    if (!program) return true;
+    GLint count = 0, buffer = 0;
+    gl<decltype(&glGetProgramiv)>("glGetProgramiv")(program, GL_TRANSFORM_FEEDBACK_VARYINGS, &count);
+    gl<decltype(&glGetIntegeri_v)>("glGetIntegeri_v")(GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, 0, &buffer);
+    return !count || !buffer;
+}
+#define FEEDBACK_CHANGE(name, op)                                                                  \
+    extern "C" void GL_APIENTRY name() {                                                           \
+        const bool rejected = feedbackProbe() && invalidFeedbackState(op, 0);                       \
+        gl<decltype(&name)>(#name)();                                                               \
+        if (rejected) rejectShaderCall(op, 0);                                                     \
+        else recordGL(op);                                                                         \
+    }
+FEEDBACK_CHANGE(glPauseTransformFeedback, 0xd0)
+FEEDBACK_CHANGE(glResumeTransformFeedback, 0xd5)
+FEEDBACK_CHANGE(glEndTransformFeedback, 0xa9)
+#undef FEEDBACK_CHANGE
+extern "C" void GL_APIENTRY glBeginTransformFeedback(GLenum mode) {
+    const bool rejected = feedbackProbe() && invalidFeedbackState(0x8f, mode);
+    gl<decltype(&glBeginTransformFeedback)>("glBeginTransformFeedback")(mode);
+    if (rejected) rejectShaderCall(0x8f, mode);
+    else recordGL(0x8f, mode);
+}
+GL_EVENT(glGetTransformFeedbackVarying,
+         (GLuint program, GLuint index, GLsizei capacity, GLsizei *length, GLsizei *size, GLenum *type, GLchar *name),
+         (program,index,capacity,length,size,type,name),
+         if (feedbackProbe() && capacity == 32 && length && size && type && name)
+             rejectShaderCall(0xc2, program, index, capacity);
+         else if (feedbackProbe()) event(0xffffffffu))
 GL_EVENT(glTransformFeedbackVaryings,
          (GLuint prg, GLsizei n, const GLchar *const *varyings, GLenum mode),
          (prg,n,varyings,mode), if (commands()) {
+             if (!varyings && !n && mode == GL_INTERLEAVED_ATTRIBS) {
+                 Packet(0xde, prg, n, uint64_t(0), mode, noErrors);
+                 return;
+             }
+             // Counts out of range do not describe readable client storage.
+             if (n < 0 || (mode == GL_SEPARATE_ATTRIBS && n > state(GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS))) {
+                 if (feedbackProbe() && varyings) rejectShaderCall(0xde, prg, uint32_t(n), mode);
+                 else event(0xffffffffu);
+                 return;
+             }
              if (!varyings || n < 1 || n > 128) { event(0xffffffffu); return; }
+             if (feedbackProbe() && (!mode || !gl<decltype(&glIsProgram)>("glIsProgram")(prg))) {
+                 if (n == 1 && varyings[0] && !std::strcmp(varyings[0], "gl_Position"))
+                     rejectShaderCall(0xde, prg, 1, mode);
+                 else event(0xffffffffu);
+                 return;
+             }
              Packet rec(222,prg,n,token,uint64_t(n));
              for (int i=0;i<n;++i) {
                  rec.append(token);
@@ -3166,6 +3230,7 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glBeginTransformFeedback);
     HOOK(glEndTransformFeedback);
     HOOK(glTransformFeedbackVaryings);
+    if (std::getenv("MTK_GLES_FEEDBACK_PROBE")) HOOK(glGetTransformFeedbackVarying);
     HOOK(glDrawBuffers);
     HOOK(glBlitFramebuffer);
     if (!std::strcmp(name, "glGetError") &&

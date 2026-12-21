@@ -241,8 +241,9 @@ class DeleteActiveFeedbackTests(unittest.TestCase):
             fn=lambda name, *rest: functions[name],
         )
 
-    def replay(self, key=7, errors=(0x502,), recorded=0x502):
-        wire = struct.pack("<IQQIQ", 1, 0x1234, 1, key, len(errors))
+    def replay(self, key=7, errors=(0x502,), recorded=0x502, extra=()):
+        count = 1 + len(extra)
+        wire = struct.pack(f"<IQQ{count}IQ", count, 0x1234, count, key, *extra, len(errors))
         wire += b"".join(struct.pack("<I", e) for e in errors)
         wire += struct.pack("<IQI", 0x0200003C, 0, recorded)
         with patch("gles_play._read", return_value=([wire], {})):
@@ -274,7 +275,80 @@ class DeleteActiveFeedbackTests(unittest.TestCase):
         self.assertEqual(self.c.feedback_objects[7], 21)
         self.assertIn((21, 0), self.c.feedback_slots)
 
+    def test_failed_multi_delete_cannot_modify_the_second_object(self):
+        self.replay(extra=(8,))
+        self.assertEqual(self.deleted, [[21, 22]])
+        self.assertEqual(self.c.feedback_objects, {7: 21, 8: 22})
+        self.assertEqual(self.c.feedback_slots, {(21, 0): (5, 17), (22, 0): (6, 18)})
+        for extra in ((7,), (9,), (8, 7)):
+            with self.assertRaises(ValueError):
+                self.replay(extra=extra)
+        self.assertEqual(len(self.deleted), 1)
+
     def test_deletion_must_preserve_active_binding(self):
         self.c.binding.side_effect = [21, 1, 0]
         with self.assertRaisesRegex(ValueError, "changed after failed deletion"):
             self.replay()
+
+
+class RejectedFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self.p = Player.__new__(Player)
+        self.p.current = 1
+        self.call = Mock()
+        self.error = Mock(return_value=0x502)
+        self.state = {0x8E24: 0, 0x8E23: 0, 0x8E25: 17, 0x8B8D: 0}
+        functions = {"glIsTransformFeedback": lambda n: n in (17, 19), "glGetError": self.error}
+        self.p.ctx = SimpleNamespace(
+            context=1, check=Mock(), feedback_objects={2: 17, 3: 19}, deleted_feedback={1: 15},
+            binding=self.state.__getitem__, fn=lambda name, *rest: functions.get(name, self.call),
+        )
+
+    def replay(self, op, *args, code=0x502, query=True):
+        wire = struct.pack(f"<{len(args)}IQI", *args, 1, code)
+        if query:
+            wire += struct.pack("<IQI", 0x0200003C, 0, code)
+        with patch("gles_play._read", return_value=([wire], {})):
+            self.p.s = Stream("in-memory")
+        self.p.gl(op)
+        self.assertEqual(self.p.s.get("IQI"), (0x0200003C, 0, code))
+
+    def test_failed_begin_pause_resume_end_follow_current_state(self):
+        for op in (0xA9, 0xD0, 0xD5):
+            self.replay(op)
+        self.replay(0x8F, 4)
+        self.state[0x8E24] = 1
+        self.replay(0x8F, 0)
+        self.replay(0xD5)
+        with self.assertRaises(ValueError):
+            self.replay(0xD0)
+        with self.assertRaises(ValueError):
+            self.replay(0xA9)
+        self.state[0x8E23] = 1
+        self.replay(0xD0)
+        with self.assertRaises(ValueError):
+            self.replay(0xD5)
+        self.assertEqual(self.call.call_count, 7)
+
+    def test_bind_uses_local_names_and_rejects_reuse(self):
+        self.replay(0x93, 0x8E22, 1)
+        self.call.assert_called_with(0x8E22, 15)
+        self.replay(0x93, 0x8E22, 0xFFFFFFFF)
+        self.call.assert_called_with(0x8E22, 0xFFFFFFFF)
+        self.state[0x8E24] = 1
+        self.replay(0x93, 0x8E22, 3)
+        self.call.assert_called_with(0x8E22, 19)
+        self.p.ctx.feedback_objects[4] = 15
+        with self.assertRaises(ValueError):
+            self.replay(0x93, 0x8E22, 1)
+        self.assertEqual(self.call.call_count, 3)
+
+    def test_invalid_mode_requires_both_error_records_and_real_driver_error(self):
+        self.error.return_value = 0x500
+        self.replay(0x8F, 0xFFFFFFFF, code=0x500)
+        with self.assertRaises(ValueError):
+            self.replay(0x8F, 0xFFFFFFFF, code=0x500, query=False)
+        self.call.assert_called_once_with(0xFFFFFFFF)
+        self.error.return_value = 0
+        with self.assertRaisesRegex(ValueError, "error mismatch"):
+            self.replay(0x8F, 0xFFFFFFFF, code=0x500)

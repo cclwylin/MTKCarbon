@@ -58,7 +58,7 @@ def environment(proxy, rgba=None):
                   "MTK_GLES_TEXPARAM_PROBE",
                   "MTK_GLES_COPY_PROBE", "MTK_GLES_MIPMAP_PROBE", "MTK_GLES_GEOMETRY_PROBE",
                   "MTK_GLES_INDIRECT_PROBE", "MTK_GLES_SHADER_PROBE", "MTK_GLES_LOCATION_PROBE",
-                  "MTK_GLES_UNIFORM_PROBE"):
+                  "MTK_GLES_UNIFORM_PROBE", "MTK_GLES_FEEDBACK_PROBE"):
         if os.environ.get(probe) == "1":
             env[probe] = "1"
     if "MTK_GLES_BUFFER_READ" in env:
@@ -255,10 +255,35 @@ def sampler_error_args(op, a, b, c, error):
     raise ValueError("invalid GLES sampler probe arguments")
 
 
+def feedback_error_args(op, a, b, c, error):
+    """Serialize defined inputs only; rejected queries have no output payload."""
+    invalid = 0xFFFFFFFF
+    if op in (0xAF, 0xA2) and a == invalid and b == int(op == 0xAF) and not c and error == 0x501:
+        return pack("IQ", a, PTR if b else 0)
+    if op == 0xA2 and a == 2 and b and c and b != c and error == 0x502:
+        return pack("IQQII", a, PTR, a, b, c)
+    if op == 0x93 and b and not c and (a, error) in ((invalid, 0x500), (0x8E22, 0x502)):
+        return pack("II", a, b)
+    if op == 0x8F and not b and not c and (a, error) in ((invalid, 0x500), (0, 0x502), (4, 0x502)):
+        return pack("I", a)
+    if op in (0xA9, 0xD0, 0xD5) and not (a or b or c) and error == 0x502:
+        return b""
+    if op == 0xC2 and a and b in (0, 1) and c == 32 and error == 0x501:
+        return pack("III4Q", a, b, c, PTR, PTR, PTR, PTR)
+    if op == 0xDE and a:
+        if error == 0x501 and ((b == invalid and c == 0x8C8C) or (5 <= b <= 0x7FFFFFFF and c == 0x8C8D)):
+            return pack("IIQI", a, b, 0, c)
+        if b == 1 and (c, error) in ((0, 0x500), (0x8C8C, 0x501), (0x8C8C, 0x502)):
+            return pack("II4Q", a, b, PTR, 1, PTR, 11) + b"gl_Position\0" + pack("I", c)
+    raise ValueError("invalid GLES transform feedback probe")
+
+
 def shader_error_packet(op, a, b, c, error, binary=None):
     """Preserve a rejected call followed by the application's glGetError."""
     if op in (0xAE, 0xA0, 0x92, *SAMPLER_GET, *SAMPLER_SET):
         args = sampler_error_args(op, a, b, c, error)
+    elif op in (0xAF, 0xA2, 0x93, 0x8F, 0xA9, 0xD0, 0xD5, 0xC2, 0xDE):
+        args = feedback_error_args(op, a, b, c, error)
     elif op == 2 and a and b and ((not c and error in (0x501, 0x502)) or (c == 1 and error == 0x502)):
         name = b"gl_test" if c else b"test"
         args = pack("IIQQ", a, b, PTR, len(name)) + name + bytes(-len(name) & 3)
