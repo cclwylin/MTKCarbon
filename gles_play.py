@@ -15,6 +15,8 @@ from functools import cache
 from pathlib import Path
 
 from full_stream import _read
+from gles_state_blocks import PROBES as ACTIVE_PROBES, rejected_active_query
+from gles_state import STATE_CALLS, replay_state_error
 
 
 def require(condition, reason):
@@ -821,6 +823,44 @@ def attribute_bytes(components, typ):
     return size * components
 
 
+def vertex_query_error(op, index, pname, limit):
+    if limit > 0 and op in (0x4D, 0x4E, 0x4F, 0xC6, 0xC7):
+        if index == 0 and pname == 0xFFFFFFFF:
+            return 0x500
+        if index == limit and pname == (0x8645 if op == 0x4D else 0x8622):
+            return 0x501
+    return None
+
+
+def state_query_error(op, args):
+    """Validate each negative output query before using a local destination."""
+    bad = 0xFFFFFFFF
+    if op == 0xBA:  # glGetInternalformativ, bounded to the CTS output capacity
+        target, fmt, pname, size = args
+        if (target, fmt, pname, size) == (0x8D41, 0x8058, 0x9380, -1):
+            return 0x501
+        if size == 16 and (target, fmt, pname) in (
+            (0x8D41, 0x8058, bad), (0x8D41, 0x9274, 0x9380),
+            (bad, 0x8058, 0x9380), (0x8D40, 0x8058, 0x9380), (0xDE1, 0x8058, 0x9380),
+        ):
+            return 0x500
+    elif op == 0xBD and args in ((0x8C2F, bad), (bad, 0x8865), (bad, bad)):
+        return 0x500
+    elif op == 0xBC:
+        key, pname = args
+        if key and pname == 0x8867:  # GL_QUERY_RESULT_AVAILABLE for unused or active query
+            return 0x502
+        if key not in (0, bad) and pname == bad:
+            return 0x500
+    elif op == 0xC1:
+        key, pname, size = args
+        if key and pname == bad and size == 32:
+            return 0x500
+        if pname == 0x9112 and size == (-1 if key else 32):
+            return 0x501
+    raise ValueError("unexpected rejected GLES state query")
+
+
 def sync_probe_error(op, key, flags, timeout):
     """Only dEQP negative commands. No live fence may enter a blocking wait."""
     ignored = (1 << 64) - 1
@@ -837,6 +877,62 @@ def sync_probe_error(op, key, flags, timeout):
     if op == 0xA1 and not flags and not timeout and key in (0, 1):
         return 0x501 if key else 0
     raise ValueError("unexpected sync probe")
+
+
+# These CTS negative queries first look up a specific active vec4. The
+# unsigned robust variant intentionally uses the signed integer uniform.
+UNIFORM_QUERIES = {
+    0x4B: ("Uniformfv", b"vUnif_vec4"), 0x4C: ("Uniformiv", b"fUnif_ivec4"),
+    0xC5: ("Uniformuiv", b"fUnif_uvec4"), 0x24A: ("nUniformfv", b"vUnif_vec4"),
+    0x24B: ("nUniformiv", b"fUnif_ivec4"), 0x24C: ("nUniformuiv", b"fUnif_ivec4"),
+}
+
+
+def uniform_query_error(op, program, location, size, active, names):
+    """Reject only the known invalid-program, location and short-buffer probes."""
+    name, uniform = UNIFORM_QUERIES[op]
+    robust = name.startswith("n")
+    require(active and program and (robust or size == 0), "invalid uniform probe program or size")
+    if location == -1:
+        require(program == active, "invalid uniform probe location")
+    else:
+        require(location >= 0 and names.get((active, location)) == uniform, "unknown uniform probe location")
+        if program == active:
+            require(robust and size in (-1, 0), "unexpected active uniform query")
+            return 0x502
+    require(not robust or 16 <= size <= 4096, "invalid uniform probe capacity")
+    return 0x501 if program == 0xFFFFFFFF else 0x502
+
+
+# Rejected shader queries have no output array after the error. Require
+# the actual program/shader type as well as the original object's token.
+SHADER_STATE_QUERIES = {
+    0x38: "glGetAttachedShaders", 0x40: "glGetProgramInfoLog", 0x41: "glGetProgramiv",
+    0x43: "glGetShaderInfoLog", 0x44: "glGetShaderPrecisionFormat",
+    0x45: "glGetShaderSource", 0x46: "glGetShaderiv",
+}
+
+
+def shader_state_error(op, key, arg, kind):
+    """kind is 1 for a shader, 2 for a program, 0 for a non-object."""
+    invalid = 0xFFFFFFFF
+    if op not in SHADER_STATE_QUERIES:
+        return None
+    if op == 0x44:
+        if not kind and (key, arg) in ((invalid, 0x8DF1), (0x8B31, invalid), (invalid, invalid)):
+            return 0x500
+        return None
+    if not key or kind not in (0, 1, 2) or (key == invalid) != (kind == 0):
+        return None
+    target = 2 if op in (0x38, 0x40, 0x41) else 1
+    if kind == target:
+        if arg != invalid:
+            return None
+        return 0x500 if op in (0x41, 0x46) else 0x501
+    # Require a valid pname or the bounded capacity used by this query.
+    if arg != {0x41: 0x8B82, 0x46: 0x8B4F, 0x43: 128}.get(op, 1):
+        return None
+    return 0x502 if kind else 0x501
 
 
 class Player:
@@ -1021,6 +1117,12 @@ class Player:
             s.manifest(True)
             return
         require(self.current and c.context, "GLES command outside context")
+        if op in ACTIVE_PROBES and rejected_active_query(self, op):
+            return
+        if op in STATE_CALLS and replay_state_error(self, op):
+            return
+        if op in SHADER_STATE_QUERIES and self.rejected_shader_query(op):
+            return
         if op in (1, 20, 26, 30, 32, 37, 89, 97, 98, 130, 131, 0xD2) and self.rejected_shader_call(op):
             return
         if op in SCALAR:
@@ -1168,7 +1270,7 @@ class Player:
             self.program_binding(op)
         elif op == 0x109:
             self.resource_query(op)
-        elif op in (0x39, 0x4A):
+        elif op in (0x39, 0x4A, 0xB6):
             program, token = s.get("IQ")
             require(
                 program in c.objects and token, "unknown program for uniform location"
@@ -1176,6 +1278,15 @@ class Player:
             raw = s.blob(limit=4096)
             name = C.create_string_buffer(raw)
             errors = s.get("Q")
+            if op == 0xB6:
+                require(errors == 1 and raw == b"gl_FragColor" and s.get("Ii") == (0x502, -1)
+                        and s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
+                        "invalid rejected fragment data location")
+                c.check()
+                actual = c.fn("glGetFragDataLocation", "up", I)(c.objects[program], name)
+                require(c.fn("glGetError", "", U)() == 0x502 and actual == -1,
+                        "fragment data location error mismatch")
+                return
             if errors:
                 code, loc = s.get("II")
                 require(errors == 1 and code in (0x501, 0x502) and raw == b"test" and loc == 0xFFFFFFFF
@@ -1387,10 +1498,6 @@ class Player:
             self.sampler_parameter(op)
         elif op in (0x3B, 0xB4, 0xB7, 0xB9, 0x102):
             self.state_scalar(op)
-        elif op == 0x4D:
-            s.take(8)
-            out = s.get("Q")
-            s.take(8 + 8 * bool(out))
         elif op == 0x41:
             self.program_query()
         elif op == 0x100:
@@ -1448,8 +1555,22 @@ class Player:
             if not errors and pname == 0x8DA7:  # GL_FRAMEBUFFER_ATTACHMENT_LAYERED
                 require(value.value == int.from_bytes(recorded, "little"),
                         "framebuffer layered state differs from capture")
+        elif op == 0xC1:
+            key, pname, size, length, out, errors = s.get("QIiQQQ")
+            require(length and out and errors == 1 and (not key or key in c.syncs),
+                    "invalid rejected sync query")
+            expected = state_query_error(op, (key, pname, size))
+            self.probe_error_query("glGetSynciv", "puipp",
+                                   (c.syncs.get(key), pname, size, C.byref(I()), (I * 32)()), expected)
         elif op == 0xBC:
             name, param, out, errors = s.get("IIQQ")
+            if errors:
+                require(errors == 1 and out and (name in c.queries or name == 0xFFFFFFFF),
+                        "invalid rejected query object")
+                expected = state_query_error(op, (name, param))
+                self.probe_error_query("glGetQueryObjectuiv", "uup",
+                                       (c.queries.get(name, name), param, C.byref(U())), expected)
+                return
             require(
                 name in c.queries and out and not errors, "invalid GLES query result"
             )
@@ -1469,14 +1590,23 @@ class Player:
                         "transform feedback primitive count differs" if target == 0x8C88
                         else "occlusion query result differs",
                     )
-        elif op in (0x4E, 0x4F):
+        elif op in (0x4D, 0x4E, 0x4F, 0xC6, 0xC7):
             index, pname, out, errors = s.get("IIQQ")
-            if op == 0x4F and pname != 0x8626:
+            if errors:
+                expected = vertex_query_error(op, index, pname, c.binding(0x8869))
+                require(errors == 1 and out and expected, "invalid rejected vertex query")
+                fn = {0x4D: "Pointerv", 0x4E: "fv", 0x4F: "iv", 0xC6: "Iiv", 0xC7: "Iuiv"}[op]
+                self.probe_error_query("glGetVertexAttrib" + fn, "uup",
+                                       (index, pname, C.byref((U * 4)())), expected)
+            elif op == 0x4D:
+                if out:
+                    s.take(8)
+            elif op == 0x4F and pname != 0x8626:
                 # Unrelated integer VAO metadata retains its original counted layout.
                 if out:
                     s.blob(4)
             else:
-                require(pname == 0x8626 and out and not errors and index < c.binding(0x8869),
+                require(op in (0x4E, 0x4F) and pname == 0x8626 and out and index < c.binding(0x8869),
                         "invalid current vertex attribute query")
                 expected = s.blob(4, 16)
                 require(len(expected) == 16, "invalid current vertex attribute size")
@@ -1485,11 +1615,22 @@ class Player:
                 fn = "glGetVertexAttribfv" if op == 0x4E else "glGetVertexAttribiv"
                 c.fn(fn, "uup")(index, pname, C.byref(value))
                 require(bytes(value) == expected, f"{fn} result differs from capture")
-        elif op in (0xBA, 0xB2):
-            s.take(16 if op == 0xBA else 12)
+        elif op == 0xB2:
+            s.take(12)
             out = s.get("Q")
             s.take(8)
             if out:
+                s.blob(4)
+        elif op in (0xBA, 0xBD):
+            internal = op == 0xBA
+            args = s.get("IIIi" if internal else "II")
+            out, errors = s.get("QQ")
+            if errors:
+                require(out and errors == 1, "invalid rejected format or target query")
+                expected = state_query_error(op, args)
+                fn, fmt = ("glGetInternalformativ", "uuuip") if internal else ("glGetQueryiv", "uup")
+                self.probe_error_query(fn, fmt, (*args, (I * 16)()), expected)
+            elif out:
                 s.blob(4)
         elif op in (0x85, 0x87, 0x89, 0x8B, 0xF1, 0xF3):
             # Integer setters carry a counted vector, floats are inline.
@@ -1544,12 +1685,6 @@ class Player:
             else:
                 require(4 * n == len(buf), "draw buffer count")
                 c.fn("glDrawBuffers", "ip")(n, C.create_string_buffer(buf) if n else None)
-        elif op == 0xBD:
-            s.take(8)
-            out = s.get("Q")
-            s.take(8)
-            if out:
-                s.blob(4)
         elif op == 0x105:
             program, interface, pname, token, errors = s.get("IIIQQ")
             require(program in c.objects and token and not errors, "invalid program interface query")
@@ -1650,9 +1785,16 @@ class Player:
             s.take(8 + 4 * (bool(name_len) + bool(size) + bool(typ)))
             if name:
                 s.blob(limit=4096)
-        elif op in (0x4B, 0x4C, 0xC5):
-            program, loc, token, errors = s.get("IIQQ")
-            require(program in c.objects and token and not errors, "invalid uniform query")
+        elif op in UNIFORM_QUERIES:
+            program, loc = s.get("II")
+            robust = op >= 0x24A
+            size = s.get("i") if robust else 0
+            token, errors = s.get("QQ")
+            if errors:
+                require(token and errors == 1, "invalid uniform query error count")
+                self.rejected_uniform_query(op, program, I(loc).value, size)
+                return
+            require(not robust and program in c.objects and token, "invalid uniform query")
             location = c.uniform_locations.get((program, loc), I(loc).value)
             require(location >= 0, "invalid uniform location")
             expected = s.blob(4, 64)
@@ -1676,14 +1818,15 @@ class Player:
                 c.array_bindings[program, name] = (location, loc, op, expected)
         elif op in (58, 61, 63):  # Boolean, float or integer query
             pname, out, errors = s.get("IQQ")
-            if pname == 0x826D:  # GL_DEBUG_GROUP_STACK_DEPTH
+            if pname == 0x826D or (pname == 0x8DFA and op == 58):  # debug depth / shader compiler
                 name, scalar = {58: ("Boolean", B), 61: ("Float", F), 63: ("Integer", I)}[op]
-                require(out and not errors, "invalid debug group depth query")
+                require(out and not errors, "invalid scalar state query")
                 expected = s.blob(C.sizeof(scalar), C.sizeof(scalar))
-                require(len(expected) == C.sizeof(scalar), "invalid debug group depth size")
+                require(len(expected) == C.sizeof(scalar), "invalid scalar state size")
                 value = scalar.from_buffer_copy(bytes(b ^ 255 for b in expected))
                 c.fn("glGet" + name + "v", "up")(pname, C.byref(value))
-                require(bytes(value) == expected, "debug group depth differs")
+                require(bytes(value) == expected,
+                        "debug group depth differs" if pname == 0x826D else "shader compiler state differs")
             elif out:
                 s.blob(1 if op == 58 else 4)
         elif op == 0xB8:
@@ -2061,6 +2204,27 @@ class Player:
             self.buffer_probe_error(name, fmt, (target, pname, arg), expected)
         else:
             c.fn(name, fmt)(target, pname, arg)
+
+    def rejected_uniform_query(self, op, program, location, size):
+        c = self.ctx
+        expected = uniform_query_error(op, program, location, size, c.bound_program, c.uniform_names)
+        if program == 0xFFFFFFFF:
+            require(program not in c.objects and program not in c.objects.values(), "uniform name in use")
+            local = program
+        else:
+            require(program in c.objects, "unknown uniform query object")
+            local = c.objects[program]
+        if location >= 0:
+            location = c.uniform_locations[c.bound_program, location]
+            require(location >= 0, "inactive uniform query location")
+        fn = "glGet" + UNIFORM_QUERIES[op][0]
+        # Use local scratch storage even on the failure path. Never dereference
+        # the recorded pointer or consume an output array on an error.
+        data = C.create_string_buffer(max(64, size))
+        if op >= 0x24A:
+            self.probe_error_query(fn, "uiip", (local, location, size, data), expected)
+        else:
+            self.probe_error_query(fn, "uip", (local, location, data), expected)
 
     def rejected_attrib_value(self, name, fmt, args, errors):
         require(errors == 1 and self.s.pos + 20 <= len(self.s.data) and
@@ -4462,6 +4626,42 @@ class Player:
             expected = 0x502 if shader else 0x501
         require(code == expected, "unexpected program binding error")
         self.buffer_probe_error(fn, fmt, (obj, index, arg), expected)
+
+    def rejected_shader_query(self, op):
+        s, c = self.s, self.ctx
+        # Geometry program queries allow inline errors without glGetError.
+        # Keep those with their own parser, including its live status check.
+        if op == 0x41 and s.data[s.pos + 4:s.pos + 8] not in (struct.pack("<I", 0x8B82), b"\xff" * 4):
+            return False
+        scalar = op in (0x41, 0x46)
+        offset = s.pos + (16 if scalar else 24)
+        if s.data[offset:offset + 8] == bytes(8):
+            return False
+        key, arg, ptr = s.get("IIQ")
+        require(ptr and (scalar or s.get("Q")) and s.get("Q") == 1, "invalid shader query layout")
+        live, kind = key, 0
+        if op != 0x44:
+            if key == 0xFFFFFFFF:
+                require(key not in c.objects and key not in c.objects.values(), "shader probe name in use")
+            else:
+                require(key and key in c.objects, "unknown shader query object")
+                live = c.objects[key]
+                shader = c.fn("glIsShader", "u", B)(live)
+                program = c.fn("glIsProgram", "u", B)(live)
+                require(bool(shader) != bool(program), "invalid shader query object type")
+                kind = 1 if shader else 2
+        expected = shader_state_error(op, key, arg, kind)
+        require(expected, "invalid shader query arguments")
+        # Use bounded local storage even for failed queries, never the captured addresses.
+        if scalar:
+            fmt, args = "uup", (live, arg, C.byref(I()))
+        elif op == 0x44:
+            fmt, args = "uupp", (key, arg, (I * 2)(), C.byref(I()))
+        else:
+            value = U() if op == 0x38 else C.create_string_buffer(128)
+            fmt, args = "uipp", (live, I(arg).value, C.byref(I()), C.byref(value))
+        self.probe_error_query(SHADER_STATE_QUERIES[op], fmt, args, expected)
+        return True
 
     def rejected_shader_call(self, op):
         """Replay a recorded failure without publishing an object or a successful state change."""

@@ -1018,6 +1018,10 @@ extern "C" void GL_APIENTRY glLinkProgram(GLuint program) {
 // The debug sync probes use at most one live fence. Keep its address out of
 // the recording and pair rejected commands with the application's glGetError.
 static GLsync probeFence = nullptr;
+static bool syncStateProbe() {
+    const char *probe = commands() ? std::getenv("MTK_GLES_STATE_PROBE") : nullptr;
+    return probe && !std::strcmp(probe, "get_synciv");
+}
 static void syncProbe(uint32_t op, uint64_t key, GLbitfield flags = 0, GLuint64 timeout = 0,
                       GLenum result = 0) {
     event(0x116u, op, key, flags, timeout, result);
@@ -1025,7 +1029,7 @@ static void syncProbe(uint32_t op, uint64_t key, GLbitfield flags = 0, GLuint64 
 }
 extern "C" GLsync GL_APIENTRY glFenceSync(GLenum condition, GLbitfield flags) {
     GLsync fence = gl<decltype(&glFenceSync)>("glFenceSync")(condition, flags);
-    if (fragmentProbe()) {
+    if (fragmentProbe() || syncStateProbe()) {
         if (!fence) syncProbe(0xaa, condition, flags);
         else if (!probeFence && condition == GL_SYNC_GPU_COMMANDS_COMPLETE && !flags) {
             probeFence = fence;
@@ -1051,7 +1055,7 @@ extern "C" GLenum GL_APIENTRY glClientWaitSync(GLsync fence, GLbitfield flags, G
 }
 extern "C" void GL_APIENTRY glDeleteSync(GLsync fence) {
     gl<decltype(&glDeleteSync)>("glDeleteSync")(fence);
-    if (!fragmentProbe()) return;
+    if (!fragmentProbe() && !syncStateProbe()) return;
     if (fence && fence == probeFence) {
         Packet(0xa1, token, noErrors);
         probeFence = nullptr;
@@ -2009,6 +2013,32 @@ GL_EVENT(glBufferSubData, (GLenum t, GLintptr start, GLsizeiptr size, const void
                  record.append(noErrors);
              }
          })
+static bool uniformQueryProbe() {
+    const char *name = std::getenv("MTK_GLES_STATE_PROBE");
+    return name && (!std::strcmp(name, "get_uniformfv") || !std::strcmp(name, "get_uniformiv") ||
+                    !std::strcmp(name, "get_uniformuiv") || !std::strcmp(name, "get_nuniformfv") ||
+                    !std::strcmp(name, "get_nuniformiv") || !std::strcmp(name, "get_nuniformuiv"));
+}
+// A rejected query has no readable output. Preserve the application's
+// own error check instead of reading its destination or clearing the flag.
+static void rejectedUniformQuery(GLuint op, GLuint program, GLint location, GLsizei size, const void *out) {
+    if (!commands() || !uniformQueryProbe()) return;
+    if (!out || awaitingProbeError) {
+        event(0x105u);
+        return;
+    }
+    event(0x11eu, op, program, location, size, state(GL_CURRENT_PROGRAM));
+    awaitingProbeError = true;
+}
+#define UNIFORM_QUERY(suffix, type, plain, robust)                                                  \
+    GL_EVENT(glGetUniform##suffix, (GLuint p, GLint l, type *out), (p,l,out),                      \
+             rejectedUniformQuery(plain, p, l, 0, out))                                           \
+    GL_EVENT(glGetnUniform##suffix, (GLuint p, GLint l, GLsizei n, type *out), (p,l,n,out),         \
+             rejectedUniformQuery(robust, p, l, n, out))
+UNIFORM_QUERY(fv, GLfloat, 0x4b, 0x24a)
+UNIFORM_QUERY(iv, GLint, 0x4c, 0x24b)
+UNIFORM_QUERY(uiv, GLuint, 0xc5, 0x24c)
+#undef UNIFORM_QUERY
 static void recordUniformLocation(GLuint program, const GLchar *name, GLint result) {
     auto length = name ? std::strlen(name) : 0;
     if (!length || length > 4096 || result < 0) {
@@ -2024,7 +2054,7 @@ static void recordUniformLocation(GLuint program, const GLchar *name, GLint resu
 #define LOCATION_PROBE(fn, op)                                                                    \
     extern "C" GLint GL_APIENTRY fn(GLuint program, const GLchar *name) {                          \
         GLint result = gl<decltype(&fn)>(#fn)(program, name);                                      \
-        if (op == 0x4a && uniformProbe())                                                         \
+        if (op == 0x4a && (uniformProbe() || uniformQueryProbe()))                                 \
             recordUniformLocation(program, name, result);                                          \
         else if (shaderProbe() && name && !std::strcmp(name, "test") && result == -1)             \
             rejectShaderCall(op, program, uint32_t(result));                                      \
@@ -2363,8 +2393,15 @@ GL_EVENT(glClearBufferuiv, (GLenum buffer, GLint slot, const GLuint *value),
          (buffer, slot, value), clearValues(0x99, buffer, slot, value))
 GL_EVENT(glColorMask, (GLboolean r, GLboolean g, GLboolean b, GLboolean a), (r, g, b, a),
          event(19, r, g, b, a))
-GL_EVENT(glEnable, (GLenum x), (x), if (cap(x)) event(42, x))
-GL_EVENT(glDisable, (GLenum x), (x), if (cap(x)) event(38, x))
+#include "gles_state.inc"
+static void recordCapability(uint32_t op, GLenum x) {
+    if (x == UINT32_MAX && std::getenv("MTK_GLES_STATE_PROBE"))
+        rejectedState(op, x);
+    else if (cap(x))
+        event(op, x);
+}
+GL_EVENT(glEnable, (GLenum x), (x), recordCapability(42, x))
+GL_EVENT(glDisable, (GLenum x), (x), recordCapability(38, x))
 GL_EVENT(glScissor, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h),
          recordRaster(96, w < 0 || h < 0, x, y, w, h))
 GL_EVENT(glViewport, (GLint x, GLint y, GLsizei w, GLsizei h), (x, y, w, h),
@@ -2914,9 +2951,13 @@ static bool drawBufferIndex(GLuint index, GLenum target = GL_BLEND) {
     GL_EVENT(name##EXT, decl, args, code)                                                          \
     GL_EVENT(name##OES, decl, args, code)
 INDEXED_EVENT(glEnablei, (GLenum target, GLuint i), (target, i),
-              if (drawBufferIndex(i, target)) recordGL(0x148, target, i))
+              if (i == UINT32_MAX && std::getenv("MTK_GLES_STATE_PROBE"))
+                  rejectedState(0x148, target, i);
+              else if (drawBufferIndex(i, target)) recordGL(0x148, target, i))
 INDEXED_EVENT(glDisablei, (GLenum target, GLuint i), (target, i),
-              if (drawBufferIndex(i, target)) recordGL(0x144, target, i))
+              if (i == UINT32_MAX && std::getenv("MTK_GLES_STATE_PROBE"))
+                  rejectedState(0x144, target, i);
+              else if (drawBufferIndex(i, target)) recordGL(0x144, target, i))
 template <class... Args>
 static void indexedBlend(uint32_t op, GLuint index, Args... args) {
     if (fragmentProbe() && (((args == UINT32_MAX) || ...) || index >= GLuint(state(GL_MAX_DRAW_BUFFERS))))
@@ -3282,6 +3323,10 @@ static GLenum GL_APIENTRY probeGetError() {
     if (awaitingProbeError) {
         event(0x10au, error);
         awaitingProbeError = false;
+    } else if (checkStateLimit) {
+        checkStateLimit = false;
+        if (error) event(0x105u);
+        else Packet(0x3c, noErrors, error);
     } else if (commands() && std::getenv("MTK_GLES_TEXTURE_QUERY")) {
         // Texture setters and bindings in these positive tests also have
         // explicit error checks. Do not serialize a failed setter as valid.
@@ -3462,6 +3507,11 @@ extern "C" EGLBoolean EGLAPIENTRY eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     return host<decltype(&eglSwapBuffers)>("eglSwapBuffers")(d, s);
 }
 
+#include "gles_state_blocks.inc"
+#include "gles_state_query.inc"
+#include "gles_vertex_queries.inc"
+#include "gles_state_shader.inc"
+
 extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     auto fn = host<decltype(&eglGetProcAddress)>("eglGetProcAddress")(name);
     if (!fn)
@@ -3469,6 +3519,13 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
 #define HOOK(f)                                                                                    \
     if (!std::strcmp(name, #f))                                                                    \
     return reinterpret_cast<Proc>(f)
+    if (const char *probe = std::getenv("MTK_GLES_STATE_PROBE")) {
+        if (auto proc = activeQueryHook(probe, name)) return proc;
+        if (auto proc = stateHook(name, probe)) return proc;
+        if (auto proc = stateShaderHook(name)) return proc;
+        if (auto proc = vertexStateHook(name, probe)) return proc;
+        if (auto proc = stateQueryHook(name, probe)) return proc;
+    }
     HOOK(eglGetConfigs);
     HOOK(eglChooseConfig);
     HOOK(eglSwapBuffers);
@@ -3567,7 +3624,8 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
          std::getenv("MTK_GLES_MIPMAP_PROBE") || std::getenv("MTK_GLES_GEOMETRY_PROBE") ||
          std::getenv("MTK_GLES_INDIRECT_PROBE") || std::getenv("MTK_GLES_SHADER_PROBE") ||
          std::getenv("MTK_GLES_UNIFORM_PROBE") || std::getenv("MTK_GLES_FRAGMENT_PROBE") ||
-         std::getenv("MTK_GLES_VERTEX_PROBE") || std::getenv("MTK_GLES_TEXTURE_QUERY")))
+         std::getenv("MTK_GLES_STATE_PROBE") || std::getenv("MTK_GLES_VERTEX_PROBE") ||
+         std::getenv("MTK_GLES_TEXTURE_QUERY")))
         return reinterpret_cast<Proc>(probeGetError);
     HOOK(glRenderbufferStorageMultisample);
     HOOK(glCompressedTexSubImage2D);
@@ -3647,6 +3705,21 @@ extern "C" Proc EGLAPIENTRY eglGetProcAddress(const char *name) {
     HOOK(glDrawRangeElements);
     HOOK(glBufferSubData);
     HOOK(glCopyBufferSubData);
+    if (uniformQueryProbe()) {
+        HOOK(glGetUniformLocation);
+        HOOK(glGetUniformfv);
+        HOOK(glGetUniformiv);
+        HOOK(glGetUniformuiv);
+        if (!std::strcmp(name, "glGetnUniformfvKHR") || !std::strcmp(name, "glGetnUniformfvEXT"))
+            return reinterpret_cast<Proc>(glGetnUniformfv);
+        if (!std::strcmp(name, "glGetnUniformivKHR") || !std::strcmp(name, "glGetnUniformivEXT"))
+            return reinterpret_cast<Proc>(glGetnUniformiv);
+        if (!std::strcmp(name, "glGetnUniformuivKHR"))
+            return reinterpret_cast<Proc>(glGetnUniformuiv);
+        HOOK(glGetnUniformfv);
+        HOOK(glGetnUniformiv);
+        HOOK(glGetnUniformuiv);
+    }
     if (std::getenv("MTK_GLES_LOCATION_PROBE")) {
         HOOK(glGetAttribLocation);
     }

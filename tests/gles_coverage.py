@@ -602,6 +602,14 @@ def cross_environment(name):
         )
     if name.startswith("dEQP-GLES31.functional.compute."):
         env["MESA_GLES_VERSION_OVERRIDE"] = "3.1"
+    state = re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                         r"\.state\.([a-z0-9_]+)", name)
+    if state:
+        env["MTK_GLES_STATE_PROBE"] = state[2]
+        # Program queries require a successful GLSL ES 3.20 link. Masking
+        # extensions here also changes Mesa's indexed capability errors.
+        if state[2].startswith(("get_uniform", "get_nuniform", "get_active")):
+            env.pop("MESA_EXTENSION_OVERRIDE", None)
     # Mesa can crash on the first mixed compute/vertex link if either
     # extension family is hidden, even without a recorder. Keep the native
     # context so dEQP can check all six expected link failures.

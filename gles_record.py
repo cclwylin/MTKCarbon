@@ -15,11 +15,14 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from gles_play import (
-    RENDERBUFFER_QUERIES,
+    RENDERBUFFER_QUERIES, UNIFORM_QUERIES, uniform_query_error,
     DRAW_APIS, RASTER_OPS, SCALAR, TEXTURE_BUFFER_FORMATS, TEXTURE_BUFFER_QUERIES,
     TEXTURE_PARAMETERS, TEXTURE_QUERY_VALUES, attrib_format_result, direct_draw_probe_error,
-    raster_error, sync_probe_error, texture_parameter_error,
+    raster_error, shader_state_error, state_query_error, sync_probe_error, texture_parameter_error,
+    vertex_query_error,
 )
+from gles_state import state_probe_packet
+from gles_state_blocks import active_query_packet
 from writer import field, pack
 
 LAYER = Path(__file__).resolve().parent / "native/libgles.so"
@@ -66,6 +69,8 @@ def environment(proxy, rgba=None):
             env[probe] = "1"
     if os.environ.get("MTK_GLES_VERTEX_PROBE") in ("1", "2"):
         env["MTK_GLES_VERTEX_PROBE"] = os.environ["MTK_GLES_VERTEX_PROBE"]
+    if os.environ.get("MTK_GLES_STATE_PROBE"):
+        env["MTK_GLES_STATE_PROBE"] = os.environ["MTK_GLES_STATE_PROBE"]
     if "MTK_GLES_BUFFER_READ" in env:
         for key in ("MTK_GLES_BUFFER_UPLOAD", "MTK_GLES_BUFFER_USAGE"):
             if key in os.environ:
@@ -534,6 +539,76 @@ def query_probe_packet(log, offset):
     return pack("I", 0x02000000 | op) + args + errors + pack("IQI", 0x0200003C, 0, error), offset + 24
 
 
+UNIFORM_QUERY_PROBES = {"get_" + name.lower(): uniform for name, uniform in UNIFORM_QUERIES.values()}
+
+
+def uniform_query_packet(log, offset, probe, names):
+    if offset + 32 > len(log):
+        raise ValueError("short GLES uniform query probe")
+    tag, op, program, location, size, active, marker, error = struct.unpack_from("<IIIiiIII", log, offset)
+    if (tag != 0x11E or op not in UNIFORM_QUERIES or probe != "get_" + UNIFORM_QUERIES[op][0].lower()
+            or marker != 0x10A or error != uniform_query_error(op, program, location, size, active, names)):
+        raise ValueError("invalid GLES uniform query probe")
+    packet = pack("IIi", 0x02000000 | op, program, location)
+    if op >= 0x24A:
+        packet += pack("i", size)
+    return packet + pack("QQIIQI", PTR, 1, error, 0x0200003C, 0, error), offset + 32
+
+
+def vertex_query_packet(log, offset):
+    """Only the failed call and the application's immediate error query are serialized."""
+    if offset + 28 > len(log):
+        raise ValueError("short GLES vertex query")
+    tag, op, index, pname, limit, marker, error = struct.unpack_from("<7I", log, offset)
+    if tag != 0x120 or marker != 0x10A:
+        raise ValueError("missing GLES vertex query error")
+    if op == 0xB6 and index and pname == 0xFFFFFFFF and not limit and error == 0x502:
+        args = pack("IQQ", index, PTR, 12) + b"gl_FragColor" + pack("QIi", 1, error, -1)
+    elif error == vertex_query_error(op, index, pname, limit):
+        args = pack("IIQQI", index, pname, PTR, 1, error)
+    else:
+        raise ValueError("invalid GLES vertex query")
+    return pack("I", 0x02000000 | op) + args + pack("IQI", 0x0200003C, 0, error), offset + 28
+
+
+def query_state_packet(log, offset, probe):
+    """Failed getters have no array payload. Validate the paired application error."""
+    if offset + 32 > len(log):
+        raise ValueError("truncated GLES state query")
+    tag, op, a, b, c, d, marker, error = struct.unpack_from("<8I", log, offset)
+    names = {0xBA: "get_internalformativ", 0xBC: "get_query_objectuiv", 0xBD: "get_queryiv", 0xC1: "get_synciv"}
+    if tag != 0x121 or marker != 0x10A or op not in names or probe != names[op]:
+        raise ValueError("invalid GLES state query")
+    if op == 0xBA:
+        args = struct.unpack_from("<IIIi", log, offset + 8)
+        wire = pack("IIIiQ", *args, PTR)
+    elif op == 0xC1:
+        if a > 1 or d:
+            raise ValueError("invalid sync query token")
+        args = (PTR if a else 0, b, struct.unpack_from("<i", log, offset + 16)[0])
+        wire = pack("QIiQQ", *args, PTR, PTR)
+    else:
+        if c or d:
+            raise ValueError("invalid query padding")
+        args = (a, b)
+        wire = pack("IIQ", *args, PTR)
+    if error != state_query_error(op, args):
+        raise ValueError("inconsistent GLES query error")
+    return pack("I", 0x02000000 | op) + wire + pack("QIIQI", 1, error, 0x0200003C, 0, error), offset + 32
+
+
+def shader_state_packet(log, offset):
+    if offset + 28 > len(log):
+        raise ValueError("short shader state probe")
+    tag, op, key, arg, kind, marker, error = struct.unpack_from("<7I", log, offset)
+    if tag != 0x11D or marker != 0x10A or error != shader_state_error(op, key, arg, kind):
+        raise ValueError("invalid shader state probe")
+    packet = pack("IIIQ", 0x02000000 | op, key, arg, PTR)
+    if op not in (0x41, 0x46):
+        packet += pack("Q", PTR)
+    return packet + pack("QIIQI", 1, error, 0x0200003C, 0, error), offset + 28
+
+
 def texture_query_packet(log, offset):
     """Preserve the scalar result and the application's own error check."""
     if offset + 28 > len(log):
@@ -571,7 +646,7 @@ def raster_probe_packet(log, offset):
 
 def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=False, buffer_read=False,
            shader_probe=False, uniform_probe=False, fragment_probe=False, vertex_probe=False,
-           texture_query=False, buffer_upload="sub_data", buffer_usage=0x88E5):
+           state_probe=None, texture_query=False, buffer_upload="sub_data", buffer_usage=0x88E5):
     partial_write = buffer_upload == "map_write_partial"
     if buffer_read:
         # GL_STREAM, STATIC and DYNAMIC, each with DRAW, READ or COPY.
@@ -630,6 +705,34 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
             continue
         if code == 0x105:
             raise ValueError("unsupported GLES draw or vertex data")
+        if code == 0x120:
+            if not state_probe:
+                raise ValueError("unexpected GLES vertex query")
+            packet, offset = vertex_query_packet(log, offset)
+            commands += packet
+            continue
+        if code == 0x121:
+            packet, offset = query_state_packet(log, offset, state_probe)
+            commands += packet
+            continue
+        if code == 0x11F:
+            packet, offset = active_query_packet(log, offset, state_probe, PTR)
+            commands += packet
+            continue
+        if code == 0x11C:
+            packet, offset = state_probe_packet(log, offset, state_probe, PTR)
+            commands += packet
+            continue
+        if code == 0x11D:
+            if not state_probe:
+                raise ValueError("unexpected shader state probe")
+            packet, offset = shader_state_packet(log, offset)
+            commands += packet
+            continue
+        if code == 0x11E:
+            packet, offset = uniform_query_packet(log, offset, state_probe, uniform_locations)
+            commands += packet
+            continue
         if code == 0x11B:
             if not texture_query:
                 raise ValueError("unexpected GLES texture query")
@@ -748,14 +851,14 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                 pname, ptr, errors, count = struct.unpack_from("<IQQQ", log, offset + 16)
                 if (pname, ptr, errors, count) != (0x8626, PTR, 0, 4):
                     raise ValueError("invalid current vertex attribute query")
-            if op == 0x4A and uniform_probe:
+            if op == 0x4A and (uniform_probe or state_probe in UNIFORM_QUERY_PROBES):
                 if length < 40:
                     raise ValueError("short GLES uniform query")
                 program, ptr, n = struct.unpack_from("<IQQ", log, offset + 12)
                 errors, location = struct.unpack_from("<Qi", log, end - 12)
                 name = log[offset + 32:offset + 32 + n]
                 if (not program or ptr != PTR or errors or location < 0 or length != 36 + ((n + 3) & ~3)
-                        or name not in PROBE_UNIFORMS
+                        or not (name in PROBE_UNIFORMS if uniform_probe else name == UNIFORM_QUERY_PROBES[state_probe])
                         or uniform_locations.setdefault((program, location), name) != name):
                     raise ValueError("invalid GLES uniform query")
             if op == 0xBB:
@@ -1026,6 +1129,7 @@ def record(command, out, rgba=None, frames=1):
             shader_probe=env.get("MTK_GLES_SHADER_PROBE") == "1",
             uniform_probe=env.get("MTK_GLES_UNIFORM_PROBE") == "1",
             fragment_probe=env.get("MTK_GLES_FRAGMENT_PROBE") == "1",
+            state_probe=env.get("MTK_GLES_STATE_PROBE"),
             vertex_probe="MTK_GLES_VERTEX_PROBE" in env,
             texture_query=env.get("MTK_GLES_TEXTURE_QUERY") == "1",
         )

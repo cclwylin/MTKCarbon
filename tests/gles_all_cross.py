@@ -56,6 +56,8 @@ BUILD_FILES = (
     "full_stream.py",
     "reader.py",
     "gles_record.py",
+    "gles_state.py",
+    "gles_state_blocks.py",
     "native/libgles.so",
     "tests/gles_coverage.py",
     "tests/ssbo.c",
