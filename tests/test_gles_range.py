@@ -140,6 +140,55 @@ class RangeTests(unittest.TestCase):
                 self.read(40, data)
         self.assertEqual(draw.call_count, 2)
 
+    def test_tessellation_draw_requires_matching_stages_and_live_error(self):
+        c = self.ctx
+        c.bound_program, c.objects, c.check = 5, {5: 11}, Mock()
+        c.binding = {0x8B8D: 11}.__getitem__
+        draw = Mock()
+        error = Mock(return_value=0x502)
+
+        def query(program, pname, out):
+            self.assertEqual(program, 11)
+            out._obj.value = {0x8B82: linked, 0x8258: separable}[pname]
+
+        def shader_type(shader, pname, out):
+            self.assertEqual(pname, 0x8B4F)
+            out._obj.value = stages[shader]
+
+        calls = {"glDrawArrays": draw, "glGetError": error,
+                 "glGetProgramiv": query, "glGetShaderiv": shader_type}
+        c.fn = lambda name, *_: calls[name]
+
+        def packet(mode, returned=0x502):
+            return words(mode, 0, 3, 0, 0, 1, 0, 0x502, 0x0200003C, 0, 0, returned)
+
+        linked = 1
+        for tess in ((), (0x8E87,), (0x8E88,), (0x8E87, 0x8E88)):
+            separable = int(len(tess) == 1)
+            stages = dict(enumerate((0x8B31, 0x8B30, *tess), 1))
+            c.program_shaders = {11: set(stages)}
+            mode = 4 if len(tess) == 2 else 14
+            draw.reset_mock()
+            self.read(40, packet(mode))
+            draw.assert_called_once_with(mode, 0, 3)
+            draw.reset_mock()
+            with self.assertRaisesRegex(ValueError, "glGetError"):
+                self.read(40, packet(mode, 0))
+            separable ^= 1
+            with self.assertRaisesRegex(ValueError, "separability"):
+                self.read(40, packet(mode))
+            draw.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "primitive mismatch"):
+            self.read(40, packet(14))
+        separable, linked = 0, 0
+        with self.assertRaisesRegex(ValueError, "link"):
+            self.read(40, packet(4))
+        draw.assert_not_called()
+        linked, error.return_value = 1, 0
+        with self.assertRaisesRegex(ValueError, "draw error mismatch"):
+            self.read(40, packet(4))
+        draw.assert_called_once_with(4, 0, 3)
+
     def test_geometry_draw_requires_incompatible_live_primitive_and_matching_error(self):
         c = self.ctx
         c.bound_program, c.objects, c.check = 3, {3: 71}, Mock()

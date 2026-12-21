@@ -53,6 +53,20 @@ class ShaderEnvironmentTests(unittest.TestCase):
                 self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
                 self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
 
+    def test_negative_glsl_320_and_ssbo_probes_keep_native_extensions(self):
+        for mode in ("callbacks", "log", "get_error"):
+            prefix = f"dEQP-GLES31.functional.debug.negative_coverage.{mode}."
+            for case in ("shader_directive.primitive_bounding_box", "shader_directive.accessing_bounding_box_type",
+                         "ssbo_block.ssbo_block_interface_matching_tests", "ssbo_block.ssbo_using_shared_qualifier_tests",
+                         "precise.precise_as_function_argument", "shader_storage.block_number_limits",
+                         "advanced_blend.blend_qualifier_mismatch", "tessellation.invalid_primitive_mode"):
+                env = cross_environment(prefix + case)
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+            for case in ("shader_directive.primitive_bounding_box_other", "shader_directive.geometry_shader",
+                         "shader_storage.max_combined_block_number_limit", "ssbo_block.other"):
+                self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + case))
+
     def test_negative_compute_link_keeps_native_extensions_only_for_that_probe(self):
         for mode in ("callbacks", "log", "get_error"):
             prefix = f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.shader."

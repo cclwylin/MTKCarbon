@@ -1178,6 +1178,19 @@ class Player:
                 require(errors == 1, "invalid transform feedback error count")
                 self.rejected_feedback(op, "gl" + name, fmt, args)
                 return
+            if errors and op == 0x212:  # glPatchParameteri
+                pname, value = args
+                require(errors == 1, "invalid patch parameter error count")
+                if pname == 0xFFFFFFFF and value == 1:
+                    expected = 0x500
+                else:
+                    # dEQP probes zero and one past the live GL_MAX_PATCH_VERTICES.
+                    require(pname == 0x8E72 and
+                            (value == 0 or (value > 1 and value == c.binding(0x8E7D) + 1)),
+                            "invalid patch vertex count probe")
+                    expected = 0x501
+                self.probe_error_query("glPatchParameteri", fmt, args, expected)
+                return
             if errors and op in (0, 0x35, 90):
                 # A failed pixel-store call must leave the unpack state intact.
                 expected = s.get()
@@ -1844,7 +1857,10 @@ class Player:
                 c.array_bindings[program, name] = (location, loc, op, expected)
         elif op in (58, 61, 63):  # Boolean, float or integer query
             pname, out, errors = s.get("IQQ")
-            if pname == 0x826D or (pname == 0x8DFA and op == 58):  # debug depth / shader compiler
+            if op == 63 and pname == 0x8E7D:  # GL_MAX_PATCH_VERTICES
+                require(out and not errors and s.get("Q") == 1, "invalid patch vertex limit query")
+                require(0 < s.get("i") == c.binding(pname), "patch vertex limit differs")
+            elif pname == 0x826D or (pname == 0x8DFA and op == 58):  # debug depth / shader compiler
                 name, scalar = {58: ("Boolean", B), 61: ("Float", F), 63: ("Integer", I)}[op]
                 require(out and not errors, "invalid scalar state query")
                 expected = s.blob(C.sizeof(scalar), C.sizeof(scalar))
@@ -4631,6 +4647,14 @@ class Player:
     def program_query(self):
         s, c = self.s, self.ctx
         key, pname, out, errors = s.get("IIQQ")
+        if errors and 0x8E75 <= pname <= 0x8E79:
+            # Without a linked tessellation stage Carbon records INVALID_OPERATION
+            # and glGetError, omitting the output array. A shader ID would yield
+            # the same error for a different reason, so verify the live program.
+            require(errors == 1 and out and key in c.objects and
+                    c.fn("glIsProgram", "u", B)(c.objects[key]), "invalid tessellation program query")
+            self.probe_error_query("glGetProgramiv", "uup", (c.objects[key], pname, C.byref(I())), 0x502)
+            return
         if pname not in (0x8916, 0x8917, 0x8918, 0x887F):
             require(not errors, "unexpected glGetProgramiv error")
             if out:
@@ -4987,6 +5011,28 @@ class Player:
         else:
             raise ValueError(f"unhandled GLES opcode 0x{op:x}")
 
+    def advanced_blend_draw_error(self, mode, kind, token):
+        """Validate a rejected zero-count glDrawElements, which still checks blend state."""
+        s, c = self.s, self.ctx
+        require((mode, kind, token) == (4, 0x1405, 0) and s.get("QQI") == (0, 1, 0x502)
+                and s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
+                "invalid advanced blend draw packet")
+        require(not c.vao and not c.enabled and not c.bindings.get(0x8893)
+                and not c.binding(0x85B5) and not c.binding(0x8895),
+                "unexpected advanced blend vertex state")
+        equation = c.binding(0x8009)  # GL_BLEND_EQUATION_RGB
+        require(c.bound_program in c.objects and c.binding(0x8B8D) == c.objects[c.bound_program]
+                and c.fn("glIsEnabled", "u", B)(0xBE2) and c.binding(0x883D) == equation
+                and (0x9294 <= equation <= 0x929C or equation in (0x929E, 0x92A0)
+                     or 0x92AD <= equation <= 0x92B0), "expected active advanced blending")
+        # A shader qualifier mismatch on the default framebuffer, or a second
+        # enabled draw buffer on the test FBO. Let GL verify the rejection.
+        buffers = (c.binding(0x8825), c.binding(0x8826))
+        require(buffers == ((0x8CE0, 0x8CE1) if c.binding(0x8CA6) else (0x405, 0))
+                and c.fn("glCheckFramebufferStatus", "u", U)(0x8CA9) == 0x8CD5,
+                "unexpected advanced blend framebuffer")
+        self.buffer_probe_error("glDrawElements", "uiup", (mode, 0, kind, None), 0x502)
+
     def empty_draw_clients(self, op, count):
         """Consume a zero-work draw's optional packed attributes without binding pointers."""
         s, c = self.s, self.ctx
@@ -5072,6 +5118,34 @@ class Player:
         args = (mode, kind, offset) if indexed else (mode, offset)
         self.buffer_probe_error(DRAW_APIS[op], "uup" if indexed else "up", args, expected)
         self.indirect_errors += 1
+
+    def tessellation_draw_error(self, mode):
+        """Check the linked stages for the negative GL_PATCHES / TRIANGLES probes."""
+        s, c = self.s, self.ctx
+        require(c.bound_program in c.objects, "missing tessellation draw program")
+        program = c.objects[c.bound_program]
+        require(c.binding(0x8B8D) == program, "unexpected tessellation draw program")
+        shaders = c.program_shaders.get(program, set())
+        stages = set()
+        for shader in shaders:
+            stage = I(-1)
+            c.fn("glGetShaderiv", "uup")(shader, 0x8B4F, C.byref(stage))  # SHADER_TYPE
+            stages.add(stage.value)
+        c.check()
+        tess = stages & {0x8E88, 0x8E87}  # tessellation control / evaluation
+        if mode == 4 and not tess:
+            return False  # The geometry input primitive must be checked separately.
+        require(stages == {0x8B31, 0x8B30} | tess and len(stages) == len(shaders)
+                and (mode == 0xE) != (len(tess) == 2), "expected tessellation primitive mismatch")
+        require(s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, 0x502),
+                "missing or inconsistent glGetError after tessellation draw")
+        # A program with only one of the tessellation stages must be separable.
+        for pname, expected in ((0x8B82, 1), (0x8258, int(len(tess) == 1))):
+            value = I(-1)
+            c.fn("glGetProgramiv", "uup")(program, pname, C.byref(value))
+            c.check()
+            require(value.value == expected, "unexpected tessellation link or separability state")
+        return True
 
     def geometry_draw_error(self, mode):
         """Verify a draw primitive mismatch against the linked program."""
@@ -5177,6 +5251,8 @@ class Player:
             base = s.get("i")
         if not indirect and s.data[s.pos:s.pos + 16] == struct.pack("<QQ", 0, 1):
             code = s.data[s.pos + 16:s.pos + 20]
+            if op == 41 and not count:
+                return self.advanced_blend_draw_error(mode, kind, token)
             # Ordinary geometry and pipeline rejections still validate all input spans below.
             if code != struct.pack("<I", 0x502) or (base_vertex and c.bound_program):
                 return self.rejected_direct_draw(op, mode, count, kind, indices, instances,
@@ -5296,7 +5372,9 @@ class Player:
             require(errors == 1 and s.get() == 0x502, "unexpected recorded draw error")
             if c.bound_program:
                 require(op == 40, "unexpected recorded draw error")
-                self.geometry_draw_error(mode)
+                if not (mode in (4, 0xE) and first == 0 and count == 3
+                        and not c.vao and not c.enabled and self.tessellation_draw_error(mode)):
+                    self.geometry_draw_error(mode)
             else:
                 # A pipeline with mismatched stage interfaces must fail
                 # validation and independently raise INVALID_OPERATION.

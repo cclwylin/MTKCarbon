@@ -622,6 +622,15 @@ def cross_environment(name):
         # extensions here also changes Mesa's indexed capability errors.
         if state[2].startswith(("get_uniform", "get_nuniform", "get_active")):
             env.pop("MESA_EXTENSION_OVERRIDE", None)
+    # These negative cases also compile GLSL ES 3.20. With the extensions
+    # hidden even valid shaders fail, and bad shaders can fail for the wrong reason.
+    # The same override also crashes Mesa on uncached SSBO interface links.
+    if re.fullmatch(r"dEQP-GLES31\.functional\.debug\.negative_coverage\.(callbacks|log|get_error)"
+                    r"\.(shader_directive\.(primitive_bounding_box|accessing_bounding_box_type)"
+                    r"|precise\.precise_as_(variable_name|function_name|function_argument)"
+                    r"|ssbo_block\.(ssbo_block_interface_matching|ssbo_using_shared_qualifier)_tests"
+                    r"|shader_storage\.block_number_limits|advanced_blend\.[a-z_]+|tessellation\.[a-z_]+)", name):
+        env.pop("MESA_EXTENSION_OVERRIDE", None)
     # Mesa can crash on the first mixed compute/vertex link if either
     # extension family is hidden, even without a recorder. Keep the native
     # context so dEQP can check all six expected link failures.
