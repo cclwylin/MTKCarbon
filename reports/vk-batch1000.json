@@ -1,0 +1,82 @@
+{
+  "mesa": "26.2.2",
+  "family": "binding_model.descriptorset_random",
+  "comparison": "Unmodified length-prefixed readbacks, native, two captures and two cross replays per case.",
+  "independent": {
+    "in_full_counts": false,
+    "cases": 1000,
+    "roster_sha256": "a2d9d899a58c5a98660a714f441752b674e5ebe356d2e8942af57e2cb1de5e1a",
+    "without_init": {
+      "both": 276,
+      "mismatch": 724,
+      "first_ordinal": 50,
+      "first_case": "dEQP-VK.binding_model.descriptorset_random.sets4.unifindexed.noubo.nosbo.nosampledimg.lowimgnotex.noiub.uab.call.noia.0",
+      "first_rechecked_alone": "both"
+    },
+    "with_init": {
+      "LVP_POISON_MEMORY": "true",
+      "both": 1000,
+      "readbacks_per_stream": 3000,
+      "bytes_per_stream": 4073324,
+      "all_five_streams_sha256": "76cbecf42575e2e0b77ea8d4753147d100465ef8930d41b6981ec3290283b72b"
+    }
+  },
+  "full_run": {
+    "completed_tw": "2026-12-22T08:21:19+08:00",
+    "seconds": 92.15,
+    "checked_before": 102737,
+    "checked_after": 103737,
+    "first_index": 34826,
+    "last_index": 36443,
+    "both": 1000,
+    "readbacks_per_stream": 3000,
+    "per_checkpoint": {
+      "00034603.json.gz": 32,
+      "00034859.json.gz": 127,
+      "00035115.json.gz": 167,
+      "00035371.json.gz": 201,
+      "00035627.json.gz": 124,
+      "00035883.json.gz": 151,
+      "00036139.json.gz": 163,
+      "00036395.json.gz": 35
+    },
+    "candidates_deferred_to_singletons": 520,
+    "roster_sha256": "315ac122a8dc0c099659eec93b59da45a9276de48c4502fea911e00ab60b095b",
+    "processes": {
+      "native": "deqp-vk",
+      "pvr": "deqp-vk",
+      "mtkplay": "mtk-full",
+      "mtk": "deqp-vk",
+      "pvrplay": "PVRCarbonPlayer"
+    },
+    "LVP_POISON_MEMORY": "true",
+    "prior_files": 2422,
+    "unchanged_files": 2421,
+    "preserved_prefix": "batches/binding_model/00034603.json.gz",
+    "native_digest_list_sha256": "cae44d13c9061dcadfdc3706ad185298e96f3d85bab246033189e830b82b9bcb",
+    "sha256_check": {
+      "file": "vk-batch1000-readbacks.json.gz",
+      "format": "Each SHA-256 covers all ranges of one case, in order. Each range consists of an unsigned 64-bit little-endian byte length followed by the original bytes.",
+      "cases": 1000,
+      "sha256_values": 5000,
+      "unequal_cases": 0,
+      "example": {
+        "ordinal": 500,
+        "index": 35605,
+        "case": "dEQP-VK.binding_model.descriptorset_random.sets4.runtimesize.ubolimitlow.nosbo.sampledimglow.lowimgsingletex.noiub.nouab.frag.ialimitlow.4",
+        "readbacks": 3,
+        "native_sha256": "bae1f263736e5d36666f3b8a120f53793fe9123ac71760c44f1054b29155cb3f",
+        "pvr_capture_sha256": "bae1f263736e5d36666f3b8a120f53793fe9123ac71760c44f1054b29155cb3f",
+        "mtk_replay_sha256": "bae1f263736e5d36666f3b8a120f53793fe9123ac71760c44f1054b29155cb3f",
+        "mtk_capture_sha256": "bae1f263736e5d36666f3b8a120f53793fe9123ac71760c44f1054b29155cb3f",
+        "pvr_replay_sha256": "bae1f263736e5d36666f3b8a120f53793fe9123ac71760c44f1054b29155cb3f"
+      }
+    },
+    "with_deferred_singletons": {
+      "elapsed_from_launch_seconds": 300.0,
+      "checked": 1520,
+      "both": 1093,
+      "mtk_only": 427
+    }
+  }
+}

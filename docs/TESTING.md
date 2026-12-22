@@ -136,21 +136,27 @@ python3 tests/vk_groups.py run "$WORK/catalog" --data "$VK_DATA" --deqp "$DEQP" 
 
 ```bash
 nice -n 15 python3 tests/vk_all.py "$WORK/catalog" --deqp "$DEQP" --data "$VK_DATA" --out "$WORK/fullvk" --batch 256 --timeout 300
-nice -n 15 python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --batch 48 --jobs 4 --mtk-only-unimplemented --timeout 360 --follow
+nice -n 15 python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --batch 1000 --bulk-work /dev/shm --jobs 4 --mtk-only-unimplemented --timeout 360 --follow
 nice -n 15 python3 tests/gles_all.py "$GLES_SUITE" "$WORK/fullgles" --timeout 180
 nice -n 15 python3 tests/gles_all_cross.py "$GLES_SUITE" "$PVR" "$WORK/fullgles" "$WORK/fullgles-cross" --follow
 python3 tests/progress.py --scratch "$WORK" --write
 ```
 
-Vulkan 交叉錄放的 `--jobs` 可設為 1 至 4，預設為 1。上例最多同時跑 4 個獨立工作，每個子程序各用一個暫存目錄。遇到一連串必須單獨錄製的案例，空出的子程序可直接接下一例。等待寫入的結果和執行中工作合計不超過 `2 × jobs` 批。只有父程序持有輸出鎖，按順序寫入檢查點。設定 `MTK_DEQP_PAUSE` 後，遇到差異就保留到該批為止，續跑時從尚未寫入的測項開始。
+Vulkan 交叉錄放用 `--batch 1000` 將相同家族、觀測和錄製設定相容的原生 Pass 合成一批。每批先取得同版原生讀回，再讓 PVR 和 MTK 各錄一次並交叉播放。每例分別核對讀回段數、長度和全部位元組。無讀回者不進入錄製。家族尾端、不同記憶體追蹤模式、特定 BDA 深度及須隔離的案例可能少於 1,000 筆。`--batch` 在 513 到 1,000 之間可跨原生檢查點，1 到 512 沿用單一檢查點的排程，預設為 48。
 
-`--batch 48` 限制每個工作一次最多錄製 48 例。交叉批次不跨越原生檢查點，上例每個原生檢查點最多有 256 例，只有符合條件的 Pass 會進入交叉錄放。`vk_groups.py run` 的預設批次 1,000 例只適用於分組測試。調大批次前要考慮每個檢查點能拆成幾個工作，也要保留單例隔離條件。
+每例的 SHA-256 從該例第一段讀回開始重新計算。依原順序串接每段的 8 位元組小端序長度與完整內容。檢查點用 `native_sha256` 保存原生基準，`pvr_to_mtk` 和 `mtk_to_pvr` 各有 `capture_sha256`、`replay_sha256`。五份雜湊與位元組比對均相符才算雙向成功。可下載[正式首批 1,000 例逐例摘要](../reports/vk-batch1000-readbacks.json.gz)，按 `ordinal` 查看第 1 至 1,000 筆、按 `index` 回查原始目錄。不同案例可能產生相同輸出，案例識別仍用索引與完整名稱。
 
-平行工作共用原有磁碟預算。從 384 MiB 扣除已配置的空間後，平均分給本輪的並行工作。重試、大型影像複製、已配置空間超過 192 MiB 或可用空間低於 1,152 MiB 時，改為序列執行。平行錄檔超過個別額度時，先等其餘工作結束，再以序列額度重試。低於 768 MiB 時停止啟動新批次。每批記錄的 `seconds` 是個別錄放作業時間的總和，計算處理量請使用實際經過時間。
+父程序持有輸出鎖，把已核對的結果依原索引寫回各個檢查點。只要能確定哪幾例不一致，就只重試那些案例。遇到整個程序失敗、輸出截斷或空間不足時，將未確認的案例二分重試。原批次索引與失敗資料留在 `$WORK/fullvk-cross/bulk-failures/`，不計入全量。若單例仍有問題，透過 `MTK_DEQP_PAUSE` 通知其他工作暫停。先寫入成功結果時，中間可能留有待驗索引。重啟時比對原生清單及已存索引，只補未完成的項目。
+
+`--bulk-work /dev/shm` 將大批暫存錄檔放在獨立目錄，檢查點仍寫入 `--out`。一次只執行一個大批，額度為 2 GiB，並保留 1 GiB 可用空間。省略 `--bulk-work` 則沿用輸出目錄的暫存額度。合批耗時按各檢查點取得的結果筆數比例分攤，實際速度以日誌的經過時間為準。
+
+`--jobs 4` 讓個別補驗和須隔離的案例最多四路並行。每個子程序各用一個暫存目錄，等待寫入的結果和執行中工作合計不超過 `2 × jobs` 批。單例共用 384 MiB 額度，先扣除現有輸出用量再均分。指定重試、大型影像複製、已配置空間超過 192 MiB 或可用空間低於 1,152 MiB 時，改為序列執行。平行錄檔超過個別額度時，先等其餘工作結束，再以序列額度重試。輸出目錄可用空間低於 768 MiB 時停止啟動新批次。
 
 上例的 `--mtk-only-unimplemented` 可單獨驗證原廠未實作的 Vulkan 呼叫。原生通過且有讀回時，逐例檢查 MTK 錄製與自播的全部位元組，並核對完整播放紀錄裡的 `vkGetMemoryFdKHR` 或 `vkGetDescriptorSetLayoutSizeEXT`。三者相同才列入 `mtk_only`，另外統計，不增加雙向相同或單向數字。未出現指定呼叫的案例仍做雙向驗證。舊批次維持原判定，另行抽測不回填。
 
-`binding_model.descriptorset_random.*` 會讀回整個配置區，包含測試未寫入的間隔。每例獨立啟動，以免重用記憶體使讀回不同。PVRCarbon 2026 R2 錄製 `vkUpdateDescriptorSetWithTemplate` 時，部分 inline uniform 資料缺失，三個[單例對照](../reports/vk-inline-templates.json.gz)的原廠自播皆因 SIGSEGV 中止。啟用上述選項時，只有實際播放該呼叫並確認解碼 inline uniform 資料的對應案例才列入 MTK 自播。一般範本及未使用範本的案例仍須雙向相同。
+`binding_model.descriptorset_random.*` 會讀回整個配置區，包含測試未寫入的間隔。這組案例合批時，五個程序都設定 `LVP_POISON_MEMORY=true`，由 lavapipe 在配置記憶體時給予相同初值。保留所有未寫入的位元組，每列記錄初值設定和批次大小 `probe_batch_size`。單例沿用原本環境。見[千例合錄驗證](../reports/vk-batch1000.json)。
+
+可能含有 inline uniform 範本的案例仍獨立錄製。PVRCarbon 2026 R2 錄製 `vkUpdateDescriptorSetWithTemplate` 時，部分 inline uniform 資料缺失，三個[單例對照](../reports/vk-inline-templates.json.gz)的原廠自播皆因 SIGSEGV 中止。啟用上述選項時，只有實際播放該呼叫並確認解碼 inline uniform 資料的對應案例才列入 MTK 自播。一般範本及未使用範本的案例仍須雙向相同。
 
 `binding_model.descriptor_copy.compute.*` 的結果緩衝區有 256 位元組，著色器只寫入第一個 32 位元整數。合批時會重用未寫入的尾端。這組案例每例獨立啟動 dEQP，保留完整讀回比對。另將 `descriptor_combination.basic.descriptor_buffer_and_legacy_descriptor_in_command_buffer` 獨立錄放，核對三段各 64 位元組的結果與原廠自播，避免原廠中止播放時影響相鄰案例。
 

@@ -20,7 +20,8 @@ PAYLOAD = struct.pack("<QI", 4, 17)
 
 
 class LocalProbe(unittest.TestCase):
-    def simulate(self, names, *, opcode="0400021d", marker="", outputs=None, error="", extra="", enabled=True):
+    def simulate(self, names, *, opcode="0400021d", marker="", outputs=None, error="", extra="", enabled=True,
+                 initialize_lvp=False):
         """Exercise real QPA parsing, range comparisons and direction decisions."""
         tags = []
         with TemporaryDirectory() as tmp:
@@ -29,6 +30,8 @@ class LocalProbe(unittest.TestCase):
                                    pvr=work / "pvr", timeout=30)
 
             def invoke(command, *, env, stdout, **kwargs):
+                if initialize_lvp:
+                    self.assertEqual(env["LVP_POISON_MEMORY"], "true")
                 raw = Path(env["MTK_CS_READBACK"])
                 tag = raw.stem
                 tags.append(tag)
@@ -57,7 +60,21 @@ class LocalProbe(unittest.TestCase):
 
             with patch.object(vk.subprocess, "run", invoke), patch.object(vk.full, "write"), \
                     patch.object(vk.full_stream, "prepare", return_value=("calls", "data")):
-                return vk.probe(args, work, names, mtk_only=enabled), tags
+                return vk.probe(args, work, names, mtk_only=enabled, initialize_lvp=initialize_lvp), tags
+
+    def test_initialized_random_descriptors_compare_every_byte_in_all_five_processes(self):
+        first = INLINE.replace("iublimitlow", "noiub")
+        names = [first, first + "0"]
+        rows, tags = self.simulate(names, initialize_lvp=True)
+        self.assertEqual(tags, ["native", "pvr", "mtkplay", "mtk", "pvrplay"])
+        self.assertEqual([(r["status"], r["LVP_POISON_MEMORY"]) for r in rows], [("pass", "true")] * 2)
+        altered = PAYLOAD * 2
+        rows, _ = self.simulate(names, initialize_lvp=True,
+                                outputs={"mtkplay": altered[:-1] + bytes([altered[-1] ^ 1])})
+        self.assertEqual([r["status"] for r in rows], ["pass", "failed"])
+        for invalid in ([first], [first, FD], [CONTROL, LAYOUT]):
+            with self.assertRaisesRegex(ValueError, "random descriptor batch"):
+                self.simulate(invalid, initialize_lvp=True)
 
     def test_known_commands_only_run_native_capture_and_mtk_replay(self):
         for name, op, command in ((LAYOUT, "0400021d", "vkGetDescriptorSetLayoutSizeEXT"),

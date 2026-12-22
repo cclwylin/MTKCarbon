@@ -6,8 +6,11 @@ checkpoints while the native job continues. Restart the same command to
 resume. Use --retry-errors after fixing a recorder or player. Each output
 batches/<family>/<start>.json.gz contains rows keyed by catalogue index
 and full name, with SHA-256s of the length-prefixed ranges from vk_groups.probe.
-Use --jobs 2, 3 or 4 to run concurrent probes within a checkpoint.
-The parent publishes in catalogue order. Retries and large copies run alone.
+Use --batch 1000 to combine compatible Pass rows across native checkpoints.
+Sizes above 512 use large recordings and automatically isolate failures.
+Use --jobs 2, 3 or 4 to run concurrent ordinary probes or singleton retries.
+Only the parent writes checkpoints, sorted by catalogue index. Bulk matches
+are published before pending singletons. Explicit retries and large copies run alone.
 Temporary recordings are deleted after each probe. Binary shader cases
 with a verified vendor diagnostic carry an additional vendor_self control.
 Progress displays this subset separately in vendor_binary_diagnostic_cases.
@@ -29,6 +32,7 @@ import time
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import nullcontext
+from hashlib import sha256
 from pathlib import Path
 
 import vk_groups as vk
@@ -41,6 +45,7 @@ RETRYABLE = {"cross_error", "native_error", "missing_capture", "missing_replay",
 MIB = 1 << 20
 PROBE_BUDGET = 384 * MIB
 MAX_PROBE = 192 * MIB
+RANDOM_PREFIX = "dEQP-VK.binding_model.descriptorset_random."
 AMBER = set((vk.OB / "amber.txt").read_text().splitlines())
 AMBER.discard("dEQP-VK.compute.pipeline.basic.empty_shader")
 
@@ -85,9 +90,9 @@ def isolated(name):
     if (large_copy(name) or name in FD_CASES or descriptor_layout_readback(name) or descriptor_shader_stage(name)
             or name.startswith("dEQP-VK.api.command_buffers.")):
         return True
-    # The random layout invalidates the whole allocation but writes only
-    # selected words. Isolate even ordinary updates to avoid recycled padding.
-    if name.startswith("dEQP-VK.binding_model.descriptorset_random."):
+    # Ordinary probes don't initialize recycled padding. The bulk planner
+    # may combine these cases with explicit lavapipe initialization.
+    if name.startswith(RANDOM_PREFIX):
         return True
     # The compute shader writes one word of a mapped 256-byte allocation.
     # Reuse within a process can change untouched bytes. Compare them all.
@@ -150,6 +155,18 @@ def setup(args):
         raise ValueError("choose a new cross-play output directory")
     if work.is_symlink():
         raise ValueError("work directory cannot be a symlink")
+    if getattr(args, "bulk_work", None):
+        # Use a namespace tied to this output and its held parent lock.
+        # Never remove temp files belonging to another regression.
+        key = sha256(os.fsencode(args.out)).hexdigest()[:16]
+        args.bulk_work = args.bulk_work / f"vk-cross-{key}"
+        args.bulk_work.mkdir(mode=0o700, exist_ok=True)
+        stat = args.bulk_work.lstat()
+        if args.bulk_work.is_symlink() or stat.st_uid != os.getuid() or stat.st_mode & 0o077:
+            raise ValueError("bulk working directory is not private")
+        for stale in args.bulk_work.glob("tmp????????"):
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
     atomic(index, identity)
     work.mkdir(exist_ok=True)
     for kind, opts in (("observer", []), ("amber", ["-DMTK_CS_AMBER"])):
@@ -208,7 +225,8 @@ def classify(row):
 
 
 def probe(args, names, amber, allowance):
-    with tempfile.TemporaryDirectory(dir=args.out / "work") as folder:
+    scratch = getattr(args, "bulk_work", None) if len(names) > 1 else None
+    with tempfile.TemporaryDirectory(dir=scratch or args.out / "work") as folder:
         work = Path(folder)
 
         def guard(*_):
@@ -216,7 +234,7 @@ def probe(args, names, amber, allowance):
                 used = allocated(work)
             except FileNotFoundError:
                 return  # A transient recorder part was just removed.
-            if used > allowance or shutil.disk_usage(work).free < 640 * MIB:
+            if used > allowance or shutil.disk_usage(work).free < (1024 if scratch else 640) * MIB:
                 raise StorageLimit
 
         # BaseException escapes the per-direction Exception handlers. The
@@ -229,6 +247,7 @@ def probe(args, names, amber, allowance):
                 args, work, names, force_amber=amber, check_vendor_binary=True,
                 bda_placement=names[0].startswith(vk.BDA_PREFIX),
                 initialize_host=initialize, mtk_only=args.mtk_only_unimplemented,
+                initialize_lvp=len(names) > 1 and names[0].startswith(RANDOM_PREFIX),
                 disable_tcache=initialize and ".image_to_image" in names[0],
             )
         finally:
@@ -343,6 +362,118 @@ def execute_window(args, pool, window, amber, reserved):
             return
 
 
+def bulk_key(name):
+    """Separate incompatible observer, allocator and capture policies."""
+    random = name.startswith(RANDOM_PREFIX)
+    return (name in AMBER or name.startswith("dEQP-VK.graphicsfuzz."), random,
+            vk.memory_tracking(name), name.startswith(vk.BDA_PREFIX),
+            ".shader_object_binary." in name, name.startswith("dEQP-VK.api.copy_and_blit.core.use_after_copy."))
+
+
+def bulk_singleton(name):
+    # Only individual recordings can prove an unsupported call. Other random
+    # descriptor sets can share an initialized lavapipe allocation policy.
+    if name.startswith(RANDOM_PREFIX):
+        return bool(vk.known_vendor_gap(name))
+    return isolated(name) or (name.startswith("dEQP-VK.binding_model.descriptor_buffer.")
+                              and ".multiple." in name)
+
+
+def bulk_plans(entries, size):
+    """Stream one family, keeping a destination for every native index.
+
+    Interspersed template candidates don't fragment a thousand-case recording.
+    Bound the singleton queue too, including families with no batchable cases.
+    """
+    batch, singles, owners = [], [], {}
+    mode = last = None
+    for i, name, dest in entries:
+        if last is not None and i <= last:
+            raise ValueError("overlapping native checkpoints")
+        last = i
+        key = bulk_key(name)
+        if owners and (key != mode or len(batch) == size or len(singles) == size):
+            yield batch, singles, owners, mode[0]
+            batch, singles, owners = [], [], {}
+        mode = key
+        owners[i] = dest
+        (singles if bulk_singleton(name) else batch).append((i, name))
+    if owners:
+        yield batch, singles, owners, mode[0]
+
+
+def verified_batch_row(row):
+    if row["status"] == "no_readback":
+        return (row.get("native") == "Pass" and not row.get("readbacks")
+                and not any(d in row for d in DIRECTIONS))
+    return current_verdict(row) == "both"
+
+
+def bulk_results(args, pool, batch, singles, amber, budget):
+    """Try compatible cases together. Only the parent writes final results.
+
+    A complete set of ranges permits per-case attribution. A failed process,
+    truncated stream or exhausted storage budget requires smaller probes.
+    """
+    def attempt(items):
+        if paused():
+            return
+        if len(items) == 1:
+            singles.append(items[0])
+            return
+        reserved = budget()
+        allowance = (2048 * MIB if getattr(args, "bulk_work", None)
+                     else probe_allowance([n for _, n in items], reserved))
+        print("Vulkan capture", len(items), "cases", items[0][0], "to", items[-1][0], flush=True)
+        rows, elapsed = timed_probe(args, items, amber, allowance)
+        good, bad = [], []
+        if rows is not None:
+            for item, row in zip(items, rows, strict=True):
+                if row["case"] != item[1]:
+                    raise ValueError("unexpected probe row")
+                classify(row)
+                row["probe_batch_size"] = len(items)
+                (good if verified_batch_row(row) else bad).append((item, row))
+        if bad or rows is None:
+            family = items[0][1].split(".")[1]
+            folder = args.out / "bulk-failures" / family
+            folder.mkdir(parents=True, exist_ok=True)
+            archive = folder / f"{items[0][0]:08d}-{time.time_ns()}.json.gz"
+            atomic(archive,
+                   dict(indices=[i for i, _ in items], seconds=round(elapsed, 3),
+                        storage_limit=rows is None, failures=[r for _, r in bad]))
+            budget(archive.stat().st_blocks * 512)
+        print("Vulkan capture checked", len(good), "of", len(items), "in", round(elapsed, 2), "s", flush=True)
+        if good:
+            yield [item for item, _ in good], [row for _, row in good], elapsed
+        if rows is None or any(row["status"] in RETRYABLE for _, row in bad):
+            retry = items if rows is None else [item for item, _ in bad]
+            if len(retry) > 1:
+                middle = len(retry) // 2
+                yield from attempt(retry[:middle])
+                yield from attempt(retry[middle:])
+                return
+        singles.extend(item for item, _ in bad)
+
+    while batch:
+        length = batch_length(batch, cross=True)
+        yield from attempt(batch[:length])
+        batch = batch[length:]
+    singles.sort()
+    while singles and not paused():
+        reserved = budget()
+        free = shutil.disk_usage(args.out).free
+        # Retain the existing single-probe storage/parallelism limits. Never
+        # group individual retries back into the recording that just failed.
+        window = plan_window(singles, set(), 1, 1, args.jobs if pool else 1, reserved, free)
+        for selection, result, elapsed in execute_window(args, pool, window, amber, reserved):
+            if result is None:
+                budget()
+                result = [dict(case=selection[0][1], status="storage_limit")]
+            yield selection, result, elapsed
+            singles.pop(0)
+
+
 def run(args, manifest, pool=None):
     families = manifest["families"]
     statuses = {g: Counter() for g in families}
@@ -400,12 +531,85 @@ def run(args, manifest, pool=None):
         atomic(args.out / "progress.json", state)
         print(state["updated_utc"], current or "caught up", counts.total(), dict(counts), flush=True)
 
+    def budget(extra=0):
+        nonlocal reserved
+        reserved += extra
+        if shutil.disk_usage(args.out).free < 768 * MIB or reserved > 320 * MIB:
+            save(group)
+            raise OSError("cross-play disk budget low, stopping before next batch")
+        return reserved
+
+    def load_checkpoint(path, group):
+        clean = clean_rows(path, group, manifest["counts"][group])
+        dest = args.out / "batches" / group / path.name
+        saved = json.loads(gzip.decompress(dest.read_bytes())) if dest.exists() else {}
+        rows = saved.get("rows", [])
+        done = {r["index"]: r for r in rows}
+        if len(done) != len(rows) or any(clean.get(i) != r["case"] for i, r in done.items()):
+            raise ValueError(f"stale cross checkpoint: {dest}")
+        return clean, dest, saved, done
+
+    def write_checkpoint(dest, saved, rows, elapsed):
+        nonlocal reserved
+        saved.update(group=dest.parent.name, rows=rows, seconds=round(saved.get("seconds", 0) + elapsed, 3))
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        previous = dest.stat().st_blocks if dest.exists() else 0
+        atomic(dest, saved)
+        reserved += (dest.stat().st_blocks - previous) * 512
+
+    def fresh_entries(source, group):
+        for path in sorted(source.glob("*.json.gz")):
+            if paused():
+                return
+            stat = path.stat()
+            stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            if seen.get(path) == stamp:
+                continue
+            clean, dest, _, done = load_checkpoint(path, group)
+            for i, name in clean.items():
+                if i not in done:
+                    yield i, name, dest
+            seen[path] = stamp
+
+    def publish_bulk(selection, result, elapsed, owners):
+        parts = {}
+        for (i, name), row in zip(selection, result, strict=True):
+            if row["case"] != name:
+                raise ValueError("unexpected probe row")
+            row["index"] = i
+            classify(row)
+            parts.setdefault(owners[i], []).append(row)
+        for dest, new in parts.items():
+            saved = json.loads(gzip.decompress(dest.read_bytes())) if dest.exists() else {}
+            rows = saved.get("rows", []) + new
+            if len({r["index"] for r in rows}) != len(rows):
+                raise ValueError(f"duplicate cross-play result: {dest}")
+            rows.sort(key=lambda r: r["index"])
+            write_checkpoint(dest, saved, rows, elapsed * len(new) / len(result))
+            update(new, group)
+        save(group)
+        for row in result:
+            if not verified_batch_row(row) and current_verdict(row) not in (
+                    "vendor_fd_play_unimplemented", "vendor_layout_play_unimplemented", "mtk_only"):
+                request_pause(row["case"], row["status"])
+
     # Resolve outstanding technical failures first, before the longer queue
     # of mismatches or fresh cases. Run this pass just once per invocation.
     errors_only = args.retry_errors
     while True:
         for group in ("compute", *(g for g in families if g != "compute")):
             source = args.native / "batches" / group
+            if args.batch > 512 and not (errors_only or args.retry_only or args.retry_mismatches):
+                entries = fresh_entries(source, group)
+                for batch, singles, owners, amber in bulk_plans(entries, args.batch):
+                    for selection, result, elapsed in bulk_results(args, pool, batch, singles, amber, budget):
+                        publish_bulk(selection, result, elapsed, owners)
+                        if paused():
+                            return
+                if paused():
+                    save(group)
+                    return
+                continue
             checkpoints = (args.out / "batches" / group) if errors_only or args.retry_only else source
             for checkpoint in sorted(checkpoints.glob("*.json.gz"), reverse=errors_only):
                 path = source / checkpoint.name
@@ -413,13 +617,7 @@ def run(args, manifest, pool=None):
                 stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
                 if seen.get(path) == stamp:
                     continue
-                clean = clean_rows(path, group, manifest["counts"][group])
-                dest = args.out / "batches" / group / path.name
-                saved = json.loads(gzip.decompress(dest.read_bytes())) if dest.exists() else {}
-                rows = saved.get("rows", [])
-                done = {r["index"]: r for r in rows}
-                if len(done) != len(rows) or any(clean.get(i) != r["case"] for i, r in done.items()):
-                    raise ValueError(f"stale cross checkpoint: {dest}")
+                clean, dest, saved, done = load_checkpoint(path, group)
                 retry = set()
                 if errors_only:
                     retry = retry_indices(done, RETRYABLE, args.retry_prefix)
@@ -441,9 +639,7 @@ def run(args, manifest, pool=None):
                         if not args.retry_only and paused():
                             save(group)
                             return
-                        if shutil.disk_usage(args.out).free < 768 * MIB or reserved > 320 * MIB:
-                            save(group)
-                            raise OSError("cross-play disk budget low, stopping before next batch")
+                        budget()
                         window = plan_window(pending, retry, size, args.retry_batch,
                                              args.jobs if pool is not None else 1,
                                              reserved, shutil.disk_usage(args.out).free)
@@ -466,13 +662,7 @@ def run(args, manifest, pool=None):
                                     saved.setdefault("previous", []).append(done[i])
                                 done[i] = row
                             update(result, group)
-                            saved["rows"] = [done[i] for i in sorted(done)]
-                            saved["group"] = group
-                            saved["seconds"] = round(saved.get("seconds", 0) + elapsed, 3)
-                            dest.parent.mkdir(exist_ok=True, parents=True)
-                            previous = dest.stat().st_blocks if dest.exists() else 0
-                            atomic(dest, saved)
-                            reserved += (dest.stat().st_blocks - previous) * 512
+                            write_checkpoint(dest, saved, [done[i] for i in sorted(done)], elapsed)
                             pending = pending[len(selection) :]
                             save(group)
                             if not args.retry_only:
@@ -508,6 +698,8 @@ def main():
     parser.add_argument("--mtk-only-unimplemented", action="store_true",
                         help="verify MTK capture and self-play for confirmed unsupported vendor calls")
     parser.add_argument("--batch", type=int, default=48)
+    parser.add_argument("--bulk-work", type=Path,
+                        help="private temporary storage for multi-case captures with --batch 513..1000")
     parser.add_argument("--timeout", type=int, default=360)
     parser.add_argument("--follow", action="store_true")
     parser.add_argument(
@@ -532,8 +724,13 @@ def main():
         parser.error("--retry-prefix requires --retry-only")
     if args.retry_only and (args.follow or not (args.retry_errors or args.retry_mismatches)):
         parser.error("--retry-only requires retry selection and precludes --follow")
-    if not (1 <= args.batch <= 512 and args.timeout > 0 and 1 <= args.retry_batch <= args.batch):
+    if not (1 <= args.batch <= 1000 and args.timeout > 0 and 1 <= args.retry_batch <= args.batch):
         parser.error("invalid batch or timeout")
+    if args.bulk_work:
+        if args.batch <= 512:
+            parser.error("--bulk-work requires --batch above 512")
+        args.bulk_work = args.bulk_work.resolve()
+        args.bulk_work.mkdir(mode=0o700, parents=True, exist_ok=True)
     for k in ("native", "deqp", "pvr", "out"):
         setattr(args, k, getattr(args, k).resolve())
     if args.native == args.out:

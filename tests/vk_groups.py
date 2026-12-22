@@ -265,7 +265,8 @@ def replayed_command(log, command):
 
 
 def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
-          initialize_host=False, disable_tcache=False, bda_placement=False, mtk_only=False):
+          initialize_host=False, disable_tcache=False, bda_placement=False, mtk_only=False,
+          initialize_lvp=False):
     use_amber = force_amber or all(n.startswith("dEQP-VK.graphicsfuzz.") for n in names)
     kind = "amber" if use_amber else "observer"
     rows = {name: dict(case=name, status="not_run", observer=kind) for name in names}
@@ -287,6 +288,15 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
         if use_amber or not names or not all(n.startswith(BDA_PREFIX) for n in names):
             raise ValueError("BDA placement requires a dedicated BDA batch")
         env["MTK_CS_BDA_PLACEMENT"] = "1"
+    if initialize_lvp:
+        # The random descriptor tests invalidate entire allocations but only
+        # write some words. Initialize at allocation time in ALL five processes.
+        # Do not patch, discard or mask any recorded or replayed byte.
+        if len(names) < 2 or not all(n.startswith("dEQP-VK.binding_model.descriptorset_random.") for n in names):
+            raise ValueError("lavapipe initialization requires a random descriptor batch")
+        env["LVP_POISON_MEMORY"] = "true"
+        for row in rows.values():
+            row["LVP_POISON_MEMORY"] = env["LVP_POISON_MEMORY"]
     if initialize_host:
         # Use one nonzero glibc allocation pattern for every subprocess,
         # including native dEQP. Hash the entire unmodified readback.
