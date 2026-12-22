@@ -16,6 +16,13 @@ Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdK
 
 <!-- deqp-report-end -->
 
+### 2026-12-22 台灣時間 08:27，Vulkan 每批合錄 1,000 例
+
+- **正式進度**　08:19:42 從交叉已查 102,737 例續跑。[cb054fb](https://github.com/cclwylin/MTKCarbon/commit/cb054fb) 和工作區 `$WORK/continue.sh` 使用 `--batch 1000 --bulk-work /dev/shm --jobs 4 --mtk-only-unimplemented`。半小時排程已同步。08:21:19 首批完成，跨 8 份原生檢查點，1,000 例雙向相同，每個程序各 3,000 段讀回，耗時 92.15 秒。五個程序都載入 Mesa 26.2.2。原有 2,422 份交叉批次中 2,421 份雜湊不變，`00034603` 的舊列全部保留。
+- **單例**　同一索引區間另有 520 個 inline uniform 範本候選，四路單例補驗。至 08:24:42，從啟動起 300 秒合計新增 1,520 例，1,093 例雙向相同，427 例確認原廠缺漏且 MTK 錄製、自播均相同，無未解差異。支援的呼叫仍做雙向。首批的 92.15 秒不含單例耗時。
+- **差異定位**　[獨立試驗和正式統計](reports/vk-batch1000.json) 分開保存。另一組 1,000 例在未初始化時有 724 例不一致。首例為第 50 筆 `noiub.uab.call.noia.0`，合批時第二段未寫入的位元組不同，單例正常。僅在隨機描述元合批時對原生、兩次錄製和兩次播放設定 `LVP_POISON_MEMORY=true`，由 lavapipe 在配置時初始化記憶體。保留所有原始位元組，重測同一清單後 1,000 例皆一致，每個程序的完整讀回各 4,073,324 位元組。獨立重測未加入全量。
+- **檢查與恢復**　[正式首批逐例 SHA-256](reports/vk-batch1000-readbacks.json.gz) 含 1,000 組共 5,000 個雜湊。每例按原順序包含每段的 8 位元組長度與完整資料。能定位時只重查有差異的案例，整批錯誤二分重試，原始索引與問題列留在 `$WORK/fullvk-cross/bulk-failures/`。先寫入確定的結果，單例補齊前索引可能不連續。重啟依目錄和已存索引續跑。切換與測試證據在 `$WORK/resumed/mesa262/batch1000/`。`make test` 通過 6 項 C++ 測試，Python 共 843 項，835 項通過、8 項略過。
+
 ### 2026-12-22 台灣時間 08:10，GLES31 紋理層級查詢
 
 - **修正**　08:03:16 第 388 批第 2 筆 `dEQP-GLES31.functional.state_query.texture_level.texture_2d.samples_float` 暫停。MTK 播放原廠錄檔時在 `0xd12c` 拒絕 `glGetTexLevelParameterfv(GL_TEXTURE_2D, …, GL_TEXTURE_SAMPLES, …)`，錄製端也只保留了紋理緩衝區的幾種屬性。[31d308f](https://github.com/cclwylin/MTKCarbon/commit/31d308f3eb78967ea909fe97faebec90167749b1) 補齊浮點與整數的純量查詢，檢查目標、層級和結果長度，播放時比對驅動實際回傳值。
