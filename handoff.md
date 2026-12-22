@@ -16,6 +16,13 @@ Vulkan 有 4 例原廠錄製失敗、10 例原廠播放未實作 `vkGetMemoryFdK
 
 <!-- deqp-report-end -->
 
+### 2026-12-22 台灣時間 08:10，GLES31 紋理層級查詢
+
+- **修正**　08:03:16 第 388 批第 2 筆 `dEQP-GLES31.functional.state_query.texture_level.texture_2d.samples_float` 暫停。MTK 播放原廠錄檔時在 `0xd12c` 拒絕 `glGetTexLevelParameterfv(GL_TEXTURE_2D, …, GL_TEXTURE_SAMPLES, …)`，錄製端也只保留了紋理緩衝區的幾種屬性。[31d308f](https://github.com/cclwylin/MTKCarbon/commit/31d308f3eb78967ea909fe97faebec90167749b1) 補齊浮點與整數的純量查詢，檢查目標、層級和結果長度，播放時比對驅動實際回傳值。
+- **核對**　Mesa 26.2.2 的 [12 個獨立案例](reports/gles31-texture-level.json.gz) 共 103 筆查詢，MTK 錄製事件的操作碼、目標、層級、屬性和回傳值位元均與原廠一致。首例的 4 次查詢分別讀取層級 0、0、0、3。原生 Pass 且無影像讀回，MTK 錄製端仍拒絕輸出空影格。正式批次只重試第 2 筆，第 1 筆未變，重試結果為 `NoReference`，未計入雙向成功。獨立測試不併入全量。`make test` 的 6 項 C++ 測試通過，Python 共 835 項，827 項通過、8 項跳過。
+- **續跑**　原批次、單例重現及已解除的暫停記號保留在 `$WORK/resumed/mesa262/perf0804/`。08:06:41 從原檢查點接續，第 388 批已完成。GLES 原生已跑完，Vulkan 原生及兩個 API 的交叉工作繼續執行。維持 Mesa 單次直接繪製超過 5 秒的略過規則。
+- **Vulkan 效能取樣**　正式四路交叉工作取樣 30.26 秒，新增 21 例。父程序與工作程序合計用掉 1.65 CPU 秒，占這組程序 CPU 時間的 2.16%，其餘 74.81 CPU 秒來自子程序。另測 11 個隨機描述元單例，工作程序占 1.75%，其中 6 例雙向、5 例僅 MTK，與之後的正式結果和原生讀回雜湊相符。兩次取樣均含程序內的原生函式庫，比例不能直接換算成改寫後的加速幅度。維持現有 C++ 與 Python 分工及 `--jobs 4`。
+
 ### 2026-12-22 台灣時間 08:01，Vulkan 四路錄放與 GLES31 UBO
 
 - **四路續跑**　[0cd758a](https://github.com/cclwylin/MTKCarbon/commit/0cd758a800042f2d82d5e90d984c977c4ca94634) 將 Vulkan 交叉工作擴充至最多 4 路。工作區的 `$WORK/continue.sh` 和半小時排程都使用 `--batch 48 --jobs 4 --mtk-only-unimplemented`。07:50:47 從 102,083 例接續，07:54:54 從 102,172 例啟用持續補派。連續的獨立單例有空位就補派，最多同時 4 例，執行中和等待寫入合計最多 8 例。只有父程序持鎖，依目錄順序寫入。重試、大型影像複製和空間不足仍退回序列，維持原總磁碟額度。核對切換前 2,420 份 Vulkan 交叉批次，2,419 份雜湊不變，進行中的批次保留所有舊列，新增索引連續符合原生 Pass 清單。
