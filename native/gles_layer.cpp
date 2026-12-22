@@ -2742,12 +2742,29 @@ TEX_BUFFER_EVENTS()
 TEX_BUFFER_EVENTS(EXT)
 TEX_BUFFER_EVENTS(OES)
 #undef TEX_BUFFER_EVENTS
+// Only scalar glGetTexLevelParameter outputs use this wire layout. Cube maps
+// are queried by face. Buffer and multisample textures have a single level.
+static bool textureLevelQuery(GLenum t, GLint level, GLenum pname) {
+    const bool face = t >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && t <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+    const bool single = t == GL_TEXTURE_BUFFER || t == GL_TEXTURE_2D_MULTISAMPLE ||
+                        t == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+    if ((!single && !face && t != GL_TEXTURE_2D && t != GL_TEXTURE_3D &&
+         t != GL_TEXTURE_2D_ARRAY && t != GL_TEXTURE_CUBE_MAP_ARRAY) ||
+        level < 0 || level > (single ? 0 : 14))
+        return false;
+    return pname == GL_TEXTURE_SAMPLES || pname == GL_TEXTURE_FIXED_SAMPLE_LOCATIONS ||
+           pname == GL_TEXTURE_WIDTH || pname == GL_TEXTURE_HEIGHT || pname == GL_TEXTURE_DEPTH ||
+           pname == GL_TEXTURE_INTERNAL_FORMAT || pname == GL_TEXTURE_COMPRESSED ||
+           (pname >= GL_TEXTURE_RED_SIZE && pname <= GL_TEXTURE_ALPHA_SIZE) ||
+           pname == GL_TEXTURE_DEPTH_SIZE || pname == GL_TEXTURE_STENCIL_SIZE ||
+           pname == GL_TEXTURE_SHARED_SIZE ||
+           (pname >= GL_TEXTURE_RED_TYPE && pname <= GL_TEXTURE_ALPHA_TYPE) ||
+           pname == GL_TEXTURE_DEPTH_TYPE || pname == GL_TEXTURE_BUFFER_DATA_STORE_BINDING ||
+           pname == GL_TEXTURE_BUFFER_OFFSET || pname == GL_TEXTURE_BUFFER_SIZE;
+}
 template <class T>
-static void textureBufferQuery(unsigned op, GLenum t, GLint level, GLenum pname, const T *value) {
-    // dEQP checks the initial zero value on a 2D texture first.
-    if (!commands() || (t != GL_TEXTURE_BUFFER && t != GL_TEXTURE_2D) || level != 0 ||
-        (pname != GL_TEXTURE_BUFFER_DATA_STORE_BINDING && pname != GL_TEXTURE_BUFFER_OFFSET &&
-         pname != GL_TEXTURE_BUFFER_SIZE))
+static void recordTextureLevel(unsigned op, GLenum t, GLint level, GLenum pname, const T *value) {
+    if (!commands() || !textureLevelQuery(t, level, pname))
         return;
     if (!value) {
         event(0xffffffffu);
@@ -2757,9 +2774,9 @@ static void textureBufferQuery(unsigned op, GLenum t, GLint level, GLenum pname,
     packet.blob(value, 1, sizeof(T));
 }
 GL_EVENT(glGetTexLevelParameterfv, (GLenum t, GLint level, GLenum pname, GLfloat *value),
-         (t, level, pname, value), textureBufferQuery(0x10c, t, level, pname, value))
+         (t, level, pname, value), recordTextureLevel(0x10c, t, level, pname, value))
 GL_EVENT(glGetTexLevelParameteriv, (GLenum t, GLint level, GLenum pname, GLint *value),
-         (t, level, pname, value), textureBufferQuery(0x10d, t, level, pname, value))
+         (t, level, pname, value), recordTextureLevel(0x10d, t, level, pname, value))
 // These ES2 state queries return one enum. Keep the original output bits
 // and pair them with the application's next glGetError, without polling GL.
 template <class T>

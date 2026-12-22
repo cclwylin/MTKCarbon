@@ -664,6 +664,23 @@ TEXTURE_BUFFER_FORMATS = frozenset({
 })
 TEXTURE_BUFFER_QUERIES = (0x8C2D, 0x919D, 0x919E)  # data store binding, offset, size
 
+TEXTURE_LEVEL_QUERIES = frozenset((
+    0x9106, 0x9107,  # samples, fixed sample locations
+    0x1000, 0x1001, 0x8071, 0x1003, 0x86A1,  # width, height, depth, format, compressed
+    *range(0x805C, 0x8060), 0x884A, 0x88F1, 0x8C3F,  # component sizes
+    *range(0x8C10, 0x8C14), 0x8C16,  # RGBA and depth component types
+    *TEXTURE_BUFFER_QUERIES,
+))
+
+
+def texture_level_query(target, level, pname):
+    if pname not in TEXTURE_LEVEL_QUERIES:
+        return False
+    if target in (0x8C2A, 0x9100, 0x9102):  # buffer, multisample and multisample array
+        return level == 0
+    return (target in (0x0DE1, 0x806F, 0x8C1A, 0x9009) or 0x8515 <= target <= 0x851A) and 0 <= level <= 14
+
+
 TEXTURE_QUERIES = {
     0x48: ("glGetTexParameterfv", F), 0x49: ("glGetTexParameteriv", I),
     0x215: ("glGetTexParameterIiv", I), 0x216: ("glGetTexParameterIuiv", U),
@@ -1597,19 +1614,18 @@ class Player:
             query, fmt, param = {
                 0x103: ("glGetFramebufferParameteriv", "uup", 0x9312),
                 0x42: ("glGetRenderbufferParameteriv", "uup", None),
-                0x10D: ("glGetTexLevelParameteriv", "uiup", 0x9106),
+                0x10D: ("glGetTexLevelParameteriv", "uiup", None),
                 0x10C: ("glGetTexLevelParameterfv", "uiup", None),
             }[op]
-            buffer_query = (op in (0x10C, 0x10D) and pname in TEXTURE_BUFFER_QUERIES
-                            and target in (0x0DE1, 0x8C2A) and args[1] == 0)
+            level_query = op in (0x10C, 0x10D) and texture_level_query(*args, pname)
             rbo_query = op == 0x42 and target == 0x8D41 and pname in RENDERBUFFER_QUERIES
-            require((pname == param or buffer_query or rbo_query) and out and not errors,
+            require((pname == param or level_query or rbo_query) and out and not errors,
                     f"invalid {query} parameters")
             require(s.get("Q") == 1, f"invalid {query} result length")
             expected = s.get("f" if op == 0x10C else "i")
             if rbo_query:
                 require(expected >= 0, "negative renderbuffer query result")
-            if buffer_query and pname == 0x8C2D and expected:
+            if level_query and pname == 0x8C2D and expected:
                 require(expected in c.buffers, "unknown queried texture buffer")
                 expected = c.buffers[expected]
             value = F(float("nan")) if op == 0x10C else I(~expected)

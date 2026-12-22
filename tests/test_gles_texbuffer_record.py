@@ -38,6 +38,15 @@ class TextureBufferRecordTests(unittest.TestCase):
                     encode(CONFIG + initial + query, 1)
                 self.assertIn(initial[8:] + query[8:], encode(CONFIG + initial + query + FRAME, 1)[0])
 
+    def test_texture_level_queries_keep_mips_without_creating_readbacks(self):
+        parts = [packet(0x10C, "IiIQQQf", 0xDE1, level, 0x9106, PTR, 0, 1, 0)
+                 for level in (0, 0, 0, 3)]
+        parts.append(packet(0x10D, "IiIQQQi", 0x8515, 1, 0x805C, PTR, 0, 1, 8))
+        events = CONFIG + b"".join(parts)
+        with self.assertRaisesRegex(ValueError, "observed 0"):
+            encode(events, 1)
+        self.assertIn(b"".join(part[8:] for part in parts), encode(events + FRAME, 1)[0])
+
     def test_invalid_inputs_do_not_masquerade_as_attachments_or_queries(self):
         for part in (
             packet(0x21B, "IIIQ", 0xDE1, 0x8229, 9, 0),
@@ -50,6 +59,9 @@ class TextureBufferRecordTests(unittest.TestCase):
             packet(0x10D, "IiIQQQ", 0x8C2A, 0, 0x919D, PTR, 0, 1),
             packet(0x10C, "IiIQQQf", 0x8C2A, 1, 0x919D, PTR, 0, 1, 512),
             packet(0x10D, "IiIQQQi", 0x8C2A, 0, 0x919E, PTR, 0, 2, 16),
+            packet(0x10C, "IiIQQQf", 0xDE1, 3, 0x9106, 0, 0, 1, 0),
+            packet(0x10C, "IiIQQQf", 0xDE1, 3, 0x9106, PTR, 1, 1, 0),
+            packet(0x10C, "IiIQQQf", 0x9100, 1, 0x9106, PTR, 0, 1, 4),
         ):
             with self.subTest(part=part), self.assertRaisesRegex(ValueError, "texture buffer"):
                 encode(CONFIG + part + FRAME, 1)

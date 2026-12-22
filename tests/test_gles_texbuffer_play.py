@@ -62,6 +62,31 @@ class TextureBufferReplayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "length"):
                 self.call(op, struct.pack("<IiIQQQ", TARGET, 0, 0x919E, 1, 0, 2))
 
+    def test_level_queries_compare_one_live_scalar_at_the_requested_mip(self):
+        for op, name, fmt, target, level, prop, value in (
+            (0x10C, "glGetTexLevelParameterfv", "f", 0xDE1, 3, 0x9106, 0),
+            (0x10D, "glGetTexLevelParameteriv", "i", 0x806F, 2, 0x8071, 8),
+            (0x10D, "glGetTexLevelParameteriv", "i", 0x8515, 1, 0x805C, 8),
+            (0x10C, "glGetTexLevelParameterfv", "f", 0x9102, 0, 0x9106, 4),
+        ):
+            def write(t, mip, pname, out):
+                self.assertEqual((t, mip, pname), (target, level, prop))
+                self.assertIsInstance(out._obj, C.c_float if fmt == "f" else C.c_int)
+                out._obj.value = value
+
+            self.calls[name] = write
+            args = struct.pack("<IiIQQQ", target, level, prop, 1, 0, 1)
+            self.call(op, args + struct.pack("<" + fmt, value))
+            with self.assertRaisesRegex(ValueError, "differs"):
+                self.call(op, args + struct.pack("<" + fmt, value + 1))
+
+    def test_invalid_level_queries_never_reach_driver(self):
+        for target, level, prop in ((0xDE1, -1, 0x9106), (0xDE1, 15, 0x9106), (0xDE1, 0, 0),
+                                    (0x8513, 0, 0x9106), (0x9100, 1, 0x9106), (TARGET, 1, 0x9106)):
+            with self.assertRaisesRegex(ValueError, "parameters"):
+                self.call(0x10C, struct.pack("<IiIQQQf", target, level, prop, 1, 0, 1, 0))
+        self.assertEqual(self.calls, {})
+
     def mapped(self, initial=b"abcd", offset=4):
         storage = C.create_string_buffer(b"abcd")
         self.calls["glMapBufferRange"] = Mock(return_value=C.addressof(storage))

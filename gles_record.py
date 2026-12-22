@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from gles_play import (
     RENDERBUFFER_QUERIES, UNIFORM_QUERIES, uniform_query_error,
-    DRAW_APIS, RASTER_OPS, SCALAR, TEXTURE_BUFFER_FORMATS, TEXTURE_BUFFER_QUERIES,
+    DRAW_APIS, RASTER_OPS, SCALAR, TEXTURE_BUFFER_FORMATS, texture_level_query,
     TEXTURE_PARAMETERS, TEXTURE_QUERY_VALUES, attrib_format_result, direct_draw_probe_error,
     raster_error, shader_state_error, state_query_error, sync_probe_error, texture_parameter_error,
     vertex_query_error,
@@ -889,7 +889,7 @@ def encode(log, frames, *, state_maps=False, format_probe=False, indirect_probe=
                 if length != 44:
                     raise ValueError("invalid texture buffer query size")
                 target, level, pname, ptr, errors, count = struct.unpack_from("<IiIQQQ", log, offset + 12)
-                if (target not in (0x0DE1, 0x8C2A) or level or pname not in TEXTURE_BUFFER_QUERIES
+                if (not texture_level_query(target, level, pname)
                         or not ptr or errors or count != 1):
                     raise ValueError("invalid texture buffer query")
             if buffer_read and op == 3:
