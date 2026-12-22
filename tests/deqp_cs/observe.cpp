@@ -35,6 +35,7 @@ VkFence pending;
 #define NEXT(name) PFN_vk##name next##name;
 HOOKS(NEXT)
 BDA(NEXT)
+NEXT(CmdCopyImageToBuffer)
 #undef NEXT
 #include "bda_observer.hpp"
 struct Mapping { char *bytes; VkDeviceSize offset, size; };
@@ -74,6 +75,9 @@ VkResult createDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info, cons
         device = *out;
 #define RESOLVE(name) next##name = reinterpret_cast<PFN_vk##name>(gd(device,"vk" #name));
         HOOKS(RESOLVE)
+        if (std::getenv("MTK_CS_DESCRIPTOR_COPIES")) {
+            RESOLVE(CmdCopyImageToBuffer)
+        }
         if (bdaPlacement()) {
             BDA(RESOLVE)
             resolveBdaHost(device);
@@ -110,7 +114,45 @@ void fail() {
     std::fprintf(stderr, "MTK CS observer invalid range or write failure\n");
     std::exit(3);
 }
+// The random descriptor CTS copies its 8x8 result and a variable number of
+// 1x1 R32_SINT images. VK_WHOLE_SIZE invalidations alone cannot identify
+// the copied pixels. Keep a buffered log per layer load, in command order.
+struct DescriptorCopies {
+    FILE *out = nullptr;
+    ~DescriptorCopies() {
+        if (out && std::fclose(out)) {
+            std::fprintf(stderr, "MTK CS observer could not close descriptor copy log\n");
+            std::_Exit(3);
+        }
+    }
+} copies;
+
+void CmdCopyImageToBuffer(VkCommandBuffer cb, VkImage image, VkImageLayout layout, VkBuffer buffer,
+                          uint32_t count, const VkBufferImageCopy *regions) {
+    if (!nextCmdCopyImageToBuffer || !count || !regions) fail();
+    if (!copies.out) {
+        const char *path = std::getenv("MTK_CS_DESCRIPTOR_COPIES");
+        if (!path || !(copies.out = std::fopen(path, "a"))) fail();
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto &r = regions[i];
+        const auto &e = r.imageExtent;
+        const auto &s = r.imageSubresource;
+        if (e.width != e.height || (e.width != 8 && e.width != 1) || e.depth != 1 ||
+            s.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || s.mipLevel || s.baseArrayLayer || s.layerCount != 1 ||
+            r.imageOffset.x || r.imageOffset.y || r.imageOffset.z || r.bufferOffset % 4 ||
+            (r.bufferRowLength && r.bufferRowLength != e.width) ||
+            (r.bufferImageHeight && r.bufferImageHeight != e.height)) {
+            std::fprintf(stderr, "MTK CS observer unexpected descriptor image copy\n");
+            fail();
+        }
+        if (std::fprintf(copies.out, "%u %u %llu\n", e.width, e.height,
+                         static_cast<unsigned long long>(r.bufferOffset)) <= 0) fail();
+    }
+    nextCmdCopyImageToBuffer(cb, image, layout, buffer, count, regions);
+}
 void observe(uint32_t count, const VkMappedMemoryRange *ranges) {
+    if (copies.out && std::fflush(copies.out)) fail();
     const char *path = std::getenv("MTK_CS_READBACK");
     if (!path) return;
     // dEQP flushes its case heading before running each test. When writing
@@ -202,6 +244,8 @@ VkResult WaitForFences(VkDevice dev, uint32_t count, const VkFence *fences, VkBo
 PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction next) {
 #define HOOK(fn) if (!std::strcmp(name, "vk" #fn)) return reinterpret_cast<PFN_vkVoidFunction>(fn);
     HOOKS(HOOK)
+    if (next && !std::strcmp(name, "vkCmdCopyImageToBuffer") && std::getenv("MTK_CS_DESCRIPTOR_COPIES"))
+        return reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImageToBuffer);
     if (bdaPlacement() && next) {
         BDA(HOOK)
     }

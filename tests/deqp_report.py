@@ -12,6 +12,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from gles_all_cross import BATCH, DRIVER_TIMING
+from vk_output import valid_streams
 from progress import ROOT, replace, snapshot, table
 from regression_pause import gles_issue
 from repair_status import BDA_PREFIX, DIRECTIONS, LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, current_verdict
@@ -48,6 +49,8 @@ def verify_vk(folder, expected, outputs, issues):
                 if status == "mtk_only":
                     if current_verdict(row) != "mtk_only":
                         raise ValueError(f"unverified MTK self-play {name}")
+                    if "image_sha256" in row:
+                        outputs["Vulkan_mtk_only_image_hashes"] += len(row["image_sha256"]["native"])
                     outputs["Vulkan_mtk_only_readbacks"] += row["readbacks"]
                     continue
                 for side in DIRECTIONS:
@@ -68,6 +71,8 @@ def verify_vk(folder, expected, outputs, issues):
                                 or not re.fullmatch("[a-f0-9]{64}", layout.get("layout_sha256", ""))):
                             raise ValueError(f"unverified BDA placement {name}")
                         outputs["Vulkan_bda_placement_cases"] += 1
+                    if "image_sha256" in row:
+                        outputs["Vulkan_image_hashes"] += len(row["image_sha256"]["native"])
                     outputs["Vulkan"] += row["readbacks"]
                 elif verdict == "driver_probe_vendor_record_error":
                     # Keep the diagnostic class without process addresses or paths.
@@ -135,6 +140,12 @@ def verify_gles(folder, expected, outputs, issues):
                         or any(row.get(k) != ref for k in keys)
                         or any(row[s + "_result"] != "Match" for s in DIRECTIONS)):
                     raise ValueError(f"unverified GLES pass {name}")
+                if "image_sha256" in row:
+                    stages = ("reference", "mtk_play", "mtk_live", "pvr_play")
+                    n = row["images"] or len(row.get("typed_rectangles", []))
+                    if not valid_streams(row["image_sha256"], stages, n):
+                        raise ValueError(f"unverified GLES image digest {name}")
+                    outputs["GLES_image_hashes"] += n
                 if row["images"] > 0:
                     outputs["GLES_images"] += row["images"]
                 else:
@@ -241,6 +252,13 @@ def render(report):
                   f"原生驅動崩潰 {diff.get('driver_crash', 0):+,} 例，"
                   f"交叉已查 {diff['checked']:+,} 例，雙向相同 {diff['both']:+,} 例，"
                   f"僅 MTK 自播相同 {diff.get('mtk_only', 0):+,} 例。\n\n")
+    outputs = report["verified_outputs"]
+    vk_images = outputs.get("Vulkan_image_hashes", 0)
+    mtk_images = outputs.get("Vulkan_mtk_only_image_hashes", 0)
+    gl_images = outputs.get("GLES_image_hashes", 0)
+    if vk_images or mtk_images or gl_images:
+        change += (f"逐圖 SHA-256 已核對 Vulkan 雙向 {vk_images:,} 張、僅 MTK 自播 {mtk_images:,} 張，"
+                   f"GLES 雙向 {gl_images:,} 張。每張圖只計一次，僅統計留有逐圖雜湊的案例。\n\n")
     errors = len(report["unresolved"])
     vendor = len(report["vendor_recording_failures"])
     playback = len(report["vendor_playback_failures"])

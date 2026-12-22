@@ -96,6 +96,18 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(updated.count(report.END), 1)
         self.assertTrue(updated.endswith(self.history))
 
+    def test_image_digest_counts_and_failed_middle_image(self):
+        stages = ("reference", "mtk_play", "mtk_live", "pvr_play")
+        hashes = {stage: ["a" * 64, "b" * 64, "c" * 64] for stage in stages}
+        self.typed.update(images=3, image_sha256=hashes)
+        self.save(self.gl, self.gl_rows)
+        self.assertIn("GLES 雙向 3 張", report.update(self.root, self.root))
+        hashes["pvr_play"][1] = "0" * 64
+        self.save(self.gl, self.gl_rows)
+        with self.assertRaisesRegex(ValueError, "unverified GLES image"):
+            report.update(self.root, self.root, write=True)
+        self.assertFalse(self.path.exists())
+
     def test_bda_placement_requires_verified_layout_and_exact_readbacks(self):
         state = self.state["workers"]["vk_cross"]
         state["families"]["binding_model"] = state["families"].pop("api")

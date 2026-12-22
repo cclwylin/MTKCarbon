@@ -36,6 +36,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import vk_groups as vk
+from vk_output import RANDOM_PREFIX
 from vk_all import COMPUTE, atomic, batch_length, digest, disposition
 from regression_pause import paused, request_pause
 from repair_status import FD_CASES, current_verdict, descriptor_layout_readback, descriptor_shader_stage
@@ -45,7 +46,6 @@ RETRYABLE = {"cross_error", "native_error", "missing_capture", "missing_replay",
 MIB = 1 << 20
 PROBE_BUDGET = 384 * MIB
 MAX_PROBE = 192 * MIB
-RANDOM_PREFIX = "dEQP-VK.binding_model.descriptorset_random."
 AMBER = set((vk.OB / "amber.txt").read_text().splitlines())
 AMBER.discard("dEQP-VK.compute.pipeline.basic.empty_shader")
 
@@ -247,7 +247,7 @@ def probe(args, names, amber, allowance):
                 args, work, names, force_amber=amber, check_vendor_binary=True,
                 bda_placement=names[0].startswith(vk.BDA_PREFIX),
                 initialize_host=initialize, mtk_only=args.mtk_only_unimplemented,
-                initialize_lvp=len(names) > 1 and names[0].startswith(RANDOM_PREFIX),
+                hash_outputs=True, initialize_lvp=len(names) > 1 and names[0].startswith(RANDOM_PREFIX),
                 disable_tcache=initialize and ".image_to_image" in names[0],
             )
         finally:

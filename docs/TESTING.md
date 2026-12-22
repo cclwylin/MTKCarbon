@@ -164,6 +164,14 @@ Vulkan 交叉錄放用 `--batch 1000` 將相同家族、觀測和錄製設定相
 
 GLES 全量工作按每個案例的實際讀回區域驗證。若原廠匯出整個 framebuffer，腳本依原生 `glReadPixels` 的座標擷取相同區域，保留整幀及該區域的雜湊。間接派送則比較完整的 SSBO。原廠錄製預設會把儲存緩衝區對齊調整成 256 bytes，本輪以 `PVRCARBON_align_recommended=false` 保留 llvmpipe 回報的 16 bytes。較早的[獨立 SSBO 測試](../reports/gles-ssbo.md)直接指定 16 bytes。兩輪採用不同的分批與觀測方式，逐例測試沒有讀回時，即使同名案例在專項批次有輸出，也不會補計為通過。
 
+#### 逐圖 SHA-256
+
+自台灣時間 2026-12-22 08:30:30 起，交叉測試從 Mesa 26.2.2 的實際讀回計算 `image_sha256`。每張圖只雜湊原始像素，保留像素格式、位元深度和讀回順序，不轉 PNG。相同內容的不同圖片仍依出現次序逐一比對。舊檢查點保留原資料，不補造逐圖證據。
+
+- **Vulkan**　`binding_model.descriptorset_random` 的 [CTS 程式](https://github.com/KhronosGroup/VK-GL-CTS/blob/c9056165c920332b4a208142a567b50b7fe3ed51/external/vulkancts/modules/vulkan/binding_model/vktBindingDescriptorSetRandomTests.cpp#L3026-L3127) 先複製 8×8 的 R32_SINT 主圖，再將數量可變的 1×1 儲存影像依序複製到另一個緩衝區。觀測層從 `vkCmdCopyImageToBuffer` 取得每張圖的尺寸和偏移，讀回時核對最後三段的版面。中間的描述元緩衝區會單獨比對。主圖的 64 個像素通過時均為 1，因此不同案例可能有相同的主圖雜湊。另見[逐圖紀錄，1,000 例](../reports/vk-images1000.json.gz)。
+- **Vulkan 各階段**　雙向核對 `native`、`pvr`、`mtkplay`、`mtk`、`pvrplay`，僅 MTK 核對 `native`、`mtk`、`mtkself`。新案例另記錄 `range_sha256`，每個完整讀回區段各一份。其他 Vulkan 測試若沒有明確影像邊界，只計讀回區段。觀測範圍限於 dEQP 讀回，未擷取每個繪製指令後的暫存附件。
+- **GLES**　按 `glReadPixels` 讀回的矩形、格式與位元組數逐張處理。核對 `reference`、`mtk_play`、`mtk_live`、`pvr_play` 四個可取得像素的階段。混合讀回的 SSBO 等映射區段只用於推算下一個影像的偏移，仍比對完整資料。原廠輸出全幀時，保留全幀雜湊，再擷取原生矩形逐圖比對。見 [GLES 第 403 批](../reports/gles-images403.json.gz)。
+
 #### 每半小時進度報告
 
 在同一工作區執行 `python3 tests/deqp_report.py --scratch "$WORK"` 檢查預覽。加上 `--write` 會更新 [handoff.md](../handoff.md) 的進度表及 [deqp-resumed.json](../reports/deqp-resumed.json)。每次正式回報只寫入一次，程式會根據上次寫入的快照計算增量。另行維護的修正說明放在交接紀錄的 `<!-- deqp-report-end -->` 標記下方。

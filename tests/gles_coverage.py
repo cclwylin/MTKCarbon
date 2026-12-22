@@ -412,6 +412,36 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+IMAGE_PIXEL_BYTES = {"1908": 4, "1403": 8, "8d99": 16, "1404": 16, "1406": 16}
+
+
+def image_spans(regions, reads=None):
+    """Offsets of packed glReadPixels results within the full readback stream."""
+    if reads is None:
+        reads = [("1908", 4 * w * h) for _, _, w, h in regions]
+    spans = []
+    offset = 0
+    for tag, size in reads:
+        if size <= 0:
+            return None
+        # Mixed typed reads can contain maps (SSBO, atomic counter, etc.).
+        # They advance the byte offset but are never classified as images.
+        if tag in IMAGE_PIXEL_BYTES:
+            if len(spans) >= len(regions):
+                return None
+            _, _, w, h = regions[len(spans)]
+            if w <= 0 or h <= 0 or w * h * IMAGE_PIXEL_BYTES[tag] != size:
+                return None
+            spans.append((offset, offset + size))
+        offset += size
+    return spans if len(spans) == len(regions) else None
+
+
+def image_hashes(raw, spans):
+    pixels = memoryview(raw)
+    return [hashlib.sha256(pixels[start:end]).hexdigest() for start, end in spans]
+
+
 def direct_regions_match(expected, actual, sources, targets):
     """Require every read to come from the same sized and formatted attachment."""
     if not expected or actual != expected or targets != sources or len(sources) != len(expected):
@@ -814,7 +844,16 @@ def cross(args, name):
                 row[file.stem + "_rectangles"] = actual
                 if actual != expected_rects:
                     return "WrongRegion"
-            return "Match" if file.read_bytes() == ref.read_bytes() else "Mismatch"
+            raw = file.read_bytes()
+            if spans and file.stem != "pvr_play_pbo":
+                # The full swap and a cropped native rectangle have different
+                # hashes. Compare only the verified native region here.
+                stage = "pvr_play" if file.stem == "pvr_play_regions" else file.stem
+                hashes = row["image_sha256"]
+                hashes[stage] = image_hashes(raw, spans)
+                if hashes[stage] != hashes["reference"]:
+                    return "Mismatch"
+            return "Match" if raw == ref.read_bytes() else "Mismatch"
 
         formats = path / "reference.formats"
         observer = observed(path, env, "reference")
@@ -920,6 +959,11 @@ def cross(args, name):
                     # control above must use the application's own EGL config.
                     playback = vendor_ssbo(path, playback, rgba8_egl=args.egl)
         verified_size = count > 0 and (not buffer_read or bool(row.get("reads")))
+        spans = image_spans(regions, row.get("reads")) if verified_size else []
+        if spans is None:
+            verified_size = False
+        elif spans:
+            row["image_sha256"] = {"reference": image_hashes(ref.read_bytes(), spans)}
         flush_probe = not ref and row["observed"] == "Pass" and name in {
             f"dEQP-GLES31.functional.debug.negative_coverage.{mode}.buffer.flush_mapped_buffer_range"
             for mode in ("callbacks", "log", "get_error")
@@ -1148,7 +1192,8 @@ def cross(args, name):
                             output = path / "pvr_play_regions.raw"
                             output.write_bytes(regions)
                             row["pvr_play_sha256"] = digest(output)
-                row["mtk_to_pvr"] = compare(output) if live == "Match" else live
+                replay = compare(output)
+                row["mtk_to_pvr"] = replay if live == "Match" else live
                 if "reads" in row:
                     shapes, regions = typed_layout(log)
                     row["pvr_play_reads"] = shapes
@@ -1165,6 +1210,7 @@ def cross(args, name):
                     if shapes != row["reads"] or regions != row.get(
                         "typed_rectangles", []
                     ):
+                        row.get("image_sha256", {}).pop("pvr_play", None)
                         row["mtk_to_pvr"] = "WrongReadLayout"
             else:
                 row["mtk_to_pvr"] = "ReplayError" if rc != "Timeout" else rc

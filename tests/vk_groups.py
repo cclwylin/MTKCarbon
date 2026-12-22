@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import full
 import full_stream
+import vk_output
 from repair_status import (
     BDA_PREFIX, FD_CASES, FD_PLAY_ERROR, FD_SELF_ERROR, inline_template_candidate,
     LAYOUT_PLAY_ERROR, LAYOUT_SELF_ERROR, descriptor_layout_readback, descriptor_shader_stage,
@@ -266,7 +267,7 @@ def replayed_command(log, command):
 
 def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
           initialize_host=False, disable_tcache=False, bda_placement=False, mtk_only=False,
-          initialize_lvp=False):
+          initialize_lvp=False, hash_outputs=False):
     use_amber = force_amber or all(n.startswith("dEQP-VK.graphicsfuzz.") for n in names)
     kind = "amber" if use_amber else "observer"
     rows = {name: dict(case=name, status="not_run", observer=kind) for name in names}
@@ -281,6 +282,12 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
         VK_LAYER_PATH=str(args.out / kind),
         VK_INSTANCE_LAYERS=LAYER,
     )
+    descriptor = hash_outputs and all(n.startswith(vk_output.RANDOM_PREFIX) for n in names)
+
+    def hashes(tag, cases, data):
+        if hash_outputs:
+            vk_output.note_outputs(rows, cases, data, work, tag, descriptor)
+
     layout = None
     template2 = len(names) == 1 and template2_case(names[0])
     loader = None
@@ -317,6 +324,8 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
     def invoke(tag, cmd, *, check_binary=False, **extra):
         nonlocal layout, loader
         log = work / (tag + ".log")
+        if descriptor:
+            extra["MTK_CS_DESCRIPTOR_COPIES"] = work / (tag + ".copies")
         with log.open("wb") as f:
             proc = subprocess.run(
                 cmd,
@@ -411,6 +420,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 status={"Pass": "eligible", "NotSupported": "skip"}.get(status, "native_failure"),
             )
         counts, data = readbacks(work, "native", names)
+        hashes("native", names, data)
         native = dict(zip(names, data, strict=True))
         for name, n in zip(names, counts, strict=True):
             if rows[name]["status"] != "eligible":
@@ -438,12 +448,19 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
         code, data = full_stream.prepare(trace, work)
         log = invoke("mtkself", [ROOT / "native/mtk-full", code, data, "--offscreen"], MTK_VERBOSE="1")
         _, (replay,) = readbacks(work, "mtkself", selected, nr)
-        if replay != capture or capture != native[name] or nr != [row["readbacks"]]:
+        hashes("mtkself", selected, [replay])
+        if (replay != capture or capture != native[name] or nr != [row["readbacks"]]
+                or not vk_output.matching(row, "mtk") or not vk_output.matching(row, "mtkself")):
             raise ValueError("MTK capture or self replay differs from native")
         if not replayed_command(log, command):
+            for key in ("range_sha256", "image_sha256"):
+                row.get(key, {}).pop("mtkself", None)
             return False
         if command == "vkUpdateDescriptorSetWithTemplate":
             row["inline_template"] = True
+        for key in ("range_sha256", "image_sha256"):
+            for stage in ("pvr", "mtkplay"):
+                row.get(key, {}).pop(stage, None)
         row.pop("pvr_to_mtk", None)
         row.update(status="mtk_only", vendor_unimplemented=command,
                    mtk_capture_sha256=sha256(capture).hexdigest(),
@@ -492,6 +509,7 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
             if tag == "mtk":
                 full.write(trace, work / "events")
             nr, frames = readbacks(work, tag, selected)
+            hashes(tag, selected, frames)
             if not all(nr):
                 raise ValueError("missing capture output")
             if tag == "pvr":
@@ -572,10 +590,13 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                         )
                     if any(not rows[n]["vendor_self"]["match"] for n in selected):
                         raise ValueError("vendor binary self replay mismatch")
-            _, actual = readbacks(work, "mtkplay" if tag == "pvr" else "pvrplay", selected, nr)
+            playing = "mtkplay" if tag == "pvr" else "pvrplay"
+            _, actual = readbacks(work, playing, selected, nr)
+            hashes(playing, selected, actual)
             for name, a, b in zip(selected, frames, actual, strict=True):
                 rows[name][direction] = dict(
-                    match=a == b == native[name],
+                    match=(a == b == native[name] and vk_output.matching(rows[name], tag)
+                           and vk_output.matching(rows[name], playing)),
                     capture_sha256=sha256(a).hexdigest(),
                     replay_sha256=sha256(b).hexdigest(),
                 )

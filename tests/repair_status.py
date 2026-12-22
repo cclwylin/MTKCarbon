@@ -11,6 +11,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
+from vk_output import verified_outputs
+
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
 BASELINE = REPORTS / "vk-repair-baseline.json.gz"
 DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
@@ -227,6 +229,8 @@ def inline_template_candidate(name):
 
 def current_verdict(row):
     """Evaluate actual readbacks without requiring a historical failure."""
+    if row["status"] in ("pass", "mtk_only") and not verified_outputs(row):
+        return "unresolved"
     if row["status"] == "mtk_only":
         # The recorder detected an unsupported command in a singleton trace.
         # No cross-play result or failed control can qualify for self-play credit.
