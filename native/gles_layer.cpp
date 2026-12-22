@@ -933,16 +933,20 @@ bool reflect(Packet &record, GLuint program) {
             GLsizei written = 0;
             resource(program, section, i, keyCount, keys, keyCount, &written, values);
             GLint count = values[2];
-            if (written != keyCount || count < 0 || count > 128)
+            // One UBO may contain the entire active uniform table.
+            if (written != keyCount || count < 0 || count > (storage ? 128 : 256))
                 return false;
             uint32_t stages = 0;
             for (GLsizei k = 3; k < keyCount; ++k)
                 if (values[k]) stages |= bits[k];
             record.fields(values[0], values[1], stages, uint64_t(count));
             constexpr GLenum fields = GL_ACTIVE_VARIABLES;
-            GLint ids[128] = {};
-            if (count)
-                resource(program, section, i, 1, &fields, count, nullptr, ids);
+            std::vector<GLint> ids(count);
+            if (count) {
+                resource(program, section, i, 1, &fields, count, &written, ids.data());
+                if (written != count)
+                    return false;
+            }
             for (GLint j = 0; j < count; ++j) {
                 GLint index = ids[j];
                 record.append(index);

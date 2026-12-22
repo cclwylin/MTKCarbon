@@ -208,6 +208,25 @@ class ProgramUniformTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty uniform result"):
             self.replay(0x4B, absent)
 
+    def test_large_uniform_block_fields_keep_the_next_section_aligned(self):
+        def block(tag, fields):
+            return struct.pack("<IQQ8sIIIQ", tag, 1, 6, b"BlockD", 0, 4224, 1, fields)
+
+        stream = self.player.s = Stream.__new__(Stream)
+        attr = struct.pack("<IQQ4sIII", 0x44F, 1, 3, b"pos", 0x8B51, 1, 2)
+        for count in (128, 168, 256):
+            stream.pos = 0
+            stream.data = block(0x450, count) + bytes(20 * count) + attr + struct.pack("<II", 0, 0x0200003C)
+            self.assertEqual(self.player.link_interface(), [(2, b"pos")])
+            self.assertEqual(stream.get(), 0x0200003C)
+        for tag, count in ((0x450, 257), (0x451, 129)):
+            stream.pos, stream.data = 0, block(tag, count)
+            with self.assertRaisesRegex(ValueError, "too many fields"):
+                self.player.link_interface()
+        stream.pos, stream.data = 0, block(0x450, 168) + bytes(20 * 168 - 1)
+        with self.assertRaisesRegex(ValueError, "truncated GLES packet"):
+            self.player.link_interface()
+
     def test_initial_array_requires_link_slots_and_exact_zero_queries(self):
         c = self.player.ctx
         kind = 0x8B50  # GL_FLOAT_VEC2

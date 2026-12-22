@@ -2940,12 +2940,13 @@ class Player:
                 if section in (0x450, 0x451):
                     _binding, _size, _stages, fields = s.get("IIIQ")
                     require(
-                        fields <= 128, "too many fields per uniform or storage block"
+                        fields <= (256 if section == 0x450 else 128),
+                        "too many fields per uniform or storage block",
                     )
-                    for _ in range(fields):
-                        if section == 0x450:
-                            s.take(20)
-                        else:
+                    if section == 0x450:
+                        s.take(20 * fields)
+                    else:
+                        for _ in range(fields):
                             s.take(4)
                             s.blob(limit=4096)
                             s.take(32)
