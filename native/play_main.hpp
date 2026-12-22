@@ -7,13 +7,21 @@ static bool positiveDecimal(const char *text, uint64_t &value) {
 }
 
 int main(int argc, char **argv) {
-    const bool offscreen = argc == 4 && std::strcmp(argv[3], "--offscreen") == 0;
+    // Only a multi-case dEQP capture may scale the offscreen record budget.
+    // Count the cases actually recorded, with a hard ceiling of 1,024,000.
+    constexpr uint64_t defaultLimit = 500000;
+    const bool batch = argc == 5 && std::strcmp(argv[3], "--deqp-batch") == 0;
+    uint64_t cases = 0;
+    if (batch && (!positiveDecimal(argv[4], cases) || cases < 2 || cases > 1000))
+        return 2;
+    const auto callLimit = std::max(defaultLimit, cases * 1024);
+    const bool offscreen = batch || (argc == 4 && std::strcmp(argv[3], "--offscreen") == 0);
     // Trim replays an entire source of unknown duration, while the observer
     // only samples through the last requested present.
     const bool entire = argc == 4 && std::strcmp(argv[3], "--all-presents") == 0;
     const bool dump = argc == 7 && std::strcmp(argv[3], "--dump-mapping") == 0;
     uint64_t record = 0, token = 0;
-    if (dump && (!positiveDecimal(argv[4], record) || record > 500000 ||
+    if (dump && (!positiveDecimal(argv[4], record) || record > defaultLimit ||
                  !positiveDecimal(argv[5], token) || !*argv[6]))
         return 2;
     const auto *requested = std::getenv("MTK_RGBA_FRAMES");
@@ -36,7 +44,7 @@ int main(int argc, char **argv) {
                 if (verbose)
                     std::fprintf(stderr, "%u @%zu %08x\n", calls, s.start, s.op);
                 replay(s, s.op);
-                s.require(++calls <= 500000, "excessive call count");
+                s.require(++calls <= callLimit, "excessive call count");
                 if (dump && calls == record) {
                     // Trim supplies a synchronized, host-coherent mapping. The
                     // decimal operand is a trace token, never a host address.

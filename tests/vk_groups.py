@@ -514,7 +514,10 @@ def probe(args, work, names, *, force_amber=False, check_vendor_binary=False,
                 raise ValueError("missing capture output")
             if tag == "pvr":
                 calls, external = full_stream.prepare(trace, work)
-                invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, "--offscreen"],
+                # Only cases with native readback made it into this recording.
+                playback = (["--deqp-batch", str(len(selected))]
+                            if 2 <= len(selected) <= 1000 else ["--offscreen"])
+                invoke("mtkplay", [ROOT / "native/mtk-full", calls, external, *playback],
                        **({"MTK_VERBOSE": "1"} if template2 else {}))
             else:
                 if expected and verify_mtk(trace, frames[0], nr, expected):

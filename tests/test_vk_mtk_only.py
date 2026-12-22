@@ -46,8 +46,12 @@ class LocalProbe(unittest.TestCase):
                     (work / (tag + ".qpa")).write_text("\n".join(qpa + ["#endSession"]))
                     Path(env["MTK_CS_OFFSETS"]).write_text("\n".join(idx))
                 if tag == "mtkself":
+                    self.assertEqual(command[3:], ["--offscreen"])
                     self.assertEqual(env["MTK_VERBOSE"], "1")
                     stdout.write(f"0 @0 {opcode}\n{marker}MTKCarbon: replayed 1 records, 0 presents\n".encode())
+                if tag == "mtkplay":
+                    expected = ["--deqp-batch", str(len(names))] if len(names) > 1 else ["--offscreen"]
+                    self.assertEqual(command[3:], expected)
                 if tag == "pvrplay":
                     stdout.write(b"File loading has finished (0 errors, 0 warnings)\nPVRCarbon|Finished\n")
                     if error:

@@ -4,6 +4,8 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import struct
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -15,6 +17,40 @@ from vk_all import atomic
 
 
 RANDOM = "dEQP-VK.binding_model.descriptorset_random.sets4.runtimesize."
+PLAYER = Path(__file__).resolve().parents[1] / "native/mtk-full"
+
+
+@unittest.skipUnless(PLAYER.is_file(), "build native/mtk-full first")
+class ReplayBudgetTests(unittest.TestCase):
+    def test_batch_option_is_bounded_and_exclusive(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "missing"
+            for n in ("0", "1", "-2", "1001", "1000x"):
+                self.assertEqual(subprocess.run([PLAYER, path, path, "--deqp-batch", n]).returncode, 2)
+            for options in (["--offscreen", "--deqp-batch", "1000"],
+                            ["--dump-mapping", "500001", "1", "output"]):
+                self.assertEqual(subprocess.run([PLAYER, path, path, *options]).returncode, 2)
+
+    @unittest.skipUnless("lvp" in os.getenv("VK_DRIVER_FILES", os.getenv("VK_ICD_FILENAMES", "")),
+                         "requires the lavapipe ICD")
+    def test_large_offscreen_capture(self):
+        with TemporaryDirectory() as tmp:
+            calls, data = Path(tmp) / "calls", Path(tmp) / "data"
+            data.touch()
+
+            def replay(count, *options):
+                # Repeated fixed-size physical device queries have no side effects.
+                with calls.open("wb") as f:
+                    f.write(struct.pack("<QQI", 1, 2, 1 << 22))
+                    f.write(struct.pack("<I32x", 0x04000009) * (count - 1))
+                    f.write(struct.pack("<IQQ", 0x04000001, 1, 0))  # vkDestroyInstance
+                return subprocess.run([PLAYER, calls, data, *options], capture_output=True, text=True)
+
+            self.assertEqual(replay(500000, "--offscreen").returncode, 0)
+            self.assertIn("excessive call count", replay(500001, "--offscreen").stderr)
+            self.assertIn("excessive call count", replay(500001, "--deqp-batch", "2").stderr)
+            self.assertEqual(replay(500001, "--deqp-batch", "1000").returncode, 0)
+            self.assertIn("excessive call count", replay(1024001, "--deqp-batch", "1000").stderr)
 
 
 def case(i):
