@@ -225,3 +225,35 @@ class ScalarQueryTests(unittest.TestCase):
                         self.ctx.fn.assert_called_once_with("glTexStorage2DMultisample", "uiuiib")
                     self.ctx.fn.return_value.assert_called_once_with(*args)
                     self.assertEqual(self.p.s.get(), 0x0200003C)
+
+    def test_multisample_texture_sample_count_errors(self):
+        def replay(samples, recorded, queried, live, *, limit=8, errors=1):
+            args = (0x9100, samples, 0x8058, 64, 64, 0)
+            data = struct.pack("<6IQIIQI", *args, errors, recorded, 0x0200003C, 0, queried)
+            with patch("gles_play._read", return_value=([data], {})):
+                self.p.s = Stream("mock")
+
+            def query(target, internal, pname, size, ptr):
+                self.assertEqual((target, internal, pname, size), (0x9100, 0x8058, 0x80A9, 1))
+                ptr._obj.value = limit
+
+            self.storage = Mock()
+            calls = {"glGetInternalformativ": query, "glTexStorage2DMultisample": self.storage,
+                     "glGetError": Mock(return_value=live)}
+            self.ctx.fn = lambda name, *rest: calls[name]
+            self.p.gl(0x133)
+            self.storage.assert_called_once_with(*args)
+            self.assertEqual(self.p.s.get("IQI"), (0x0200003C, 0, queried))
+
+        for samples, error in ((9, 0x502), (0, 0x501)):
+            replay(samples, error, error, error)
+            with self.assertRaisesRegex(ValueError, "error mismatch"):
+                replay(samples, error, error, 0)
+            for recorded, queried in ((error, 0), (0, error)):
+                with self.assertRaises(ValueError):
+                    replay(samples, recorded, queried, error)
+                self.storage.assert_not_called()
+        for samples, limit, count in ((8, 8, 1), (9, 0, 1), (65, 8, 1), (9, 8, 2)):
+            with self.assertRaises(ValueError):
+                replay(samples, 0x502, 0x502, 0x502, limit=limit, errors=count)
+            self.storage.assert_not_called()

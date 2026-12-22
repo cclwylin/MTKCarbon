@@ -95,9 +95,19 @@ class ShaderEnvironmentTests(unittest.TestCase):
                 env = cross_environment(prefix + case)
                 self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
                 self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
-        for case in ("filtering.cube_array.formats.rgba8_nearest", "gather.basic.2d.rgba8"):
+        for case in ("filtering.cube_array.formats.rgba8_nearest", "multisample.negative.texture_zero_sample_count"):
             self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + case))
         self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment("dEQP-GLES3.functional.texture.format.buffer"))
+
+    def test_texture_gather_preserves_glsl_es_320(self):
+        prefix = "dEQP-GLES31.functional.texture."
+        for group in ("basic", "offset.min_required_offset", "offset_dynamic.implementation_offset",
+                      "offsets.implementation_offset"):
+            with self.subTest(group=group):
+                env = cross_environment(prefix + f"gather.{group}.2d.rgba8.size_pot.clamp_to_edge_repeat")
+                self.assertNotIn("MESA_EXTENSION_OVERRIDE", env)
+                self.assertNotIn("MESA_GLES_VERSION_OVERRIDE", env)
+        self.assertIn("MESA_EXTENSION_OVERRIDE", cross_environment(prefix + "gather_other.basic"))
 
     def test_separate_shader_validation_keeps_native_extensions_only_for_es32(self):
         prefix = "dEQP-GLES31.functional.separate_shader."

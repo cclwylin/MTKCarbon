@@ -635,6 +635,7 @@ def cross_environment(name):
         "dEQP-GLES31.functional.separate_shader.validation.es32.",
         "dEQP-GLES31.functional.fbo.color.texcubearray.",
         "dEQP-GLES31.functional.texture.format.",
+        "dEQP-GLES31.functional.texture.gather.",
         "dEQP-GLES31.functional.texture.texture_buffer.",
         "dEQP-GLES31.functional.program_interface_query.",
         "dEQP-GLES31.functional.android_extension_pack.",

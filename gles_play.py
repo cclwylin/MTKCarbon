@@ -2354,11 +2354,14 @@ class Player:
                 0 < self.ctx.binding(0x8869) <= args[0], "invalid vertex attribute rejection")
         self.probe_error_query(name, fmt, args, 0x501)
 
-    def probe_error_query(self, name, fmt, args, expected):
+    def check_probe_error(self, name, expected):
         s = self.s
         require(s.get() == expected and
                 s.data[s.pos:s.pos + 16] == struct.pack("<IQI", 0x0200003C, 0, expected),
                 f"inconsistent {name} probe error")
+
+    def probe_error_query(self, name, fmt, args, expected):
+        self.check_probe_error(name, expected)
         self.buffer_probe_error(name, fmt, args, expected)
 
     def sampler_parameter(self, op):
@@ -3217,10 +3220,26 @@ class Player:
             array = op in (0x165, 0x325)  # ES 3.2 core and OES multisample arrays
             layers = s.get() if array else 1
             fixed, errors = s.get("IQ")
-            require(target == (0x9102 if array else 0x9100) and not errors
-                    and fixed in (0, 1) and 0 < samples <= 64
+            require(target == (0x9102 if array else 0x9100)
+                    and fixed in (0, 1) and samples <= 64
                     and 0 < w <= 8192 and 0 < h <= 8192 and 0 < layers <= 2048
-                    and w * h * layers * samples <= 64 << 20, "invalid multisample texture storage")
+                    and w * h * layers * max(1, samples) <= 64 << 20,
+                    "invalid multisample texture storage")
+            if errors:
+                expected = 0x502 if samples else 0x501
+                require(not array and errors == 1, "invalid multisample storage error")
+                self.check_probe_error("glTexStorage2DMultisample", expected)
+                if samples:
+                    # GL_SAMPLES is returned in descending order for this format.
+                    limit = I()
+                    c.check()
+                    c.fn("glGetInternalformativ", "uuuip")(target, internal, 0x80A9, 1, C.byref(limit))
+                    c.check()
+                    require(0 < limit.value < samples, "expected excessive sample count")
+                self.buffer_probe_error("glTexStorage2DMultisample", "uiuiib",
+                                        (target, samples, internal, w, h, fixed), expected)
+                return
+            require(samples, "invalid multisample texture storage")
             if array:
                 c.fn("glTexStorage3DMultisample", "uiuiiib")(target, samples, internal, w, h, layers, fixed)
             else:
