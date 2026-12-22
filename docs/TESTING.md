@@ -136,15 +136,19 @@ python3 tests/vk_groups.py run "$WORK/catalog" --data "$VK_DATA" --deqp "$DEQP" 
 
 ```bash
 nice -n 15 python3 tests/vk_all.py "$WORK/catalog" --deqp "$DEQP" --data "$VK_DATA" --out "$WORK/fullvk" --batch 256 --timeout 300
-nice -n 15 python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --batch 48 --timeout 360 --follow
+nice -n 15 python3 tests/vk_all_cross.py "$WORK/fullvk" --deqp "$DEQP" --pvr "$PVR" --out "$WORK/fullvk-cross" --batch 48 --jobs 4 --mtk-only-unimplemented --timeout 360 --follow
 nice -n 15 python3 tests/gles_all.py "$GLES_SUITE" "$WORK/fullgles" --timeout 180
 nice -n 15 python3 tests/gles_all_cross.py "$GLES_SUITE" "$PVR" "$WORK/fullgles" "$WORK/fullgles-cross" --follow
 python3 tests/progress.py --scratch "$WORK" --write
 ```
 
-若要加快 Vulkan 交叉錄放，在同一個 `tests/vk_all_cross.py` 命令加上 `--jobs 2`（預設為 1）。每個子程序在獨立的暫存目錄執行原生觀測、兩種錄製及兩向播放。父程序持有唯一的輸出鎖，依序寫入同一個檢查點。設定 `MTK_DEQP_PAUSE` 後，若第一批觸發暫停，第二批的結果不會提前寫入。修復後以同一命令續跑，未寫入的測項會重新驗證。重試、大型影像複製及空間不足以容納兩個暫存目錄時，維持序列執行。每批記錄的 `seconds` 是個別錄放作業時間的總和，測量平行加速請比較實際經過時間。
+Vulkan 交叉錄放的 `--jobs` 可設為 1 至 4，預設為 1。上例最多同時跑 4 個獨立工作，每個子程序各用一個暫存目錄。遇到一連串必須單獨錄製的案例，空出的子程序可直接接下一例。等待寫入的結果和執行中工作合計不超過 `2 × jobs` 批。只有父程序持有輸出鎖，按順序寫入檢查點。設定 `MTK_DEQP_PAUSE` 後，遇到差異就保留到該批為止，續跑時從尚未寫入的測項開始。
 
-同一命令加上 `--mtk-only-unimplemented` 可單獨驗證原廠未實作的 Vulkan 呼叫。原生通過且有讀回時，逐例檢查 MTK 錄製與自播的全部位元組，並核對完整播放紀錄裡的 `vkGetMemoryFdKHR` 或 `vkGetDescriptorSetLayoutSizeEXT`。三者相同才列入 `mtk_only`，另外統計，不增加雙向相同或單向數字。未出現指定呼叫的案例仍做雙向驗證。舊批次維持原判定，另行抽測不回填。
+`--batch 48` 限制每個工作一次最多錄製 48 例。交叉批次不跨越原生檢查點，上例每個原生檢查點最多有 256 例，只有符合條件的 Pass 會進入交叉錄放。`vk_groups.py run` 的預設批次 1,000 例只適用於分組測試。調大批次前要考慮每個檢查點能拆成幾個工作，也要保留單例隔離條件。
+
+平行工作共用原有磁碟預算。從 384 MiB 扣除已配置的空間後，平均分給本輪的並行工作。重試、大型影像複製、已配置空間超過 192 MiB 或可用空間低於 1,152 MiB 時，改為序列執行。平行錄檔超過個別額度時，先等其餘工作結束，再以序列額度重試。低於 768 MiB 時停止啟動新批次。每批記錄的 `seconds` 是個別錄放作業時間的總和，計算處理量請使用實際經過時間。
+
+上例的 `--mtk-only-unimplemented` 可單獨驗證原廠未實作的 Vulkan 呼叫。原生通過且有讀回時，逐例檢查 MTK 錄製與自播的全部位元組，並核對完整播放紀錄裡的 `vkGetMemoryFdKHR` 或 `vkGetDescriptorSetLayoutSizeEXT`。三者相同才列入 `mtk_only`，另外統計，不增加雙向相同或單向數字。未出現指定呼叫的案例仍做雙向驗證。舊批次維持原判定，另行抽測不回填。
 
 `binding_model.descriptorset_random.*` 會讀回整個配置區，包含測試未寫入的間隔。每例獨立啟動，以免重用記憶體使讀回不同。PVRCarbon 2026 R2 錄製 `vkUpdateDescriptorSetWithTemplate` 時，部分 inline uniform 資料缺失，三個[單例對照](../reports/vk-inline-templates.json.gz)的原廠自播皆因 SIGSEGV 中止。啟用上述選項時，只有實際播放該呼叫並確認解碼 inline uniform 資料的對應案例才列入 MTK 自播。一般範本及未使用範本的案例仍須雙向相同。
 

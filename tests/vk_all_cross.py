@@ -6,7 +6,7 @@ checkpoints while the native job continues. Restart the same command to
 resume. Use --retry-errors after fixing a recorder or player. Each output
 batches/<family>/<start>.json.gz contains rows keyed by catalogue index
 and full name, with SHA-256s of the length-prefixed ranges from vk_groups.probe.
-Use --jobs 2 to run independent probes concurrently within a checkpoint.
+Use --jobs 2, 3 or 4 to run concurrent probes within a checkpoint.
 The parent publishes in catalogue order. Retries and large copies run alone.
 Temporary recordings are deleted after each probe. Binary shader cases
 with a verified vendor diagnostic carry an additional vendor_self control.
@@ -26,8 +26,8 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections import Counter
-from concurrent.futures import ProcessPoolExecutor, wait
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -39,6 +39,8 @@ from repair_status import FD_CASES, current_verdict, descriptor_layout_readback,
 DIRECTIONS = ("pvr_to_mtk", "mtk_to_pvr")
 RETRYABLE = {"cross_error", "native_error", "missing_capture", "missing_replay", "storage_limit"}
 MIB = 1 << 20
+PROBE_BUDGET = 384 * MIB
+MAX_PROBE = 192 * MIB
 AMBER = set((vk.OB / "amber.txt").read_text().splitlines())
 AMBER.discard("dEQP-VK.compute.pipeline.basic.empty_shader")
 
@@ -72,7 +74,7 @@ def probe_allowance(names, reserved):
     # local to one large copy. The live free-space guard still applies.
     if len(names) == 1 and large_copy(names[0]):
         return min(1280 * MIB, 1536 * MIB - reserved)
-    return min(192 * MIB, 384 * MIB - reserved)
+    return min(MAX_PROBE, PROBE_BUDGET - reserved)
 
 
 def isolated(name):
@@ -268,14 +270,28 @@ def select_batch(pending, retry, size, retry_batch):
     return selection
 
 
-def plan_window(pending, retry, size, retry_batch, parallel, reserved, free):
+def plan_window(pending, retry, size, retry_batch, jobs, reserved, free):
     """Split only at the same boundaries as the serial runner."""
     first = select_batch(pending, retry, size, retry_batch)
-    rest = pending[len(first):]
-    if (not parallel or not rest or retry or reserved > 192 * MIB
-            or free < 768 * MIB + 384 * MIB or large_copy(first[0][1]) or large_copy(rest[0][1])):
+    if (jobs == 1 or retry or reserved > MAX_PROBE
+            or free < 768 * MIB + PROBE_BUDGET or large_copy(first[0][1])):
         return [first]
-    return [first, select_batch(rest, retry, size, retry_batch)]
+    window = [first]
+    offset = len(first)
+    while len(window) < jobs and offset < len(pending):
+        if large_copy(pending[offset][1]):
+            break
+        batch = select_batch(pending[offset:], retry, size, retry_batch)
+        window.append(batch)
+        offset += len(batch)
+    # Independent singletons have very different runtimes. Keep feeding
+    # vacant slots within the same checkpoint without merging their traces.
+    if len(window) == jobs and all(len(b) == 1 and isolated(b[0][1]) for b in window):
+        for item in pending[offset:]:
+            if large_copy(item[1]) or not isolated(item[1]):
+                break
+            window.append([item])
+    return window
 
 
 def timed_probe(args, selection, amber, allowance):
@@ -290,21 +306,36 @@ def timed_probe(args, selection, amber, allowance):
 def execute_window(args, pool, window, amber, reserved):
     """Workers own only private trace directories and their process-local SIGALRM.
 
-    Drain a bounded pair before publishing either result. A pause leaves the
-    speculative suffix pending. Recheck a capped probe at full serial budget
-    before bisecting or recording a storage failure.
+    Keep at most one extra wave of completed singletons behind a slow probe.
+    The parent only publishes the ordered prefix. Drain concurrent probes
+    before retrying a capped probe at full serial budget.
     """
-    futures = []
-    if len(window) == 2:
-        allowance = (384 * MIB - reserved) // 2
-        futures = [pool.submit(timed_probe, args, selection, amber, allowance) for selection in window]
-        wait(futures)
+    width = min(args.jobs, len(window)) if pool is not None else 1
+    allowance = (PROBE_BUDGET - reserved) // width
+    queue = deque()
+    active = set()
     for i, selection in enumerate(window):
         if i and paused():
             return
-        if futures:
-            rows, elapsed = futures[i].result()
-        if not futures or rows is None:
+        rows = None
+        if width > 1:
+            while not queue or queue[0] in active:
+                start = i + len(queue)
+                slots = min(width - len(active), 2 * width - len(queue))
+                if slots and start < len(window) and (not start or (
+                        not paused() and shutil.disk_usage(args.out).free >= 768 * MIB + PROBE_BUDGET)):
+                    for batch in window[start:start + slots]:
+                        future = pool.submit(timed_probe, args, batch, amber, allowance)
+                        queue.append(future)
+                        active.add(future)
+                if not active:
+                    return  # No probes left. Recheck disk space in the parent.
+                _, active = wait(active, return_when=FIRST_COMPLETED)
+            rows, elapsed = queue.popleft().result()
+            if rows is None:
+                wait(active)
+                active.clear()
+        if rows is None:
             names = [name for _, name in selection]
             rows, elapsed = timed_probe(args, selection, amber, probe_allowance(names, reserved))
         yield selection, rows, elapsed
@@ -414,7 +445,8 @@ def run(args, manifest, pool=None):
                             save(group)
                             raise OSError("cross-play disk budget low, stopping before next batch")
                         window = plan_window(pending, retry, size, args.retry_batch,
-                                             pool is not None, reserved, shutil.disk_usage(args.out).free)
+                                             args.jobs if pool is not None else 1,
+                                             reserved, shutil.disk_usage(args.out).free)
                         for selection, result, elapsed in execute_window(args, pool, window, amber, reserved):
                             if result is None:
                                 if shutil.disk_usage(args.out).free < 768 * MIB:
@@ -471,7 +503,7 @@ def main():
     parser.add_argument("--deqp", type=Path, required=True)
     parser.add_argument("--pvr", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1,
+    parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1,
                         help="concurrent Vulkan cross-play probes per checkpoint (default: 1)")
     parser.add_argument("--mtk-only-unimplemented", action="store_true",
                         help="verify MTK capture and self-play for confirmed unsupported vendor calls")
@@ -523,7 +555,7 @@ def main():
         if shutil.disk_usage(args.out).free < 768 * MIB:
             raise OSError("less than 768 MiB available")
         manifest = setup(args)
-        parallel = args.jobs == 2 and not (args.retry_only or args.retry_errors or args.retry_mismatches)
+        parallel = args.jobs > 1 and not (args.retry_only or args.retry_errors or args.retry_mismatches)
         # Spawn after setup so no worker inherits the checkpoint lock.
         with (ProcessPoolExecutor(max_workers=args.jobs, mp_context=multiprocessing.get_context("spawn"))
               if parallel else nullcontext()) as pool:
